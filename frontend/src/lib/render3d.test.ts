@@ -9,6 +9,7 @@ import {
   camFromEyeLook, pathSampler, toCamera, clipPolygonNear, stockFaces, subdivideFaces,
   buildSceneBSP, traverseFaceBSP, MODERN_THEME, DARK_THEME, NEAR,
   screenToWorldFloor, elementHeight, shelfFaces, shelfDetailForDist, SHELF_LOD, DIST_MIN, DIST_MAX, distMaxFor,
+  labelBox, labelClears, shelfTitleFits,
   type Face, type Camera3D,
 } from './render3d';
 
@@ -741,27 +742,35 @@ describe('shelfFaces — painted rows', () => {
       return extent > 0 && extent <= 0.15;
     });
 
-  it('adds a plinth band + one shadow strip per row on each long face', () => {
-    expect(shelfFaces(corners, 1.5, '#c8b89a', 4)).toHaveLength(5 + 2 * (1 + 4));
-    expect(shelfFaces(corners, 1.5, '#c8b89a', 1)).toHaveLength(5 + 2 * (1 + 1));
-    expect(shelfFaces(corners, 1.5, '#c8b89a', 8)).toHaveLength(5 + 2 * (1 + 8));
-    expect(thinBands(shelfFaces(corners, 1.5, '#c8b89a', 4))).toHaveLength(2 * (1 + 4));
+  it('adds a plinth band + one shadow strip per row on each of the four sides', () => {
+    expect(shelfFaces(corners, 1.5, '#c8b89a', 4)).toHaveLength(5 + 4 * (1 + 4));
+    expect(shelfFaces(corners, 1.5, '#c8b89a', 1)).toHaveLength(5 + 4 * (1 + 1));
+    expect(shelfFaces(corners, 1.5, '#c8b89a', 8)).toHaveLength(5 + 4 * (1 + 8));
+    expect(thinBands(shelfFaces(corners, 1.5, '#c8b89a', 4))).toHaveLength(4 * (1 + 4));
   });
   it('below the minimum fixture height it stays a plain box', () => {
     expect(shelfFaces(corners, 0.2, '#c8b89a', 4)).toHaveLength(5);
   });
-  it('end caps stay solid — only the long faces get bands', () => {
+  it('the bands go right round the shelf — both long faces and both ends', () => {
     const faces = shelfFaces(corners, 1.5, '#c8b89a', 2);
-    // bands hug the two 3 m edges (y≈0 and y≈1, ± the 3 mm outward offset);
-    // the 1 m end caps carry none
+    // bands hug all four edges, each standing 3 mm off its own side: along the two 3 m
+    // edges (every point at y≈0 or y≈1) and across the two 1 m ends (every point at x≈0 or x≈3)
     const bands = thinBands(faces);
-    expect(bands).toHaveLength(2 * (1 + 2));
-    expect(bands.every((f) => f.pts.every((p) => Math.abs(p.y) < 0.01 || Math.abs(p.y - 1) < 0.01))).toBe(true);
+    expect(bands).toHaveLength(4 * (1 + 2));
+    // a band along a long face lies flat in y; one across an end lies flat in x
+    const flat = (f: Face, axis: 'x' | 'y') => Math.max(...f.pts.map((p) => p[axis])) - Math.min(...f.pts.map((p) => p[axis])) < 0.01;
+    expect(bands.filter((f) => flat(f, 'y'))).toHaveLength(2 * (1 + 2));
+    expect(bands.filter((f) => flat(f, 'x'))).toHaveLength(2 * (1 + 2));
+    // and each end's bands stand off outward, past the shelf's own end, like the long faces' do
+    for (const f of bands.filter((b) => flat(b, 'x'))) {
+      const xs = f.pts.map((p) => p.x);
+      expect(Math.min(...xs) < 0 || Math.max(...xs) > 3).toBe(true);
+    }
   });
   it('buildSceneFaces paints rows from shelf meta', () => {
     const s = { ...el('shelf', 'rect', { x: 4, y: 4, w: 3, h: 1, rot: 0 }), meta: '{"levels":2,"height":2}' };
     const faces = buildSceneFaces(floor, [s]);
-    expect(thinBands(faces)).toHaveLength(2 * (1 + 2));
+    expect(thinBands(faces)).toHaveLength(4 * (1 + 2)); // all the way round: both long faces and both ends
     expect(Math.max(...faces.flatMap((f) => f.pts.map((p) => p.z)))).toBeCloseTo(2);
   });
 });
@@ -792,8 +801,8 @@ describe('shelf-detail LOD (camera distance + hysteresis)', () => {
     const full = buildSceneFaces(floor, [shelf]);
     const solid = buildSceneFaces(floor, [shelf], MODERN_THEME, { shelfDetail: 'solid' });
     expect(solid.length).toBeLessThan(full.length);
-    // default 4 rows: plinth + one shadow strip per row, on both long faces
-    expect(thinBands(full)).toHaveLength(2 * (1 + 4));
+    // default 4 rows: plinth + one shadow strip per row, on all four sides
+    expect(thinBands(full)).toHaveLength(4 * (1 + 4));
     expect(thinBands(solid)).toHaveLength(0);
     const wall = el('wall', 'polyline', [[2, 2], [6, 2]]);
     expect(buildSceneFaces(floor, [wall], MODERN_THEME, { shelfDetail: 'solid' }))
@@ -827,5 +836,37 @@ describe('stockFaces — per-shelf boards and item size', () => {
       }
       expect(new Set(f!.pts.map((p) => `${p.x},${p.y},${p.z}`)).size).toBe(4); // four distinct corners
     }
+  });
+});
+
+describe('labels on the 3D floor', () => {
+  const at = (x: number, y: number, w = 100, h = 12) => labelBox(x, y, w, h);
+
+  it('writes a shelf\'s title only along a shelf long enough to hold it', () => {
+    // "Potato Chips" is 74 px; on a 3.5 m run seen up close it fits, from far off it does not
+    expect(shelfTitleFits(74, 180, at(400, 300), [])).toBe(true);
+    expect(shelfTitleFits(74, 60, at(400, 300), [])).toBe(false);
+  });
+
+  it('keeps the first of two titles that would write over each other — the two runs of one gondola', () => {
+    const north = at(400, 300);
+    const south = at(402, 306); // 0.5 m away on the floor: a few pixels apart on screen
+    expect(labelClears(south, [north])).toBe(false);
+    expect(shelfTitleFits(74, 180, south, [north])).toBe(false);
+    const far = at(402, 340); // zoomed in, the runs have come apart
+    expect(shelfTitleFits(74, 180, far, [north])).toBe(true);
+  });
+
+  it('measures a turned label by the box it takes on screen', () => {
+    const flat = labelBox(100, 100, 80, 10);
+    expect([flat.x0, flat.y0, flat.x1, flat.y1]).toEqual([60, 95, 140, 105]);
+    const upright = labelBox(100, 100, 80, 10, Math.PI / 2);
+    expect(upright.x0).toBeCloseTo(95, 6);
+    expect(upright.y1).toBeCloseTo(140, 6);
+  });
+
+  it('lets titles sit side by side, a hair apart', () => {
+    expect(labelClears(at(202, 100), [at(100, 100)])).toBe(true); // 2 px between them: the pad
+    expect(labelClears(at(201, 100), [at(100, 100)])).toBe(false); // 1 px: written over
   });
 });

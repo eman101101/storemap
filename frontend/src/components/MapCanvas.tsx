@@ -3,7 +3,7 @@ import type { Floor, MapElement, PointGeom, PolyGeom, Product, RectGeom, Product
 import { groupDisplayName, locationFlags } from '../types';
 import {
   elementContains, elementPoints, fitViewport, HANDLE_TYPES, handleCursor, polyPoints, polyMidpoint, rectCorners,
-  resizeRect, rotateRectTo, shelfAnchor, snap, snapPt, translateElement,
+  resizeRect, rotateRectTo, shelfAnchor, snap, snapPt, translateElement, focusZoom, sectionMinFrame,
   type FitInsets, type HandleType, type Viewport, type WorldPt,
 } from '../lib/geometry';
 import { TYPE_COLOR, TYPE_STROKE, shade, inkOn } from '../lib/mapColors';
@@ -291,7 +291,8 @@ export default function MapCanvas(props: Props) {
     if (!focus) return;
     if (focus.box) {
       // a section of the floor: frame it whole, in the room the controls and
-      // the cards laid over the map leave (never closer in than 14 × 10 m)
+      // the cards laid over the map leave — never closer in than sectionMinFrame
+      // (14 × 10 m on a big-box floor, half of a small one)
       const b = focus.box;
       const base = fitProps?.insets ?? { top: 0, bottom: 60, left: 16, right: 84 };
       // the section's own card sits under the top bar (or across the width, on a phone, where the
@@ -299,14 +300,15 @@ export default function MapCanvas(props: Props) {
       const insets = fitProps
         ? { ...base, top: (base.top ?? 0) + (b.keepTop ?? 220) + 4, bottom: (base.bottom ?? 0) + 56 }
         : { ...base, top: b.keepTop ?? 220 };
-      const fit = fitViewport(Math.max(b.x1 - b.x0, 14), Math.max(b.y1 - b.y0, 10), size.w, size.h, fitProps?.pad ?? 24, insets);
-      const s = Math.min(30, fit.scale);
+      const least = sectionMinFrame(floor.width_m, floor.height_m);
+      const fit = fitViewport(Math.max(b.x1 - b.x0, least.w), Math.max(b.y1 - b.y0, least.h), size.w, size.h, fitProps?.pad ?? 24, insets);
+      const s = focusZoom('box', fit.scale, fitViewport(floor.width_m, floor.height_m, size.w, size.h, fitProps?.pad, fitProps?.insets).scale);
       const cx = (insets.left ?? 0) + (size.w - (insets.left ?? 0) - (insets.right ?? 0)) / 2;
       const cy = (insets.top ?? 0) + (size.h - (insets.top ?? 0) - (insets.bottom ?? 0)) / 2;
       onViewport({ scale: s, tx: cx - ((b.x0 + b.x1) / 2) * s, ty: cy - ((b.y0 + b.y1) / 2) * s });
       return;
     }
-    const s = Math.min(30, Math.max(8, size.w / 22));
+    const s = focusZoom('pin', size.w / 22, fitViewport(floor.width_m, floor.height_m, size.w, size.h, fitProps?.pad, fitProps?.insets).scale);
     onViewport({ scale: s, tx: size.w / 2 - focus.x * s, ty: size.h / 2 - focus.y * s });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus?.seq]);

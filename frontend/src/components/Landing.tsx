@@ -22,7 +22,7 @@ import { useTheme } from '../theme';
 const EXAMPLES = [
   { slug: 'walmart-example', name: 'Walmart Example', kind: 'Supercenter' },
   { slug: 'home-depot-example', name: 'Home Depot Example', kind: 'Hardware Store' },
-  { slug: 'convenience-store-example', name: 'Corner Store Example', kind: 'Convenience Store' },
+  { slug: 'convenience-store-example', name: 'Convenience Store Example', kind: 'Convenience Store' },
 ];
 /** Stable identity for the effect that loads them (EXAMPLES is module-level). */
 const EXAMPLE_SLUGS = EXAMPLES.map((ex) => ex.slug);

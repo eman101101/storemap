@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Seeds the three homepage example stores — Walmart (the big-box reference
- * floor plan), Home Depot (hardware) and the Corner Store (convenience). In
+ * floor plan), Home Depot (hardware) and the Convenience Store. In
  * each, every area is a department (zone) and every shelf one titled item
  * group. Each group carries ONE map pin (meta.groupPin, sized to the group's
  * plan length) plus its items as planogram-only facings (meta.groupOnly) —
@@ -189,6 +189,17 @@ function loadBulkCatalog(spec, storeId, floorId) {
   return true;
 }
 
+// The demo's own store carries its spec's listing — its name, address,
+// description and hours: an example that was renamed or described afresh has
+// to reach the databases that seeded it under the old name. Writes only on a
+// difference; returns whether it did.
+function syncListing(spec, storeId) {
+  const row = db.prepare('SELECT name, address, description, hours FROM stores WHERE id = ?').get(storeId);
+  if (!row || (row.name === spec.name && row.address === spec.address && row.description === spec.description && row.hours === spec.hours)) return false;
+  db.prepare('UPDATE stores SET name = ?, address = ?, description = ?, hours = ? WHERE id = ?').run(spec.name, spec.address, spec.description, spec.hours, storeId);
+  return true;
+}
+
 function seedExample(spec, ownerEmail, ownerName) {
   const resetThis = reset || process.argv.includes(`--reset-${spec.slug}`);
   const added = stockEverything(spec);
@@ -232,18 +243,12 @@ function seedExample(spec, ownerEmail, ownerName) {
   const locCount = db.prepare(`SELECT COUNT(*) AS n FROM product_locations WHERE floor_id = ? AND ${OWNED_FACINGS}`).get(fl.id).n;
   const locDrift = locCount !== spec.locations.length;
   const laidOut = db.prepare('SELECT value FROM app_settings WHERE key = ?').get(layoutKey(spec.slug))?.value;
-  const layoutChanged = laidOut !== String(LAYOUT_VERSION);
-  if (shelves > 0 && (resetThis || (demoOwned && (sizeChanged || locDrift || layoutChanged)))) {
-    db.prepare('DELETE FROM product_locations WHERE floor_id = ?').run(fl.id);
-    db.prepare('DELETE FROM products WHERE store_id = ?').run(st.id);
-    db.prepare('DELETE FROM categories WHERE store_id = ?').run(st.id);
-    db.prepare('DELETE FROM map_elements WHERE floor_id = ?').run(fl.id);
-    db.prepare('DELETE FROM app_settings WHERE key = ?').run(catalogKey(spec.slug)); // the catalogue went with the rebuild
-    db.prepare('UPDATE stores SET description = ?, hours = ? WHERE id = ?').run(spec.description, spec.hours, st.id);
-    shelves = 0;
+  const layoutChanged = laidOut !== String(spec.layoutVersion ?? LAYOUT_VERSION);
+  const rebuild = shelves > 0 && (resetThis || (demoOwned && (sizeChanged || locDrift || layoutChanged)));
+  if (rebuild) {
     console.log(`Reset ${spec.name} — rebuilding (${resetThis ? 'asked for' : sizeChanged ? 'spec changed' : locDrift ? 'pin count changed' : 'layout version changed'}).`);
   }
-  if (shelves > 0) {
+  if (shelves > 0 && !rebuild) {
     if (demoOwned) {
       const photos = repointPhotos(spec, st.id);
       if (photos) console.log(`  ${photos} product photos updated in place.`);
@@ -251,6 +256,7 @@ function seedExample(spec, ownerEmail, ownerName) {
     console.log(`${spec.name} layout already present — skipping (use --reset-${spec.slug} to rebuild).`);
     // the catalogue follows the same rule as everything else on this path
     if (demoOwned && isBulkStore(spec.slug)) loadBulkCatalog(spec, st.id, fl.id);
+    if (demoOwned && syncListing(spec, st.id)) console.log(`  ${spec.name}: the store's listing brought up to its spec's.`);
     reportUnstocked(spec.slug);
     return;
   }
@@ -263,9 +269,22 @@ function seedExample(spec, ownerEmail, ownerName) {
     'INSERT INTO products (id, store_id, category_id, name, brand, sku, barcode, description, price, image_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
   );
   const insL = db.prepare('INSERT INTO product_locations (id, product_id, floor_id, x, y, rot, meta) VALUES (?, ?, ?, ?, ?, 0, ?)');
-  // single transaction: the big-box spec writes thousands of rows in one commit
+  // single transaction: the big-box spec writes thousands of rows in one commit — and, on a rebuild, the old
+  // store's rows go in that same commit. A server reading while this runs (the seed is run against a live
+  // database) sees the whole of one layout or the whole of the other: never the store with its old rows gone
+  // and its new ones not yet in, which is an empty store to every reader.
   db.exec('BEGIN');
   try {
+    if (rebuild) {
+      db.prepare('DELETE FROM product_locations WHERE floor_id = ?').run(fl.id);
+      db.prepare('DELETE FROM products WHERE store_id = ?').run(st.id);
+      db.prepare('DELETE FROM categories WHERE store_id = ?').run(st.id);
+      db.prepare('DELETE FROM map_elements WHERE floor_id = ?').run(fl.id);
+      db.prepare('DELETE FROM app_settings WHERE key = ?').run(catalogKey(spec.slug)); // the catalogue went with the rebuild
+      // the demo's own store takes its spec's whole listing; a store reset by hand keeps its name
+      if (demoOwned) syncListing(spec, st.id);
+      else db.prepare('UPDATE stores SET description = ?, hours = ? WHERE id = ?').run(spec.description, spec.hours, st.id);
+    }
     spec.elements.forEach((e, z) => insE.run(randomUUID(), fl.id, e.type, e.shape, JSON.stringify(e.geometry), e.label, e.color ?? '', e.meta ?? '{}', z + 1));
     const catId = {};
     for (const c of spec.categories) {
@@ -292,7 +311,7 @@ function seedExample(spec, ownerEmail, ownerName) {
       photoSyncKey(spec.slug), photoFingerprint(spec)
     );
     db.prepare('INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(
-      layoutKey(spec.slug), String(LAYOUT_VERSION)
+      layoutKey(spec.slug), String(spec.layoutVersion ?? LAYOUT_VERSION)
     );
     db.exec('COMMIT');
   } catch (err) {

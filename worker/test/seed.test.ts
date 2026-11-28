@@ -33,12 +33,15 @@ const inside = (rect: { x: number; y: number; w: number; h: number; rot?: number
 
 describe('example specs', () => {
   it('every example stocks its whole catalogue — one pin per group', () => {
-    for (const [slug, build] of MAPS) {
+    for (const [slug, build, node] of MAPS) {
       const spec = build();
       const shelves = spec.elements.filter((e) => e.type === 'shelf');
       const pins = spec.locations.filter((l) => l.groupPin);
       expect(spec.slug, 'the spec names its store').toBe(slug);
       expect(pins.length, `${slug}: one map pin per shelf group`).toBe(shelves.length);
+      // the layout version is each example's own — bumped in both engines together, so a rebuild of one store
+      // never takes the other two (and their loaded catalogues) with it
+      expect(spec.layoutVersion, `${slug}: the Worker and the Node seeder lay it out under one version`).toBe(node().layoutVersion);
       expect(new Set(pins.map((l) => l.product)).size, `${slug}: each pin belongs to its own item`).toBe(pins.length);
       // nothing sits in the catalogue unstocked — that is what a search lists as "out of stock"
       expect([...new Set(spec.locations.map((l) => l.product))].sort((a, b) => a - b), `${slug}: every item faces on a shelf`).toEqual(

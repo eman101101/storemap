@@ -7,6 +7,7 @@
  */
 import "./demo-catalog-kinds-hardware.mjs";
 import "./demo-catalog-kinds-general.mjs";
+import "./demo-catalog-kinds-home.mjs";
 import { D } from "./demo-catalog-kit.mjs";
 
 export default {
@@ -20,6 +21,8 @@ export default {
 `),
   "Paint": D(`
 -~BEHR|Glidden|PPG|KILZ|Rust-Oleum|Zinsser|Minwax|Varathane|Thompson's WaterSeal|Flood|Cabot|Sikkens~paint
+-~3M|Scotch|Gorilla|ShurTech|Duck|FrogTape|Intertape|IPG|Tesa|Nashua~tape
+-~Gorilla|Loctite|Liquid Nails|DAP|J-B Weld|E6000|3M|Sika|Soudal|Devcon|Titebond~adhesive
 `),
   "Lumber": D(`
 -~Weyerhaeuser|Georgia-Pacific|Roseburg|Arauco|Boise Cascade|West Fraser|Canfor|Sierra Pacific|WeatherShield|Severe Weather|MicroPro Sienna|ProWood|Culpeper|Outdoor Essentials|Veranda|UFP~lumber
@@ -67,8 +70,8 @@ Garden Hose~Gilmour|Flexzilla|NeverKink|Dramm|Water Right|Teknor Apex|Zero-G|Swa
 -~Jeld-Wen|Masonite|Therma-Tru|Andersen|Pella|Marvin|Milgard|Simonton|Atrium|Champion|MMI Door|Larson|Ply Gem|MI Windows|Soft-Lite~doorWindow
 `),
   "Kitchens & Bath": D(`
--~Kohler|Delta|Moen|American Standard|Glacier Bay|Hampton Bay|Home Decorators Collection|Kraus|VIGO|Signature Hardware|Native Trails|Water Creation|Herbeau|Rohl|Perrin & Rowe|Shaws|Victoria + Albert|Cheviot|MTI Baths|Hydro Systems|Jacuzzi|Everbilt~plumbing
--~Glacier Bay|Hampton Bay|Home Decorators Collection|Kohler|Kraus|VIGO|Signature Hardware|Native Trails|Water Creation|Cutler Kitchen & Bath|Centec|Design House|Ronbow|Jeffrey Alexander|JSI Cabinetry|Hampton Bay Cabinets|Home Decorators Collection Cabinets|Thomasville Cabinetry~storage
+-~Kohler|Delta|Moen|American Standard|Glacier Bay|Hampton Bay|Home Decorators Collection|Kraus|VIGO|Signature Hardware|Native Trails|Water Creation|Herbeau|Rohl|Perrin & Rowe|Shaws|Victoria + Albert|Cheviot|MTI Baths|Hydro Systems|Jacuzzi|Everbilt~bathFixture
+-~Glacier Bay|Hampton Bay|Home Decorators Collection|Kohler|Kraus|VIGO|Signature Hardware|Native Trails|Water Creation|Cutler Kitchen & Bath|Centec|Design House|Ronbow|Jeffrey Alexander|JSI Cabinetry|Hampton Bay Cabinets|Home Decorators Collection Cabinets|Thomasville Cabinetry~cabinetry
 `),
   "Seasonal": D(`
 -~Home Accents Holiday|GE|National Tree Company|Balsam Hill|Vickerman|Puleo International|Fraser Hill Farm|Best Choice Products|Costway|Goplus|SereneLife|Glitzhome|Evergreen|DII~holiday

@@ -53,7 +53,7 @@ npx wrangler deploy        # from the repo root; builds + deploys
 ## 2a · Load the example stores' catalogues
 
 The example stores carry big-box assortments — **Walmart 120,000 · Home Depot
-40,000 · Corner Store 8,000 SKUs** — made by `backend/scripts/demo-catalog.mjs`:
+40,000 · Convenience Store 8,000 SKUs** — made by `backend/scripts/demo-catalog.mjs`:
 real brands, no photos, every SKU stocked on the shelf of its department that
 holds its sort of product, with the board it stands on and its place along
 the shelf. Far too many rows for a Worker to write on a request, so the
@@ -79,7 +79,7 @@ node worker/scripts/load-demo-catalog.mjs --remote      # needs `wrangler login`
 - What a load writes: the three catalogues are 360,000 rows, which D1 counts
   as about **1.8 million rows written** (every index and the search index
   adds to it — roughly 5 per catalogue row: Walmart ≈ 1.3 million, Home Depot
-  ≈ 440,000, the Corner Store ≈ 90,000). **Workers Paid** has no daily cap, so
+  ≈ 440,000, the Convenience Store ≈ 90,000). **Workers Paid** has no daily cap, so
   one run loads everything in a few minutes. **Workers Free** allows 100,000
   rows written a day and nothing can write once past that until 00:00 UTC —
   on it, load with a budget once a day per store
@@ -88,8 +88,24 @@ node worker/scripts/load-demo-catalog.mjs --remote      # needs `wrangler login`
   for catalogues this size.
 - To change what the stores stock: edit the catalogue tables, bump
   `CATALOG_VERSION` in `demo-catalog.mjs`, deploy, run the loader. A changed
-  floor plan (`LAYOUT_VERSION`) makes the Worker rebuild the stores on its
-  next start — load the catalogue after that first hit.
+  floor plan makes the Worker rebuild that store on its next start — load the
+  catalogue after that first hit. The layout version is each example's own
+  (`layoutVersion` in its spec, in `worker/src/seed.ts` and
+  `backend/scripts/demo-specs.mjs`): bump the one whose plan changed and the
+  other two keep their catalogues.
+- An example's listing — its name, address, description and hours — follows
+  its spec on every boot (and every run of the seed script), for the demo's
+  own store only: a renamed example reaches the databases that seeded it under
+  the old name, and nothing is written while they agree. The **Convenience
+  Store Example** was the Corner Store Example until its plan was redrawn; it
+  is still `convenience-store-example`, so links to it keep working.
+- A store being rebuilt is held off rather than served half-built. Until
+  2026-11 the first requests after a deploy could read one between its old
+  rows going and its new ones landing — an empty store, which the edge cache
+  then served for five minutes ("0 items", no map). The seeder now flags a
+  store for the whole of its rebuild (`seed:building:<slug>`); the public API
+  waits on that flag, up to 8 s, and otherwise answers **503 — try again**,
+  a status no cache keeps, and the store view simply asks again.
 
 ## 3 · Lock it down (before sharing the URL publicly)
 

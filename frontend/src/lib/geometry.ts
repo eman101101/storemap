@@ -45,6 +45,27 @@ export function fitViewport(worldW: number, worldH: number, cw: number, ch: numb
   };
 }
 
+/**
+ * The zoom (px per metre) a focus brings. `rest` is the zoom at which the whole
+ * floor fits the canvas; `frame` the zoom the focus itself asks for — a picked
+ * pin's reading zoom, or a section's fitted frame. It is read relative to the
+ * floor: the closest-in a focus goes is 30 px/m or two and a half times the
+ * floor's own fit, whichever is further, and a picked pin never shows the floor
+ * smaller than twice that fit. A big-box shelf keeps its context as before; a
+ * corner shop's shelf fills the view instead of shrinking the whole shop.
+ */
+export function focusZoom(kind: 'pin' | 'box', frame: number, rest: number): number {
+  const closest = Math.max(30, rest * 2.5);
+  if (kind === 'box') return Math.min(closest, Math.max(0.02, frame));
+  return Math.min(closest, Math.max(8, frame, rest * 2));
+}
+
+/** The least a section's frame shows, so one shelf is not blown up out of all
+ *  context: 14 × 10 m on a big floor, half the floor on a small one. */
+export function sectionMinFrame(floorW: number, floorH: number): { w: number; h: number } {
+  return { w: Math.min(14, floorW / 2), h: Math.min(10, floorH / 2) };
+}
+
 export function snap(v: number, grid: number | null): number {
   return grid ? Math.round(v / grid) * grid : v;
 }

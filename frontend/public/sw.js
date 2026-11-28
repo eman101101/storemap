@@ -59,6 +59,16 @@ self.addEventListener('activate', (e) => {
   );
 });
 
+/** Does a public store payload carry a map? (Anything that is not one does.) */
+async function hasMap(res) {
+  try {
+    const body = await res.json();
+    return !Array.isArray(body.elements) || body.elements.length > 0;
+  } catch {
+    return true;
+  }
+}
+
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
@@ -93,7 +103,14 @@ self.addEventListener('fetch', (e) => {
       caches.open(DATA_CACHE).then((c) =>
         c.match(e.request).then((hit) => {
           const net = fetch(e.request)
-            .then((res) => { if (res.ok) c.put(e.request, res.clone()); return res; })
+            // a payload with no map in it is a store caught mid-update (its old
+            // rows gone, its new ones not yet in). It may be shown if that is all
+            // there is, but it is never kept: an offline copy of it is "0 items"
+            // for as long as the copy lasts.
+            .then(async (res) => {
+              if (res.ok && (await hasMap(res.clone()))) c.put(e.request, res.clone());
+              return res;
+            })
             .catch(() => hit);
           return hit || net;
         })

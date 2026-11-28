@@ -360,7 +360,9 @@ The Canvas2D 3D engine (ARCHITECTURE §8 covers the concepts):
 - **Meshes**: `boxFaces` (extrude + flat-shade by `|n·L|`), `subdivideFaces`
   (≤ 4 m tiles; horizontal solid faces get 0.6 m depth rows),
   `buildSceneFaces` (floor slab, 1 m grid lines at layer 0.25, decals at 0.5,
-  solids at layer 2, walls 3.2 m / shelves 1.5 m), `stockFaces` (product
+  solids at layer 2, walls 3.2 m / shelves 1.5 m), `shelfFaces` (the board
+  lines — plinth and shadow strips — on all four sides of a shelf, so each
+  line goes right round it), `stockFaces` (product
   facing blocks on shelf-wall anchors — never camera-culled),
   `routeFaces` (0.45 m ribbon at z 0.07 + corner joint patches, layer 1).
 - **Ordering**: `buildFaceBSP`/`traverseFaceBSP`/`buildSceneBSP` — per-layer
@@ -370,7 +372,13 @@ The Canvas2D 3D engine (ARCHITECTURE §8 covers the concepts):
 - **`renderScene`**: project+clip all faces (or walk the cached BSP), backdrop
   gradient, stroke/fill in order, then the overlay pass — marker billboards,
   product pin dots (on-wall or pole fallback), labels (depth-scaled, identical
-  text within 140 px deduped) — returning `PinHit[]` for tap targeting.
+  text within 140 px deduped) — returning `PinHit[]` for tap targeting. A
+  label is written only where it fits (`labelBox`, `labelClears`,
+  `shelfTitleFits`): clear of every label already laid down, and a shelf's
+  title no longer on screen than the shelf it lies along. Areas come first in
+  the elements and keep their names; on a floor of narrow shelves (the two
+  runs of one gondola, titles longer than their shelf) the rest come in on
+  zooming instead of writing over each other.
 
 ## `src/lib/shelfLayout.ts`
 
@@ -419,6 +427,13 @@ beside it when another stands back to back with it — so each side of an aisle
 reads its own department, at any zoom; any other shelf has it under its run,
 clear of titled shelves, area names and the other badges. A group pin's title
 follows the same size rule.
+**Focusing** (`focusZoom`, `sectionMinFrame` in `geometry.ts`): a picked pin
+or section is read relative to the floor's own fit, not in absolute metres. A
+section is framed whole, never closer in than 14 × 10 m or half the floor,
+whichever is smaller, and at 30 px/m or two and a half times the floor's fit,
+whichever is further; a picked pin never shows the floor smaller than twice
+its fit. On a big-box floor that is what it always was; on a corner shop's it
+zooms in on the shelf instead of shrinking the whole shop.
 `setPointerCapture` is guarded (synthetic-pointer safety).
 
 **`Map3D.tsx`** — Canvas host (ARCHITECTURE §8.11): owns size/DPR, cached

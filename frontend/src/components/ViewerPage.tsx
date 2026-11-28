@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { api } from '../api';
+import { api, ApiError } from '../api';
 import MapCanvas from './MapCanvas';
 import { shelfContaining } from '../lib/departments';
 import Map3D from './Map3D';
@@ -36,6 +36,10 @@ interface FloorRoute {
   points: WorldPt[];
   distanceM: number;
 }
+
+/** How often, and for how long, the store view asks again while the API says the store is being updated. */
+const UPDATING_RETRY_MS = 3000;
+const UPDATING_RETRIES = 30;
 
 /**
  * Where the item in the sheet was sent to: the facing ringed in the planogram,
@@ -87,6 +91,9 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   const [params] = useSearchParams();
   const [data, setData] = useState<PublicStorePayload | null>(preview?.payload ?? null);
   const [error, setError] = useState('');
+  // the store is being laid out again (a new layout has just shipped): its
+  // map is asked for again until it is whole, and the shopper is told so
+  const [updating, setUpdating] = useState(false);
   const [q, setQ] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [activeFloorId, setActiveFloorId] = useState('');
@@ -272,13 +279,36 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
       return;
     }
     if (!slug) return;
-    api.publicStore(slug)
-      .then((d) => {
-        setData(d);
-        setElements(d.elements.map(parseElement));
-        setActiveFloorId(d.floors[0]?.id ?? '');
-      })
-      .catch((e) => setError(e.message || 'Store not found'));
+    let live = true;
+    let timer = 0;
+    setUpdating(false);
+    const load = (again: number): void => {
+      api.publicStore(slug)
+        .then((d) => {
+          if (!live) return;
+          setUpdating(false);
+          setData(d);
+          setElements(d.elements.map(parseElement));
+          setActiveFloorId(d.floors[0]?.id ?? '');
+        })
+        .catch((e: unknown) => {
+          if (!live) return;
+          // "try again": the store's layout is being replaced behind the API,
+          // which holds off rather than serve it half-done. Not an error to
+          // show, nor one to give up on at once — asked again until it is whole.
+          if (e instanceof ApiError && e.status === 503 && again > 0) {
+            setUpdating(true);
+            timer = window.setTimeout(() => load(again - 1), UPDATING_RETRY_MS);
+            return;
+          }
+          setError((e instanceof Error && e.message) || 'Store not found');
+        });
+    };
+    load(UPDATING_RETRIES);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
   }, [slug, previewPayload]);
 
   const floor: Floor | null = useMemo(
@@ -845,7 +875,11 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
     );
   }
   if (!data || !floor) {
-    return <main className="viewer-loading"><p className="muted">Loading map…</p></main>;
+    return (
+      <main className="viewer-loading" role="status">
+        <p className="muted">{updating ? 'This store is being updated — its map is a moment away…' : 'Loading map…'}</p>
+      </main>
+    );
   }
 
   /** The fly-through is played on demand from the top bar's button. */

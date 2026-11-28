@@ -4,7 +4,7 @@
  * so both engines hold the very same catalogue.
  *
  * The example stores carry realistic big-box assortments — Walmart 120,000
- * SKUs, Home Depot 40,000, the Corner Store 8,000 — far more than the demo
+ * SKUs, Home Depot 40,000, the Convenience Store 8,000 — far more than the demo
  * photo pool covers. The generated items therefore carry NO photo (they
  * planogram as diagram tiles) and real brands (see the demo-catalog-*.mjs
  * line tables). Everything is deterministic: the same call always yields the
@@ -23,8 +23,11 @@ import HD from "./demo-catalog-homedepot.mjs";
 import CS from "./demo-catalog-corner.mjs";
 
 /** Bump when the generated catalogue should be reloaded (lines, totals, naming,
- *  or which shelf a kind of product is picked for). */
+ *  or which shelf a kind of product is picked for) — for the stores whose
+ *  catalogue changed: CATALOG_VERSIONS names a store's own, later version, so
+ *  only that store's catalogue is sent again. */
 export const CATALOG_VERSION = 3;
+export const CATALOG_VERSIONS = { 'home-depot-example': 4, 'convenience-store-example': 4 };
 
 /** How many SKUs each example store carries, its original demo items included. */
 export const STORE_TOTALS = {
@@ -46,15 +49,18 @@ export const STORE_SHARES = {
     "Tools & Hardware": 2.5, "Outdoor & Garden": 2.5, "Boys": 1.2, "Girls": 1.2, "Shoes": 2, "Mens": 1.3, "Ladies": 1.5,
     "Books & Media": 0.8, "Arts & Crafts": 1.5, "Celebrate": 1.2, "Seasonal": 1.5,
   },
+  // weighted by shelf count, so every shelf of the plan holds about as many SKUs
   "home-depot-example": {
-    "Power Tools": 5, "Hand Tools": 3.5, "Paint": 4.5, "Lumber": 2.5, "Plumbing": 3.5, "Electrical": 3.5, "Lighting": 2.5,
-    "Appliances": 1.8, "Hardware": 4, "Storage & Organization": 2.5, "Lawn & Garden": 3.5, "Grills & Outdoor": 1.2,
-    "Concrete": 0.8, "Roofing": 0.9, "Flooring": 1.5, "Safety & Workwear": 1.2, "Doors & Windows": 1.5, "Kitchens & Bath": 2.5,
-    "Seasonal": 1.5,
+    "Power Tools": 0.7, "Hand Tools": 0.7, "Paint": 3.3, "Lumber": 3.1, "Plumbing": 2.3, "Electrical": 2.5, "Lighting": 2.3,
+    "Appliances": 1.2, "Hardware": 1.3, "Storage & Organization": 2.0, "Lawn & Garden": 2.0, "Grills & Outdoor": 1.6,
+    "Concrete": 0.9, "Roofing": 0.9, "Flooring": 2.8, "Safety & Workwear": 0.7, "Doors & Windows": 2.8, "Kitchens & Bath": 2.2,
+    "Seasonal": 0.4,
   },
+  // weighted by shelf count, so every shelf of the plan holds about as many SKUs
   "convenience-store-example": {
-    "Soft Drinks": 2, "Milk & Dairy": 1, "Beer & Cider": 1, "Salty Snacks": 1.6, "Candy & Chocolate": 1.2, "Coffee & Tea": 0.8,
-    "Hot Food": 0.4, "Pantry Essentials": 0.6, "Household Essentials": 0.6, "Ice Cream": 0.8,
+    "Soft Drinks": 0.5, "Milk & Dairy": 0.25, "Beer & Cider": 0.5, "Deli": 0.25, "Fresh Produce": 0.25, "Fountain & Frozen Drinks": 0.75,
+    "Salty Snacks": 0.5, "Candy & Chocolate": 1, "Bakery": 0.5, "Coffee & Tea": 0.5, "Hot Food": 1, "Pantry Essentials": 1, "Household": 0.5,
+    "Auto Care": 0.5, "Health & Beauty": 0.75, "Seasonal": 0.75, "Magazines & Newspapers": 1.5,
   },
 };
 
@@ -302,6 +308,10 @@ export function brandFor(slug, category, index) {
  * `seed:layout:<slug>` and rebuild a present store when it differs — which is
  * also what retires a loaded catalogue (its rows go with the rebuild).
  */
+/** The layout version of an example spec that names none of its own (a spec's
+ *  `layoutVersion`). Bump ONE example's own version when its layout or SKU
+ *  scheme changes: that store alone is rebuilt on the next boot — and a loaded
+ *  catalogue goes with its store's rebuild, so the other examples keep theirs. */
 export const LAYOUT_VERSION = 3;
 
 /** A loaded catalogue is recorded in app_settings under this key. */
@@ -542,15 +552,183 @@ export function shelfForProducts(slug, category, lines, shelves, indexes, produc
 }
 
 /** Words a shelf's title does not say but its shelf holds (shelf → words), for
- *  titles too terse to match by. A Walmart shelf is named by its title; a Home
- *  Depot one by its index among its department's shelves, in spec order. */
+ *  titles too terse to match by. A shelf is named by its title. */
 const SHELF_WORDS = {
+  // The Convenience Store plan: a department's products by what they are, where its
+  // shelf titles are too terse to match every noun by name.
+  "convenience-store-example": {
+    "Soft Drinks": {
+      "Cola, Root Beer & Soda": ["ginger", "ale", "citrus"],
+      "Water, Juice & Sports Drinks": ["tea", "energy", "coconut", "tonic"],
+    },
+    "Beer & Cider": {
+      "Ale, Cider & Hard Seltzer": ["ipa", "stout", "radler", "seltzer", "wine", "hard", "lemonade"],
+    },
+    "Milk & Dairy": {
+      "Milk, Yogurt & Cheese": ["eggs", "butter", "half", "cream"],
+    },
+    "Deli": {
+      "Deli Sandwiches": ["sandwich", "wrap", "panini", "sub", "hoagie", "ciabatta", "flatbread", "croissant", "toastie", "slices", "salad", "hummus", "deli", "cheese", "club", "italian"],
+    },
+    "Fresh Produce": {
+      "Apples, Oranges & Bananas": ["berries", "strawberries", "blueberries", "raspberries", "blackberries", "grapes", "lemons", "limes", "clementines", "tangerines", "oranges", "peaches", "nectarines", "pears", "mangoes", "pineapples", "kiwis"],
+    },
+    "Fountain & Frozen Drinks": {
+      "Fountain Drinks": ["fountain"],
+      "Fountain Sodas & Frozen Drinks": ["frozen", "soda", "lemonade"],
+      "Slushies & Frozen Drinks": ["slushie", "italian"],
+    },
+    "Salty Snacks": {
+      "Potato Chips": ["crisps"],
+      "Tortilla Chips & Pretzels": ["popcorn", "nuts", "jerky", "meat", "sticks", "crackers", "puffs", "rinds", "nachos"],
+    },
+    "Candy & Chocolate": {
+      "Chocolate & Candy Bars": ["wafer", "nougat"],
+      "Gummy Candy & Peanut Butter Cups": ["sour", "worms", "bears"],
+      "Hard Candy & Licorice": ["jelly", "beans"],
+      "Chewy Candy & Sour Candy": ["chews"],
+    },
+    "Bakery": {
+      "Cookies & Muffins": ["rolls", "turnovers"],
+      "Donuts & Snack Cakes": ["jaffa", "madeleines"],
+    },
+    "Coffee & Tea": {
+      "Coffee & Tea": ["chai", "chocolate", "creamer", "latte"],
+      "K-Cup Pods & Instant Coffee": ["pods"],
+    },
+    "Hot Food": {
+      "Hot Dogs": ["burgers", "sandwiches", "cheese", "wraps", "paninis", "pork", "chili"],
+      "Hot Dogs & Corn Dogs": ["sausage", "pretzels", "sticks", "poppers", "rolls", "empanadas", "dumplings", "meatballs"],
+      "Hot Dogs & Taquitos": ["tacos", "burritos", "fries", "onion", "potatoes", "wedges"],
+      "Nachos & Quesadillas": ["pizza", "wings", "cheese", "biscuits", "bread", "breadsticks", "cinnamon", "donuts", "muffins", "bagels", "croissants", "cookies", "brownies", "samosa", "pie"],
+    },
+    "Pantry Essentials": {
+      "Cereal & Breakfast Bars": ["oatmeal", "granola", "pastries", "flakes"],
+      "Bread & Buns": ["muffins", "tortillas", "flatbread", "bagels", "pita", "sourdough", "loaf"],
+      "Canned Soup, Beans & Vegetables": ["chili", "tuna", "chicken", "broth", "chickpeas", "tomatoes"],
+      "Pasta, Rice & Peanut Butter": ["noodles", "sauce", "cheese", "sugar", "flour"],
+    },
+    "Household": {
+      "Batteries, Lighters & Chargers": ["charging", "cable", "bank", "lighter"],
+      "Paper Towels & Trash Bags": ["tissue", "soap", "detergent", "cleaners", "wipes", "sponges", "kitchen", "roll", "bin", "plates", "storage", "pads", "fresh"],
+    },
+    "Auto Care": {
+      "Car Wash & Tire Shine": ["wax", "cleaner", "polish", "detailer", "ceramic", "coating", "degreaser", "restorer", "remover", "jump", "starter", "inflator", "scraper"],
+    },
+    "Health & Beauty": {
+      "First Aid & Pain Relief": ["antacid"],
+      "Vitamins & Cold Medicine": ["allergy", "cough", "multivitamin"],
+      "Soap, Deodorant & Toothpaste": ["wash", "shampoo", "lotion", "gel"],
+    },
+    "Seasonal": {
+      "Wreaths & Holiday Décor": ["ornaments", "garlands", "stockings", "inflatables", "decorations", "figurines", "flameless", "lanterns", "trees", "lights", "nutcrackers", "calendars", "advent", "wreath", "pumpkin"],
+      "Balloons & Party Supplies": ["holiday", "hats", "favors", "tablecloths", "covers", "napkins", "treat", "goodie", "piñatas", "streamers", "confetti", "toppers", "blowers", "noisemakers", "bubbles", "glow", "booth", "backdrops", "candles", "sparklers", "decoration"],
+      "Gift Wrap & Greeting Cards": ["holiday", "wrapping", "paper", "tissue", "boxes", "bows", "ribbon", "cards", "invitations", "gift"],
+    },
+    "Magazines & Newspapers": {
+      "Celebrity & Entertainment Magazines": ["novel", "weekly", "health"],
+      "Food & Home Magazines": ["cookbook", "food"],
+      "Sports & Auto Magazines": ["sports", "auto", "technology"],
+      "News & Politics Magazines": ["crossword", "puzzle", "business"],
+      "Lifestyle & Fashion Magazines": ["monthly", "travel", "parenting"],
+      "Newspapers": ["edition"],
+    },
+  },
+  // The Home Depot plan: a department's products by what they are, where its
+  // shelf titles are too terse to match every noun by name.
   "home-depot-example": {
-    Lumber: { 1: ["plywood", "osb", "mdf", "particle", "hardboard", "panel", "sheathing"] },
-    Paint: { 0: ["interior"], 1: ["exterior", "stain", "deck", "waterproof", "sealer", "primer"] },
-    Appliances: { 0: ["refrigerator", "range", "oven", "dishwasher", "cooktop", "freezer"], 1: ["washer", "dryer", "laundry", "microwave", "compact"] },
-    Plumbing: { 0: ["pipe", "fitting", "elbow", "tee", "coupling", "adapter", "nipple", "union", "flange", "valve"], 1: ["faucet", "sink", "toilet", "shower", "tub", "drain", "tank"] },
-    "Lawn & Garden": { 0: ["fertilizer", "weed", "seed", "soil", "mulch", "compost", "insect"], 1: ["mower", "trimmer", "blower", "chainsaw", "tiller", "edger"], 2: ["hose", "sprinkler", "watering", "planter", "bird", "pruner", "shovel", "rake", "trowel", "gloves", "shears"] },
+    "Hand Tools": {
+      "Screwdrivers & Plier Sets": ["strippers", "crimpers"],
+      "Hammers, Wrenches & Sockets": ["ratchets", "drivers", "key", "wrench", "sledgehammers", "combination", "mallets"],
+      "Tape Measures & Levels": ["squares", "chalk", "awls", "punch", "punches", "nail"],
+      "Chisels, Saws & Utility Knives": ["snips", "cutters", "planes", "hacksaws"],
+      "Clamps, Vises & Bench Tools": ["files", "rasps", "staple", "guns", "joints", "pry", "bars", "extension"],
+    },
+    "Hardware": {
+      "Door Knobs, Door Levers & Deadbolts": ["handlesets", "hinges"],
+      "House Numbers, Hooks & Door Knockers": ["towel", "bars", "rings", "robe", "shower", "curtain", "rods", "mail", "slots", "stoppers", "backplates", "barn", "pocket"],
+      "Nuts, Washers & Bolts": ["hex", "carriage"],
+    },
+    "Kitchens & Bath": {
+      "Storage Drawers & Under-Bed Storage": ["benches", "ottomans"],
+    },
+    "Power Tools": {
+      "Cordless Drills & Impact Drivers": ["wrench"],
+      "Circular Saws, Miter Saws & Jigsaws": ["reciprocating", "band", "pole"],
+      "Grinders, Sanders & Routers": ["die", "bench", "polishers"],
+      "Nailers, Oscillating Tools & Heat Guns": ["rotary", "demolition"],
+      "Table Saws & Combo Kits": ["press", "cut", "planer", "blower", "vacuum", "chainsaw", "hedge", "trimmer"],
+    },
+    "Paint": {
+      "Painter’s Tape & Masking Tape": ["washi", "kraft", "stucco"],
+      "Duct Tape & Electrical Tape": ["vinyl", "friction", "rubber", "splicing", "harness", "gaffers"],
+      "Foam Tape & Mounting Tape": ["double", "sided", "aluminum", "foil", "filament", "drywall", "fiber", "thread", "seal", "teflon", "flashing", "seam", "window", "rescue", "fusing", "barricade", "butyl", "silicone"],
+      "Super Glue & Epoxy": ["cyanoacrylate", "bonder", "craft"],
+      "Wood Glue & Construction Adhesive": ["hot"],
+      "Tile Adhesive & Flooring Adhesive": ["carpet", "plastic", "metal", "glass", "fabric", "marine", "automotive", "heat", "resistant", "welding"],
+      "Polyurethane & Hybrid Polymer Sealant": ["gasket", "maker", "mastic", "threadlocker", "retaining", "putty"],
+    },
+    "Doors & Windows": {
+      "Blinds & Shades": ["treatments"],
+      "Replacement & New Construction Windows": ["egress", "wells"],
+      "Picture, Garden & Bay Windows": ["bow"],
+      "Interior Trim & Door Casing": ["baseboards", "crown", "molding", "chair", "rail", "wainscoting"],
+      "Hurricane Shutters & Exterior Shutters": ["storm"],
+    },
+    "Roofing": {
+      "Roof Shingles & Architectural Shingles": ["tab", "ridge", "caps", "starter", "underlayment", "ice", "water", "shield"],
+      "Roof Coating & Roof Sealant": ["cement"],
+      "Gutters & Downspouts": ["guards"],
+      "Metal Roofing & Corrugated Panels": ["panels", "polycarbonate"],
+      "Roof Vents, Roof Flashing & Drip Edge": ["ridge", "jacks", "skylights"],
+    },
+    // the appliance displays are 1.5 m wide: short names, the rest of each range by what it is
+    "Appliances": {
+      "Refrigerators": ["wine", "coolers", "french", "door"],
+      "Ice Makers": ["beverage", "centers"],
+      "Ranges & Ovens": ["wall", "cooktops", "gas", "electric", "induction"],
+      "Microwaves": ["range", "hoods"],
+      "Dishwashers": ["trash", "compactors", "disposals"],
+      "Washers & Dryers": ["water", "heaters", "laundry"],
+      "Air Conditioners": ["dehumidifiers"],
+      "Vacuums": ["humidifiers", "space"],
+    },
+    "Seasonal": {
+      "Christmas Trees & Christmas Lights": ["garlands", "stockings", "skirts", "toppers", "stands"],
+      "Holiday Ornaments & Wreaths": ["nutcrackers", "figurines", "globes", "nativity", "dreidels", "menorahs", "advent", "calendars", "candles", "lanterns"],
+      "Holiday Inflatables & Yard Decorations": ["pumpkins", "ghosts", "skeletons", "scarecrows", "eggs", "flags", "bunting"],
+    },
+    "Grills & Outdoor": {
+      "Grill Tools & Grill Covers": ["brushes", "mats", "baskets", "skewers", "thermometers"],
+      "Charcoal, Wood Chips & Smoking Wood": ["pellets", "fire", "starters", "chimney"],
+      "Gas & Pellet Grills": ["griddles", "electric", "portable"],
+      "Patio Furniture Sets": ["chairs", "tables", "adirondack", "porch", "swings", "hammocks"],
+      "Patio Umbrellas & Shade Sails": ["awnings", "canopies", "gazebos", "pergolas"],
+      "Fire Pits, Patio Heaters & Outdoor Fireplaces": ["torches"],
+      "Coolers, Deck Boxes & Firewood Racks": ["log", "carriers"],
+    },
+    "Lawn & Garden": {
+      "Riding & Zero-Turn Mowers": ["lawn", "rear", "engine", "rider"],
+      "Push & Self-Propelled Mowers": ["lawn", "robot", "reel", "walk", "behind"],
+      "Grass Seed & Sod": ["repair"],
+    },
+    "Concrete": {
+      "Concrete Mix & Cement": ["sand", "paver", "base", "hydraulic", "bonding", "agent"],
+      "Concrete Patch & Asphalt Patch": ["patcher", "resurfacer"],
+      "Concrete Sealer & Driveway Sealer": ["primer"],
+      "Epoxy Coating & Garage Floor Coating": ["leveler", "leveling", "underlayment"],
+    },
+    "Lumber": {
+      "2x10, 2x12 & 4x4 Timbers": ["2x8"],
+      "1x4, 1x6 & 1x12 Boards": ["1x2", "1x3", "2x2", "2x3", "1x10", "1x8"],
+    },
+    "Safety & Workwear": {
+      "Safety Glasses & Work Gloves": ["goggles", "shields", "helmets", "nitrile", "latex", "leather", "puncture", "chemical", "breathable", "insulated", "thermal", "cut"],
+      "Hard Hats & Safety Vests": ["hearing", "protection", "ear", "plugs", "muffs", "bump", "caps", "knee", "pads", "back", "belts", "vis", "reflective", "class", "harnesses", "lanyards", "lifelines", "rope", "grabs", "carabiners", "anchors"],
+      "First Aid & Fire Safety": ["extinguishers", "cones", "signs", "caution", "barricade", "lockout", "tagout", "padlocks", "spill", "eyewash", "escape", "ladders", "nets", "guardrails", "warning", "lights", "detectors", "monoxide"],
+      "Respirators & Dust Masks": ["cartridges", "coveralls", "rain", "suits", "bibs", "overalls", "aprons", "sleeves", "flame"],
+      "Work Boots & Steel-Toe Boots": ["composite", "soft", "slip", "electrical", "hazard"],
+    },
   },
   "walmart-example": {
     // one kind of product split between shelves by what it is
@@ -590,13 +768,25 @@ const SHELF_WORDS = {
 const on = (title, kinds) => Object.fromEntries(kinds.map((kind) => [kind, title]));
 
 /** Where a kind of product is shelved when a department's shelf titles don't
- *  say — or say it for several at once. A Walmart shelf is named by its title
- *  (it survives the layout being drawn again); a Home Depot one by its index
- *  among its department's shelves, in spec order. Where PICKS names its kind,
- *  there. */
+ *  say — or say it for several at once. A shelf is named by its title (it
+ *  survives the layout being drawn again). Where PICKS names its kind, there. */
 const SHELF_PICKS = {
+  "convenience-store-example": {
+    "Soft Drinks": { cola: "Cola, Root Beer & Soda", lemonLime: "Cola, Root Beer & Soda", citrusSoda: "Cola, Root Beer & Soda", rootBeer: "Cola, Root Beer & Soda", gingerAle: "Cola, Root Beer & Soda", fruitSoda: "Cola, Root Beer & Soda", sportsDrink: "Water, Juice & Sports Drinks", energyDrink: "Water, Juice & Sports Drinks", water: "Water, Juice & Sports Drinks", sparklingWater: "Water, Juice & Sports Drinks", juice: "Water, Juice & Sports Drinks" },
+    "Beer & Cider": { lagerBeer: "Lager, Pilsner & Light Beer", lightBeer: "Lager, Pilsner & Light Beer", ale: "Ale, Cider & Hard Seltzer", seltzer: "Ale, Cider & Hard Seltzer", cider: "Ale, Cider & Hard Seltzer", hardLemonade: "Ale, Cider & Hard Seltzer" },
+    "Fountain & Frozen Drinks": { slushie: "Slushies & Frozen Drinks" },
+    "Salty Snacks": { chips: "Potato Chips", tortilla: "Tortilla Chips & Pretzels", pretzels: "Tortilla Chips & Pretzels", popcornRTE: "Tortilla Chips & Pretzels", cheesePuffs: "Tortilla Chips & Pretzels", porkRinds: "Tortilla Chips & Pretzels", nuts: "Tortilla Chips & Pretzels", jerky: "Tortilla Chips & Pretzels", meatSticks: "Tortilla Chips & Pretzels", sandwichCrackers: "Tortilla Chips & Pretzels" },
+    "Candy & Chocolate": { candyBar: "Chocolate & Candy Bars", chocolateBar: "Chocolate & Candy Bars", pbCups: "Gummy Candy & Peanut Butter Cups", gummy: "Gummy Candy & Peanut Butter Cups", hardCandy: "Hard Candy & Licorice", licorice: "Hard Candy & Licorice", chewyCandy: "Chewy Candy & Sour Candy" },
+    "Bakery": { cookies: "Cookies & Muffins", muffins: "Cookies & Muffins", rolls: "Cookies & Muffins", donuts: "Donuts & Snack Cakes", snackCakes: "Donuts & Snack Cakes" },
+    "Coffee & Tea": { groundCoffee: "Coffee & Tea", teaBags: "Coffee & Tea", rtdTea: "Coffee & Tea", rtdCoffee: "Coffee & Tea", kcup: "K-Cup Pods & Instant Coffee", instantCoffee: "K-Cup Pods & Instant Coffee" },
+    "Pantry Essentials": { soup: "Canned Soup, Beans & Vegetables", chili: "Canned Soup, Beans & Vegetables", cannedBeans: "Canned Soup, Beans & Vegetables", cannedVeg: "Canned Soup, Beans & Vegetables", tuna: "Canned Soup, Beans & Vegetables", cannedChicken: "Canned Soup, Beans & Vegetables", macCheese: "Pasta, Rice & Peanut Butter", rice: "Pasta, Rice & Peanut Butter", pasta: "Pasta, Rice & Peanut Butter", pastaSauce: "Pasta, Rice & Peanut Butter", peanutButter: "Pasta, Rice & Peanut Butter", bread: "Bread & Buns", buns: "Bread & Buns", tortillas: "Bread & Buns", coldCereal: "Cereal & Breakfast Bars", cerealBars: "Cereal & Breakfast Bars", hotCereal: "Cereal & Breakfast Bars", sugar: "Pasta, Rice & Peanut Butter", flour: "Pasta, Rice & Peanut Butter" },
+    "Household": { battery: "Batteries, Lighters & Chargers", charger: "Batteries, Lighters & Chargers", paperTowels: "Paper Towels & Trash Bags", bathTissue: "Paper Towels & Trash Bags", trashBags: "Paper Towels & Trash Bags", dishSoap: "Paper Towels & Trash Bags", laundryDetergent: "Paper Towels & Trash Bags", cleaners: "Paper Towels & Trash Bags", foodStorage: "Paper Towels & Trash Bags", airFresh: "Paper Towels & Trash Bags", sponges: "Paper Towels & Trash Bags" },
+    "Auto Care": { motorOil: "Motor Oil & Wiper Blades", wiperBlades: "Motor Oil & Wiper Blades", carCare: "Car Wash & Tire Shine", jumpStarter: "Car Wash & Tire Shine" },
+    "Health & Beauty": { firstAid: "First Aid & Pain Relief", painRelief: "First Aid & Pain Relief", coldMedicine: "Vitamins & Cold Medicine", vitamins: "Vitamins & Cold Medicine", bodyWash: "Soap, Deodorant & Toothpaste", barSoap: "Soap, Deodorant & Toothpaste", deodorant: "Soap, Deodorant & Toothpaste", toothpaste: "Soap, Deodorant & Toothpaste", shampoo: "Soap, Deodorant & Toothpaste" },
+    "Seasonal": { holiday: "Wreaths & Holiday Décor" },
+  },
   "home-depot-example": {
-    "Lawn & Garden": { lawnCare: 0, mower: 1, hose: 2 },
+    "Lawn & Garden": { hose: "Garden Hoses & Hose Reels" },
   },
   "walmart-example": {
     "Dairy & Cheese": {
@@ -733,7 +923,7 @@ export function catalogMarker(slug, spec) {
     products: spec.products.length + products.length,
     fromSku: products[0]?.sku ?? '',
     locations: locations.length,
-    version: CATALOG_VERSION,
+    version: CATALOG_VERSIONS[slug] ?? CATALOG_VERSION,
   });
 }
 

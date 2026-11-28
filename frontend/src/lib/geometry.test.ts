@@ -2,8 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   fitViewport, screenToWorld, worldToScreen, rectCorners, elementContains,
-  translateElement, resizeRect, handleCursor, snap, bboxOf, shelfAnchor,
-} from './geometry';
+  translateElement, resizeRect, handleCursor, snap, bboxOf, shelfAnchor, focusZoom, sectionMinFrame } from './geometry';
 import type { MapElement } from '../types';
 
 const vp = { scale: 10, tx: 100, ty: 50 };
@@ -49,6 +48,31 @@ describe('coordinate transforms', () => {
   it('snaps to the grid', () => {
     expect(snap(2.3, 0.5)).toBeCloseTo(2.5);
     expect(snap(2.3, null)).toBe(2.3);
+  });
+});
+
+describe('focusing a pin or a section', () => {
+  // a big-box floor (96 × 62 m in 1440 × 900) rests at about 12 px/m; a corner shop (15.9 × 13.2) at about 60
+  const bigBox = 12.6;
+  const cornerShop = 60;
+
+  it("frames a big-box section as before — 30 px/m at the closest, a wide section as wide as it is", () => {
+    expect(focusZoom('box', 56, bigBox)).toBeCloseTo(31.5, 5); // one shelf: was capped at 30
+    expect(focusZoom('box', 18, bigBox)).toBe(18); // a whole department
+  });
+
+  it('zooms to a big-box pin as before', () => {
+    expect(focusZoom('pin', 1440 / 22, bigBox)).toBeCloseTo(31.5, 5);
+  });
+
+  it("zooms IN on a corner shop's pin — twice the floor's own fit, where the old rule shrank the whole shop", () => {
+    expect(focusZoom('pin', 1440 / 22, cornerShop)).toBe(120);
+  });
+
+  it("frames a corner shop's shelf no closer than half its floor, so the frame is never smaller than the shop", () => {
+    expect(sectionMinFrame(96, 62)).toEqual({ w: 14, h: 10 });
+    expect(sectionMinFrame(15.9, 13.2)).toEqual({ w: 7.95, h: 6.6 });
+    expect(focusZoom('box', 85, cornerShop)).toBe(85); // 150 is the closest it may come
   });
 });
 

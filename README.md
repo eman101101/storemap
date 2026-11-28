@@ -130,7 +130,8 @@ straight into the seeded demo stores, no form needed.
 
 The three homepage example stores — **Walmart Example** (`/s/walmart-example`,
 a 96×62 m big-box plan), **Home Depot Example** (`/s/home-depot-example`) and
-**Corner Store Example** (`/s/convenience-store-example`). A self-hosted
+**Convenience Store Example** (`/s/convenience-store-example`, a 15.9×13.2 m
+convenience-store plan). A self-hosted
 instance seeds them on first boot; by hand:
 
 ```bash

@@ -3,7 +3,7 @@
  * Load the example stores' generated catalogues into a Worker database (D1).
  *
  * The example stores carry big-box assortments — Walmart 120,000 SKUs, Home
- * Depot 40,000, the Corner Store 8,000 — made by
+ * Depot 40,000, the Convenience Store 8,000 — made by
  * backend/scripts/demo-catalog.mjs: real brands, no photos, every SKU stocked
  * on the shelf of its department that holds its sort of product, with the
  * facing's level and place along the shelf. A Worker cannot make that many
@@ -164,8 +164,9 @@ try {
       continue;
     }
     const laidOut = execute({ command: `SELECT value FROM app_settings WHERE key = ${q(layoutKey(slug))}`, json: true })[0]?.value;
-    if (String(laidOut) !== String(LAYOUT_VERSION)) {
-      console.error(`${slug}: laid out by another Worker version (recorded ${laidOut ?? 'nothing'}, this is ${LAYOUT_VERSION}) — start the Worker once first: it rebuilds the store, and a catalogue loaded now would go with the rebuild.`);
+    const layoutVersion = make().layoutVersion ?? LAYOUT_VERSION;
+    if (String(laidOut) !== String(layoutVersion)) {
+      console.error(`${slug}: laid out by another Worker version (recorded ${laidOut ?? 'nothing'}, this is ${layoutVersion}) — start the Worker once first: it rebuilds the store, and a catalogue loaded now would go with the rebuild.`);
       failed = true;
       continue;
     }

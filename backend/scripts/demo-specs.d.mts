@@ -10,6 +10,8 @@ export interface NodeSpec {
   h: number;
   skuPrefix: string;
   skuPad?: number;
+  /** The layout version this spec is (parity with the Worker's seed.ts). */
+  layoutVersion?: number;
   elements: { type: string; shape: string; geometry: unknown; label: string; color?: string; meta?: string }[];
   categories: { name: string; color: string; icon: string }[];
   products: { name: string; category: string; brand: string; image?: string }[];

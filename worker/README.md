@@ -17,7 +17,7 @@ This repo is the Cloudflare-ready build. Use the **Deploy to Cloudflare** button
 The button reads [`wrangler.jsonc`](wrangler.jsonc) and provisions everything:
 
 - **D1 database** `storemap` — schema migrations + the three example stores
-  (Walmart, Home Depot, Corner Store) apply automatically on first request.
+  (Walmart, Home Depot, Convenience Store) apply automatically on first request.
   No manual migration step.
 - **R2 bucket** `storemap-media` — floor-plan images, logos, product photos
   uploaded by owners.

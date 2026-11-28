@@ -4,6 +4,7 @@ import type { AppEnv, Env } from '../config';
 import { all, first, run } from '../db';
 import { json, badRequest } from '../http';
 import { cachedJson } from '../cache';
+import { waitForBuild } from '../seed';
 import { ftsExpression } from '../search';
 import { locationJson } from './catalog';
 
@@ -112,6 +113,15 @@ app.get('/stores/:slug', async (c) => {
   // loads never touch D1. The view counter below therefore counts origin
   // hits only, which keeps it a stable relative signal.
   return cachedJson(c, `/api/public/stores/${slug}`, async () => {
+    // An example store being laid out again (a new layout has just shipped) is
+    // not read until it is whole. Read in between, it is an empty store — which
+    // this cache then served for five minutes and a shopper's offline copy kept
+    // for a day. "Try again" is a status nothing caches.
+    if (!(await waitForBuild(env, slug))) {
+      c.header('Cache-Control', 'no-store');
+      c.header('Retry-After', '5');
+      return json(c, 503, { error: 'This store is being updated — try again in a moment', retry: true });
+    }
     const payload = await publicStorePayload(env, slug);
     if (!payload) return json(c, 404, { error: 'Store not found' });
     await run(env, 'UPDATE stores SET views = views + 1 WHERE id = ?', payload.store.id);

@@ -384,10 +384,11 @@ const STRIP_OFF_M = 0.003;
 
 /**
  * Solid box + painted shelf rows: dark horizontal strips (the shadow gaps
- * under each board, plus a plinth band) on the two long side faces make the
- * extrusion read as an open gondola from any angle — a handful of extra
- * near-coplanar faces instead of real board geometry. End caps stay solid,
- * like a real shelf's side panels.
+ * under each board, plus a plinth band) make the extrusion read as an open
+ * gondola from any angle — a handful of extra near-coplanar faces instead of
+ * real board geometry. The strips run along all four sides, so each line goes
+ * right round the shelf and carries over its ends; they used to stop at them,
+ * which left the ends solid and cut every line off short.
  */
 export function shelfFaces(
   base: WorldPt[],
@@ -403,16 +404,9 @@ export function shelfFaces(
   const plinthFill = scaleColor(color, 0.62);
   const cx = base.reduce((a, p) => a + p.x / base.length, 0);
   const cy = base.reduce((a, p) => a + p.y / base.length, 0);
-  let maxLen = 0;
   for (let i = 0; i < base.length; i++) {
     const a = base[i]!;
     const b = base[(i + 1) % base.length]!;
-    maxLen = Math.max(maxLen, Math.hypot(b.x - a.x, b.y - a.y));
-  }
-  for (let i = 0; i < base.length; i++) {
-    const a = base[i]!;
-    const b = base[(i + 1) % base.length]!;
-    if (Math.hypot(b.x - a.x, b.y - a.y) < maxLen * 0.9) continue; // end caps stay solid
     let nx = b.y - a.y;
     let ny = -(b.x - a.x);
     const mx = (a.x + b.x) / 2 - cx;
@@ -1483,6 +1477,7 @@ const AISLE_LABEL_MIN_PX = 4.5;
   // element labels (zones/shelves/markers) — readable wayfinding
   if (input.labels !== false) {
     const drawnAt = new Map<string, { x: number; y: number }>();
+    const drawn: LabelBox[] = []; // what the labels already written take on screen
     for (const el of elements) {
       if (!el.label || labelHidden(el)) continue;
       if (el.shape === 'point') continue; // markers label themselves next to the pole — a second pass would double them
@@ -1494,6 +1489,7 @@ const AISLE_LABEL_MIN_PX = 4.5;
       // seen from this camera (flipped so they never read upside-down), at
       // ground level — aisle signage on the tile, not pinned to the cap
       const onFloor = el.type === 'shelf';
+      let runPx = 0; // a shelf's length on screen: the room its title has
       if (el.shape === 'rect') {
         const r = el.geom as RectGeom;
         c = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
@@ -1507,6 +1503,7 @@ const AISLE_LABEL_MIN_PX = 4.5;
           if (p1 && p2) {
             rot = Math.atan2(p2.y - p1.y, p2.x - p1.x);
             rot = rot > Math.PI / 2 ? rot - Math.PI : rot < -Math.PI / 2 ? rot + Math.PI : rot;
+            runPx = Math.hypot(p2.x - p1.x, p2.y - p1.y);
           }
         }
       } else if (el.shape === 'polygon') {
@@ -1535,6 +1532,15 @@ const AISLE_LABEL_MIN_PX = 4.5;
         const m = JSON.parse(el.meta || '{}');
         if (typeof m.labelScale === 'number') size = Math.min(30, size * m.labelScale);
       } catch { /* default size */ }
+      // …and only where it fits: a shelf's title has to lie along its shelf and
+      // clear what is already written (zones come first in the elements, so an
+      // area keeps its name; a title that would write over it comes in on zooming)
+      const measured = typeof ctx.measureText === 'function' ? ctx.measureText(el.label)?.width : undefined;
+      const textPx = typeof measured === 'number' && measured > 0 ? measured : el.label.length * size * 0.56;
+      const box = labelBox(pr.x, pr.y, textPx, size, rot);
+      if (!labelClears(box, drawn)) continue;
+      if (onFloor && textPx > runPx) continue;
+      drawn.push(box);
       drawLabel(ctx, pr.x, pr.y, el.label, size, false, theme.dark, rot);
     }
   }
@@ -1605,6 +1611,33 @@ function drawFloorDisc(
   ctx.globalAlpha = 0.9;
   ctx.fill();
   ctx.globalAlpha = 1;
+}
+
+/** A label's footprint on screen: the box round its text, turned as it is drawn. */
+export interface LabelBox { x0: number; y0: number; x1: number; y1: number }
+
+export function labelBox(x: number, y: number, w: number, h: number, rot = 0): LabelBox {
+  const c = Math.abs(Math.cos(rot));
+  const s = Math.abs(Math.sin(rot));
+  const hw = (w * c + h * s) / 2;
+  const hh = (w * s + h * c) / 2;
+  return { x0: x - hw, y0: y - hh, x1: x + hw, y1: y + hh };
+}
+
+/** Whether `box` clears every label already laid down (a hair apart is enough). */
+export function labelClears(box: LabelBox, drawn: LabelBox[], pad = 2): boolean {
+  return !drawn.some((b) => box.x0 < b.x1 + pad && box.x1 > b.x0 - pad && box.y0 < b.y1 + pad && box.y1 > b.y0 - pad);
+}
+
+/**
+ * Whether a shelf's title is written along its shelf. The shelf has to be long
+ * enough on screen to hold its name (`runPx`), and the name has to clear every
+ * label already laid down. Without this a floor of narrow shelves — the two
+ * runs of one gondola, titles longer than their shelf — wrote its names over
+ * each other; the ones that do not fit come in on zooming.
+ */
+export function shelfTitleFits(textPx: number, runPx: number, box: LabelBox, drawn: LabelBox[]): boolean {
+  return textPx <= runPx && labelClears(box, drawn);
 }
 
 function drawLabel(
