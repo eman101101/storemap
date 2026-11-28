@@ -1568,6 +1568,7 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
               pickFilter={pickFilter}
               camera={cam3d}
               onCamera={setCam3d}
+              edit={!preview}
               grid={0.25}
               selectedId={selectedId}
               onSelectElement={(id) => {
@@ -1597,6 +1598,7 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
               showItems={showItems}
               showDepartments={!hideLabels}
               locked={locked}
+              edit={!preview}
               grid={0.25}
               tool={tool}
               onMapContextMenu={(client) => setCtxMenu({ x: client.x, y: client.y })}

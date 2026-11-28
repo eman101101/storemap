@@ -138,10 +138,17 @@ test('editor: opens, outline lists elements, history snapshots', async ({ page }
   await page.getByRole('button', { name: /Shelf/ }).click();
   const svg = page.locator('.map-wrap > svg');
   const box = await svg.boundingBox();
+  // drag across the aisle between the two shelves, read off the map itself:
+  // hard-coded pixels landed on a shelf when a new store's default floor grew
+  const shelfAt = async (name: string) => (await page.locator('.map-wrap > svg text', { hasText: name }).boundingBox())!;
+  const a1 = await shelfAt('Aisle 1');
+  const a2 = await shelfAt('Aisle 2');
+  const midY = (a1.y + a1.height / 2 + a2.y + a2.height / 2) / 2;
+  const x0 = a1.x - 40;
   if (box) {
-    await page.mouse.move(box.x + 300, box.y + 260);
+    await page.mouse.move(x0, midY - 10);
     await page.mouse.down();
-    await page.mouse.move(box.x + 430, box.y + 260, { steps: 4 });
+    await page.mouse.move(x0 + 130, midY + 10, { steps: 4 });
     await page.mouse.up();
   }
   // the shelf tool auto-selects its row (Map tab shows the element panel) —
