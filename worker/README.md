@@ -27,9 +27,9 @@ The button reads [`wrangler.jsonc`](wrangler.jsonc) and provisions everything:
 After the deploy you get a `https://storemap.<your-subdomain>.workers.dev`
 URL — open it: the homepage hero cycles the demo maps (**View live** opens
 the shopper viewer, **Edit a copy — free** the no-account sandbox editor).
-To sign in and publish your own maps, use the sign-in modal (Google/Apple
-once configured, or the passwordless email form after setting
-`ENABLE_DEV_LOGIN="true"` — dev login ships disabled by default).
+To sign in and publish your own maps, use the sign-in modal (Hanko,
+once `HANKO_API_URL` is set — or the passwordless dev login after setting
+`ENABLE_DEV_LOGIN="true"`; it ships disabled by default).
 
 ## Load the demo photos (once per database)
 
@@ -53,11 +53,11 @@ Everything has a working default; no setup is required to try it:
 
 | Setting | Default | Notes |
 |---|---|---|
-| `SELF_HOSTED` | `true` | local mode: product photos included, demo seeds on first boot |
-| `ENABLE_DEV_LOGIN` | `false` | passwordless demo login — accepts any email, so enable deliberately (`npx wrangler deploy` after editing, or via the dashboard) and only on private URLs; use Google/Apple or Access for anything public |
+| `SELF_HOSTED` | *(local mode by default)* | product photos included, demo seeds on first boot; `SELF_HOSTED=false` opts out |
+| `ENABLE_DEV_LOGIN` | `false` | passwordless demo login — accepts any email, so enable deliberately (`npx wrangler deploy` after editing, or via the dashboard) and only on private URLs; use Hanko or Access for anything public |
 | `PUBLIC_BASE_URL` | *(unset → request origin)* | canonical origin for share links + printed QR codes; set it to your custom domain when you attach one |
 | `SESSION_SECRET` | *(unset → generated + stored in D1)* | auto-generated on first boot so sessions survive across isolates; override with `npx wrangler secret put SESSION_SECRET` for strict control |
-| `GOOGLE_*` / `APPLE_*` | *(unset)* | OAuth sign-in; redirect URIs are `{PUBLIC_BASE_URL}/api/auth/{google,apple}/callback` |
+| `HANKO_API_URL` | *(unset)* | Hanko sign-in (passkeys, email passcodes, social) — the tenant URL from the Hanko console; the token audience is the App URL (= `PUBLIC_BASE_URL` or the request origin), override with `HANKO_APP_URL` |
 | `ACCESS_TEAM_DOMAIN` | *(unset)* | Cloudflare Access sign-in — see below |
 | `ACCESS_AUD` | *(unset)* | the Access application's AUD tag (recommended) |
 
@@ -116,8 +116,8 @@ The API surface and SQL are the same; the port is mechanical:
   transactions (`BEGIN/COMMIT`) became atomic `env.DB.batch([...])` calls —
   element autosave, store duplication and stock adjustments are still
   all-or-nothing (`resulting_quantity` is computed in SQL inside the batch).
-- **`node:crypto` → WebCrypto.** Session HS256, Apple ES256 client_secret and
-  OIDC id_token verification against Google/Apple JWKS all run on
+- **`node:crypto` → WebCrypto.** Session HS256 and JWT verification against
+  the Hanko JWKS (RS256) and Cloudflare Access (ES256) all run on
   `crypto.subtle` (`src/crypto.ts`). Slug generation is byte-identical to the
   Node version (pinned by test).
 - **Disk uploads → R2 binding.** `src/lib/storage.js`'s two backends collapse

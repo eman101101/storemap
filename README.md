@@ -3,7 +3,7 @@
 **An in-store product mapping web app.** Shoppers search a product and see exactly where
 it is on an interactive, top-down 2D map of the store — on any device, with no app to
 install. Store owners draw and edit their maps with a built-in browser editor and sign in
-with **Google** or **Apple**.
+with **Hanko** (passkeys, email passcodes, or social sign-in).
 
 ```
 ┌────────────────────────────────────────────────────────────────┐
@@ -14,7 +14,7 @@ with **Google** or **Apple**.
                 │        one origin        │
         ┌───────▼──────────────────────────▼───────┐
         │  Node.js + Express                        │
-        │  · Google & Apple OAuth (OIDC, verified)  │
+        │  · Hanko sign-in (RS256 JWT, verified)    │
         │  · REST API  · SQLite  · static SPA       │
         └──────────────────────────────────────────┘
 ```
@@ -57,14 +57,14 @@ with **Google** or **Apple**.
 - Touch-first: one-finger pan, pinch zoom, two-finger drag to pan the 3D
   camera sideways; fully responsive
 
-**For store owners & their teams** — Google / Apple sign-in
+**For store owners & their teams** — Hanko sign-in
 - **Store organization** — invite employees by email with scoped roles:
   *Editor* (everything but billing/deletion), *Layout* (draw the map; catalog
   read-only), *Stock* (adjust stock, edit products — maps stay read-only),
   *Viewer* (read-only). Invite links work 48h and only for the invited email;
   the owner keeps billing & deletion and can change anyone's role later.
 
-**For store owners** — Google / Apple sign-in
+**For store owners** — Hanko sign-in
 - Guided map editor with a **pick filter** — *Fixtures* selects shelves/walls/zones,
   *Products* selects and drags product pins without ever grabbing the floor or walls
 - **Autosave history** — every minute of editing keeps a snapshot (max 20 per floor,
@@ -124,7 +124,7 @@ cd frontend && npm run build   # outputs frontend/dist
 cd ../backend && npm start     # single origin on :8787
 ```
 
-Without OAuth credentials configured, the login page offers a **local demo login**
+Without a Hanko project connected, the login page offers a **local demo login**
 (`ENABLE_DEV_LOGIN`, on by default outside production) so you can try everything
 immediately — including a one-click **"Open the demo maps"** button that signs you
 straight into the seeded demo stores, no form needed.
@@ -219,7 +219,7 @@ Run your own instance at $0: on your own computer (Node 24+, a free tunnel for a
 public URL) or one-click on Cloudflare Workers (D1 database + R2 media, free
 tier, persistent). The current guide — rendered in-app at **/self-host** — lives
 on the [`storemaplocal` repo](https://github.com/eman101101/storemaplocal),
-along with sign-in options (demo login, Google/Apple OAuth, Cloudflare Access).
+along with sign-in options (demo login, Hanko, Cloudflare Access).
 
 ## Deploying online
 
@@ -243,29 +243,23 @@ Copy [.env.example](.env.example) and set at minimum:
 | `SESSION_SECRET` | Long random string (generator command in the example file) |
 | `NODE_ENV` | `production` |
 
-### 2. Google sign-in (Google Cloud Console)
+### 2. Hanko sign-in
 
-1. [console.cloud.google.com](https://console.cloud.google.com) → **APIs & Services → Credentials → Create credentials → OAuth client ID** (Web application)
-2. Authorized redirect URI: `https://YOUR-DOMAIN/api/auth/google/callback`
-3. Copy the client ID/secret into `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`
+1. Create a free project at [cloud.hanko.io](https://cloud.hanko.io) and set its **App URL**
+   to `https://YOUR-DOMAIN` (exactly — the sign-in token's audience must match it)
+2. Copy the project's **API URL** (`https://<tenant>.hanko.io`) into `HANKO_API_URL`
 
-### 3. Apple sign-in (Apple Developer)
+Passkeys and email passcodes work with no further setup. To offer Google / GitHub /
+Microsoft sign-in too, add them as providers *inside* the Hanko console — no change here.
 
-1. [developer.apple.com](https://developer.apple.com/account) → **Identifiers → ＋ → Services ID** (e.g. `com.yourco.storemap`); enable *Sign In with Apple*, set the return URL to `https://YOUR-DOMAIN/api/auth/apple/callback`
-2. **Keys → ＋** → create a key with *Sign In with Apple*, download the `.p8` file and note the `Key ID`
-3. Fill `APPLE_CLIENT_ID` (the Services ID), `APPLE_TEAM_ID`, `APPLE_KEY_ID`, and `APPLE_PRIVATE_KEY` (paste the `.p8` contents — newlines as `\n`)
-
-The server builds Apple's short-lived ES256 `client_secret` JWT automatically and
-verifies every returned `id_token` against the provider's JWKS.
-
-### 4. Run it
+### 3. Run it
 
 **Docker (recommended):**
 
 ```bash
 export PUBLIC_BASE_URL=https://map.myshop.com
 export SESSION_SECRET=$(node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))")
-# …plus the OAuth variables from step 2/3 (or use an env file)
+# …plus HANKO_API_URL from step 2 (or use an env file)
 docker compose up -d --build
 ```
 
@@ -306,8 +300,9 @@ Railway specifics: [docs/HOSTING-RAILWAY.md](docs/HOSTING-RAILWAY.md).
 ## Security notes
 
 - Sessions: HMAC-signed, `httpOnly`, `SameSite=Lax`, `Secure` in production; 30-day expiry
-- OAuth `state` + `nonce` round-tripped via short-lived cookies; `id_token` signature,
-  issuer, audience, expiry and nonce all verified (Google JWKS / Apple JWKS)
+- Hanko sign-in: the widget's session JWT is verified server-side against the tenant's
+  JWKS — RS256 signature, issuer (the tenant URL), audience (the App URL) and expiry —
+  and only then exchanged for an app session. Unverified-email tokens are refused
 - Every nested resource is ownership-checked server-side
 - Parameterized SQL only; JSON body limit 2 MB; uploads limited to PNG/JPEG/WebP ≤ 10 MB
   with magic-byte validation; login endpoints rate-limited; standard hardening headers
@@ -318,7 +313,7 @@ Railway specifics: [docs/HOSTING-RAILWAY.md](docs/HOSTING-RAILWAY.md).
 ```
 backend/            Express API + auth + SQLite (zero native deps)
   src/app.js        app factory  ·  src/index.js  bootstrap
-  src/auth/         sessions, Google & Apple OIDC
+  src/auth/         sessions, Hanko JWT verification
   src/routes/       stores, floors/elements, catalog, public, uploads
   src/lib/media.js  the example maps' product photos, kept in the `media` table
   demo-products/    those photo files (copied into the database by the seeder)
@@ -346,7 +341,7 @@ docs/IMPROVEMENTS.md  the prioritized improvement backlog — review of every pa
 
 | Area | Endpoints |
 |---|---|
-| Auth | `GET /api/auth/{google,apple}` → provider · `…/callback` · `POST /api/auth/dev-login` · `GET /api/auth/me` · `POST /api/auth/logout` |
+| Auth | `POST /api/auth/hanko` (exchange the Hanko session) · `POST /api/auth/dev-login` · `GET /api/auth/me` · `POST /api/auth/logout` |
 | Stores | `GET /api/stores/mine` · `POST /api/stores` · `PATCH/DELETE /api/stores/:id` · `GET /api/stores/:id/full` |
 | Floors & map | `POST /api/stores/:id/floors` · `PATCH/DELETE /api/floors/:id` · `PUT /api/floors/:id/elements` (bulk autosave) · `GET /api/floors/:id/snapshots[/:id]` (autosave history) |
 | Catalog | `POST /api/stores/:id/{categories,products}` · `PATCH/DELETE /api/{categories,products}/:id` · `POST /api/products/:id/locations` · `DELETE /api/locations/:id` |

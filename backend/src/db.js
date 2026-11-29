@@ -265,6 +265,7 @@ const MIGRATIONS = [
         email TEXT NOT NULL UNIQUE,
         name TEXT NOT NULL DEFAULT '',
         avatar_url TEXT NOT NULL DEFAULT '',
+        -- 'apple': legacy rows only — no longer a sign-in option
         provider TEXT NOT NULL CHECK (provider IN ('google','apple','dev','email','facebook')),
         provider_sub TEXT NOT NULL,
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -397,6 +398,33 @@ const MIGRATIONS = [
       DROP TABLE invitations;
       ALTER TABLE invitations_rebuild RENAME TO invitations;
       CREATE INDEX IF NOT EXISTS idx_invitations_store ON invitations(store_id);
+    `,
+  },
+  {
+    // Hanko sign-in: users.provider gains 'hanko'. Same rebuild as 008 (a
+    // CHECK can't be ALTERed) — and this table now carries the photo columns
+    // 010/011 added, so the rebuild declares and copies them too.
+    pragma: 'PRAGMA foreign_keys = OFF;',
+    name: '016-hanko-provider',
+    sql: `
+      CREATE TABLE IF NOT EXISTS users_rebuild (
+        id TEXT PRIMARY KEY,
+        email TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL DEFAULT '',
+        avatar_url TEXT NOT NULL DEFAULT '',
+        provider TEXT NOT NULL CHECK (provider IN ('google','apple','dev','email','facebook','hanko')),
+        provider_sub TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        photo_credits INTEGER NOT NULL DEFAULT 1000,
+        photo_bytes_used INTEGER NOT NULL DEFAULT 0,
+        photo_bytes_quota INTEGER NOT NULL DEFAULT 209715200
+      );
+      INSERT INTO users_rebuild (id, email, name, avatar_url, provider, provider_sub, created_at,
+                                 photo_credits, photo_bytes_used, photo_bytes_quota)
+        SELECT id, email, name, avatar_url, provider, provider_sub, created_at,
+               photo_credits, photo_bytes_used, photo_bytes_quota FROM users;
+      DROP TABLE users;
+      ALTER TABLE users_rebuild RENAME TO users;
     `,
   },
 ];

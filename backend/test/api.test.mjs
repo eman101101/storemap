@@ -6,6 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
 import os from 'node:os';
@@ -15,6 +16,11 @@ process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'storemap-test-'));
 process.env.SESSION_SECRET = 'test-secret-please-change';
 process.env.ENABLE_DEV_LOGIN = 'true';
 process.env.PORT = '0'; // ephemeral
+// Hanko is exercised against a local JWKS (helper below); a placeholder here
+// makes the provider flag true from boot, and the tests point config at the
+// local server themselves
+process.env.HANKO_API_URL = 'http://hanko.test';
+process.env.HANKO_APP_URL = 'http://hanko.test';
 
 const { createApp } = await import('../src/app.js');
 const app = createApp();
@@ -894,43 +900,140 @@ test('products hold multiple pins per floor; locationId moves one pin', async ()
   assert.ok(pins.some((l) => l.id === b.body.location.id && l.x === 2), 'the untouched copy keeps its spot');
 });
 
-test('email code sign-in: request (devCode locally) → verify → session', async () => {
-  // providers payload carries the new flags
+// ---- Hanko sign-in ----
+// The real JWKS is unreachable from a test, so stand up a tiny one: an RSA
+// key pair, tokens signed with it, served from a local //.well-known/jwks.json.
+// The route under test doesn't know the difference — it exercises the real
+// verify path (signature, issuer, audience, nested verified email).
+const b64 = (buf) => Buffer.from(buf).toString('base64url');
+const hankoTest = await (async () => {
+  const { generateKeyPairSync } = await import('node:crypto');
+  const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'test-kid-1', alg: 'RS256', use: 'sig' };
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ keys: [jwk] }));
+  }).listen(0);
+  await new Promise((resolve) => server.once('listening', resolve));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  test.after(() => new Promise((resolve) => server.close(resolve)));
+  const mint = ({ sub = 'hanko-user-1', emailAddr = 'hanko@example.com', verified = true, audience, issuer = origin, exp, username = 'hank' } = {}) => {
+    const now = Math.floor(Date.now() / 1000);
+    const header = b64(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: 'test-kid-1' }));
+    const payload = b64(JSON.stringify({
+      iss: issuer,
+      aud: audience || [origin],
+      sub,
+      email: { address: emailAddr, is_primary: true, is_verified: verified },
+      username,
+      session_id: 'sess-1',
+      iat: now,
+      exp: exp ?? now + 3600,
+    }));
+    const sig = crypto.sign('RSA-SHA256', Buffer.from(`${header}.${payload}`), privateKey);
+    return `${header}.${payload}.${b64(sig)}`;
+  };
+  return { origin, mint, privateKey };
+})();
+const { origin, mint, privateKey } = hankoTest;
+
+test('Hanko sign-in: verified token → app session', async () => {
+  // the provider flag is on from boot (env placeholder); point the verifier at the local JWKS
+  const { config } = await import('../src/config.js');
+  config.hanko.apiUrl = origin;
+  config.hanko.appUrl = origin;
   const me = await call('/api/auth/me');
-  assert.equal(me.body.providers.email, true);
-  assert.equal(me.body.providers.facebook, false);
+  assert.equal(me.body.providers.hanko, true);
+  assert.equal(me.body.providers.dev, true);
+  // the browser widget calls the tenant directly — the CSP must let it. Without
+  // this the modal mounts but silently never loads (caught by a real-browser run)
+  // (the suite repointed config at the local JWKS above, so the client sees that origin)
+  assert.equal(me.body.providers.hankoApiUrl, origin, 'the tenant URL reaches the client');
+  const page = await fetch(base + '/login');
+  const csp = page.headers.get('content-security-policy');
+  assert.ok(csp.includes(`connect-src 'self' ${origin}`), `CSP allows the configured tenant — got: ${csp}`);
+  const on = await call('/api/auth/hanko', { method: 'POST', body: {} });
+  assert.equal(on.status, 400, 'configured, but no token');
 
-  // no RESEND_API_KEY in tests → the code comes back for local mode
-  const req = await call('/api/auth/email/request', { method: 'POST', body: { email: 'coder@example.com' } });
-  assert.equal(req.status, 200);
-  assert.match(req.body.devCode, /^\d{6}$/);
-
-  // wrong code is rejected without consuming the real one
-  const wrong = await call('/api/auth/email/verify', { method: 'POST', body: { email: 'coder@example.com', code: '000000' } });
-  assert.equal(wrong.status, 401);
-
-  // the real code signs in and the session works
-  const ok = await call('/api/auth/email/verify', { method: 'POST', body: { email: 'coder@example.com', code: req.body.devCode } });
+  // a token in the hanko cookie signs in
+  const ok = await call('/api/auth/hanko', { method: 'POST', headers: { Cookie: `hanko=${mint()}` } });
   assert.equal(ok.status, 200);
   const cookie = sessionCookie(ok.setCookie);
   assert.ok(cookie.startsWith('st_session='));
   const mine = await call('/api/stores/mine', { cookie });
   assert.equal(mine.status, 200);
 
-  // codes are single-use
-  const replay = await call('/api/auth/email/verify', { method: 'POST', body: { email: 'coder@example.com', code: req.body.devCode } });
-  assert.equal(replay.status, 401);
+  // the user landed with the hanko provider and a verified email
+  const { db } = await import('../src/db.js');
+  const row = db.prepare('SELECT provider, provider_sub, email FROM users WHERE email = ?').get('hanko@example.com');
+  assert.equal(row.provider, 'hanko');
+  assert.equal(row.provider_sub, 'hanko-user-1');
+
+  // same identity signing in again → same account, no duplicate
+  const again = await call('/api/auth/hanko', { method: 'POST', headers: { Cookie: `hanko=${mint()}` } });
+  assert.equal(again.status, 200);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM users WHERE email = ?').get('hanko@example.com').n, 1);
+
+  // a token may also travel in the body (widget configured for sessionStorage)
+  const bodyToken = await call('/api/auth/hanko', { method: 'POST', body: { token: mint({ sub: 'hanko-user-2', emailAddr: 'body@example.com' }) } });
+  assert.equal(bodyToken.status, 200);
+
+  // dev login can't take the Hanko account over. The HTTP route is rate-limited
+  // per IP and this suite shares one, so assert the guard itself — it is a pure
+  // function of the user row (the route only ever calls it).
+  const { devLoginAllowed } = await import('../src/auth/session.js');
+  assert.equal(devLoginAllowed('hanko@example.com'), false);
+  assert.equal(devLoginAllowed('body@example.com'), false);
+  assert.equal(devLoginAllowed('nobody@example.com'), true);
 });
 
-test('email codes cannot take over a social account', async () => {
-  const { db, newId } = await import('../src/db.js');
-  db.prepare("INSERT INTO users (id, email, name, provider, provider_sub) VALUES (?, ?, ?, 'facebook', ?)").run(
-    newId(), 'fbowner@example.com', 'FB User', 'fb-sub-1'
-  );
-  const req = await call('/api/auth/email/request', { method: 'POST', body: { email: 'fbowner@example.com' } });
-  assert.equal(req.status, 403);
-  const row = db.prepare('SELECT provider FROM users WHERE email = ?').get('fbowner@example.com');
-  assert.equal(row.provider, 'facebook');
+test('Hanko sign-in rejects tampered, mis-issued and unverified tokens', async () => {
+  // self-sufficient: point the verifier at the local JWKS regardless of test order
+  const { config } = await import('../src/config.js');
+  config.hanko.apiUrl = origin;
+  config.hanko.appUrl = origin;
+
+  // every rejection below must leave no session behind
+  const reject = async (label, token) => {
+    const res = await call('/api/auth/hanko', { method: 'POST', headers: { Cookie: `hanko=${token}` } });
+    assert.equal(res.status, 401, label);
+    assert.equal(res.setCookie.some((c) => c.startsWith('st_session=')), false, `${label}: no session cookie`);
+  };
+
+  // a second key pair the JWKS never published
+  const { generateKeyPairSync: gen } = await import('node:crypto');
+  const { privateKey: otherKey } = gen('rsa', { modulusLength: 2048 });
+  const signWith = (key, payloadObj, kid = 'test-kid-1') => {
+    const header = b64(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid }));
+    const payload = b64(JSON.stringify(payloadObj));
+    const sig = crypto.sign('RSA-SHA256', Buffer.from(`${header}.${payload}`), key);
+    return `${header}.${payload}.${b64(sig)}`;
+  };
+  const now = Math.floor(Date.now() / 1000);
+  const claims = (over = {}) => ({
+    iss: origin,
+    aud: [origin],
+    sub: 'evil',
+    email: { address: 'evil@example.com', is_primary: true, is_verified: true },
+    session_id: 'sess-x',
+    iat: now,
+    exp: now + 3600,
+    ...over,
+  });
+
+  await reject('forged signature (key not in JWKS)', signWith(otherKey, claims()));
+  await reject('wrong issuer', mint({ issuer: 'https://evil.example.com' }));
+  await reject('wrong audience', mint({ audience: ['https://evil.example.com'] }));
+  await reject('expired token', mint({ exp: now - 600 }));
+  await reject('unverified email', mint({ verified: false }));
+  // signed by the real key, but carries no email at all
+  await reject('no email claim', signWith(privateKey, claims({ email: undefined, sub: 'no-email' })));
+  await reject('alg=none', `${b64(JSON.stringify({ alg: 'none', typ: 'JWT' }))}.${b64(JSON.stringify(claims()))}.`);
+  await reject('garbage', 'not-a-jwt');
+
+  // none of the above created a user
+  const { db } = await import('../src/db.js');
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM users WHERE email = 'evil@example.com'").get().n, 0);
 });
 
 test('shopper meta escapes hostile store fields (no script breakout)', async () => {

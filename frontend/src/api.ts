@@ -49,17 +49,12 @@ export const api = {
       method: 'POST',
       body: json({ email, name }),
     }),
-  /** Request a 6-digit email sign-in code. devCode is set when no mail
-   *  provider is configured (local mode surfaces the code in the UI). */
-  emailRequest: (email: string) =>
-    request<{ ok: true; devCode?: string }>('/api/auth/email/request', {
+  /** Exchange the Hanko session (the widget's `hanko` cookie rides along
+   *  with the request) for an app session. */
+  hankoExchange: (token?: string) =>
+    request<{ user: { id: string; email: string; name: string } }>('/api/auth/hanko', {
       method: 'POST',
-      body: json({ email }),
-    }),
-  emailVerify: (email: string, code: string) =>
-    request<{ user: { id: string; email: string; name: string } }>('/api/auth/email/verify', {
-      method: 'POST',
-      body: json({ email, code }),
+      body: json(token ? { token } : {}),
     }),
   /** Upload a product photo (raw bytes); paid plan or local mode required. */
   productImage: async (productId: string, file: File) => {

@@ -5,13 +5,15 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const env = process.env;
 
+// Public origin of the deployment; the Hanko audience defaults to it.
+const publicOrigin = (env.PUBLIC_BASE_URL || `http://localhost:${env.PORT || 8787}`).replace(/\/+$/, '');
+
 export const isProd = env.NODE_ENV === 'production';
 
 export const config = {
   isProd,
   port: Number(env.PORT || 8787),
-  // Public origin of the deployment; used to build OAuth redirect URIs.
-  publicBaseUrl: (env.PUBLIC_BASE_URL || `http://localhost:${env.PORT || 8787}`).replace(/\/+$/, ''),
+  publicBaseUrl: publicOrigin,
   dataDir: path.resolve(env.DATA_DIR || path.join(__dirname, '..', 'data')),
   dbPath: path.resolve(env.DATA_DIR || path.join(__dirname, '..', 'data'), 'storemap.db'),
   uploadsDir: path.resolve(env.DATA_DIR || path.join(__dirname, '..', 'data'), 'uploads'),
@@ -22,24 +24,13 @@ export const config = {
   // self-host serving plain HTTP on a LAN can opt out with COOKIE_SECURE=false.
   cookieSecure: isProd && env.COOKIE_SECURE !== 'false',
 
-  google: {
-    clientId: env.GOOGLE_CLIENT_ID || '',
-    clientSecret: env.GOOGLE_CLIENT_SECRET || '',
+  // Hanko (hanko.io): passkeys, email passcodes and social sign-in in one
+  // widget. apiUrl is the tenant URL from the Hanko console; appUrl is the
+  // "App URL" registered there — it is the token's audience.
+  hanko: {
+    apiUrl: (env.HANKO_API_URL || '').replace(/\/+$/, ''),
+    appUrl: (env.HANKO_APP_URL || publicOrigin).replace(/\/+$/, ''),
   },
-  apple: {
-    clientId: env.APPLE_CLIENT_ID || '',   // Services ID, e.g. com.example.storemap.web
-    teamId: env.APPLE_TEAM_ID || '',
-    keyId: env.APPLE_KEY_ID || '',
-    privateKey: (env.APPLE_PRIVATE_KEY || '').replace(/\\n/g, '\n'),
-  },
-  facebook: {
-    appId: env.FACEBOOK_APP_ID || '',
-    appSecret: env.FACEBOOK_APP_SECRET || '',
-  },
-  // Passwordless email codes: delivered via Resend when the API key is set;
-  // otherwise the code is returned to the login UI (local/self-host mode).
-  resendApiKey: env.RESEND_API_KEY || '',
-  emailFrom: env.EMAIL_FROM || 'StoreMap <onboarding@resend.dev>',
   // Local/demo login without OAuth credentials. Never available in production
   // unless explicitly enabled.
   devLogin: env.ENABLE_DEV_LOGIN === 'true' || (!isProd && env.ENABLE_DEV_LOGIN !== 'false'),
@@ -77,11 +68,10 @@ export const config = {
 
 export function providersConfigured() {
   return {
-    google: Boolean(config.google.clientId && config.google.clientSecret),
-    apple: Boolean(config.apple.clientId && config.apple.teamId && config.apple.keyId && config.apple.privateKey),
-    facebook: Boolean(config.facebook.appId && config.facebook.appSecret),
-    // email codes always work — no key needed (local mode surfaces the code)
-    email: true,
+    // Hanko sign-in appears once its API URL is configured; the URL is public
+    // (the browser widget talks to it directly), so it travels to the client
+    hanko: Boolean(config.hanko.apiUrl),
+    hankoApiUrl: config.hanko.apiUrl,
     dev: config.devLogin,
   };
 }

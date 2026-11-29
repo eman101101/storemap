@@ -103,16 +103,28 @@ test('shopper: OG meta injected', async ({ page }) => {
   expect(html).toContain('<meta property="og:title" content="E2E Mart — find it on the map">');
 });
 
-test('editor: opens, outline lists elements, history snapshots', async ({ page }) => {
-  // /login pops the sign-in modal over the homepage now — sign in with an
-  // email code (local mode: no mail provider, the code is shown in the form)
+test('sign-in: the modal offers the local login, and no removed providers', async ({ page }) => {
+  // No Hanko tenant in this environment: the widget must not mount, and the
+  // retired providers (Google / Facebook / email codes) must be gone for good.
   await page.goto('/login');
-  await page.getByLabel('Email').fill('e2e@storemap.test');
-  await page.getByRole('button', { name: 'Email me a code' }).click();
-  const code = (await page.getByText(/your code:/).textContent()).match(/(\d{6})/)![1];
-  await page.getByLabel('Code').fill(code);
-  // scope to the modal — the navbar also has a "Sign in" button
-  await page.getByRole('dialog', { name: 'Sign in' }).getByRole('button', { name: 'Sign in', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Sign in' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('button', { name: /Sign in without a code/ })).toBeVisible();
+  await expect(page.locator('hanko-auth')).toHaveCount(0);
+  await expect(dialog.getByText(/Google|Facebook|email code|Email me a code/i)).toHaveCount(0);
+  // with neither Hanko nor dev login there is nothing to offer but an explanation —
+  // asserted at the unit level (Login.test.tsx); here dev login IS on
+});
+
+test('editor: opens, outline lists elements, history snapshots', async ({ page }) => {
+  // /login pops the sign-in modal over the homepage — sign in through its
+  // local-instance form as the user that owns this suite's store (dev login is
+  // on for this suite; the typed address is the account, no code needed)
+  await page.goto('/login');
+  const dialog = page.getByRole('dialog', { name: 'Sign in' });
+  await dialog.getByLabel('Email').fill('e2e@storemap.test');
+  await dialog.getByRole('button', { name: /Sign in without a code/ }).click();
+  await expect(page).not.toHaveURL(/\/login/);
   await page.goto(`/dashboard/stores/${storeId}`);
   // first visit per device auto-opens the editor tour — get it out of the way
   const skipTour = page.getByRole('button', { name: 'Skip tour' });

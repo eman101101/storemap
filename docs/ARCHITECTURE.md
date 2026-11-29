@@ -18,7 +18,7 @@ wayfinder, the editor, the demo seeder, and the test suite.
 │ Browser (any device)          │        │ Node.js ≥ 22.5 — one process         │
 │                               │        │                                      │
 │  React 19 SPA (Vite build)    │──API──▶│ Express                              │
-│  ┌─────────────────────────┐  │ static │  ├─ Auth: Google + Apple OIDC        │
+│  ┌─────────────────────────┐  │ static │  ├─ Auth: Hanko (RS256 JWT)            │
 │  │ Shopper viewer /s/:slug │  │        │  ├─ REST API (JSON)                  │
 │  │  · 2D SVG map engine    │  │        │  ├─ StockTrack v1 key API            │
 │  │  · 3D canvas engine     │  │        │  ├─ Static file server (SPA + imgs)  │
@@ -56,8 +56,7 @@ backend/
     db.js                 node:sqlite open (WAL, FKs) + migrate() ledger
     auth/
       session.js          HMAC-signed sid cookie, attachUser middleware, dev login
-      google.js           authorization-code flow + id_token verify + userinfo
-      apple.js            form_post flow, ES256 client_secret JWT, JWKS verify
+      hanko.js            Hanko session-JWT verify (RS256, tenant JWKS) → identity
     lib/
       http.js             sendJson, asyncRoute, error helpers
       jwt.js              sign/verify HMAC JWTs (sessions), JWKS fetch/verify
@@ -101,7 +100,7 @@ SQLite tables (see `db.js` migrations; ids are UUID strings):
 
 | table | purpose | notable columns |
 |---|---|---|
-| `users` | OAuth identities | `email UNIQUE`, `provider ('google'\|'apple'\|'dev')`, `provider_sub` |
+| `users` | sign-in identities | `email UNIQUE`, `provider ('google'\|'apple'\|'dev'\|'email'\|'facebook'\|'hanko')`, `provider_sub` — only `hanko` and `dev` are live sign-ins; the rest are legacy rows |
 | `stores` | one row per store | `owner_id → users`, `slug UNIQUE`, `is_public 0\|1`, profile fields (address/hours/phone/website/logo_url) |
 | `floors` | one per store level | `width_m`, `height_m` (the floor slab size), `level`, `background_url` (tracing image) |
 | `map_elements` | every drawn fixture | `type`, `shape`, `geometry` (JSON, meters), `label`, `color` ('' = type default), `z_index` |
@@ -178,20 +177,18 @@ no-ops without Cloudflare credentials.
   `Secure` when `NODE_ENV=production` (or `TRUST_PROXY=true`). `attachUser` verifies
   the JWT and loads the user row; invalid/missing → anonymous (the public viewer and
   login still work).
-- **Google** (`auth/google.js`): standard authorization-code flow. `state` + `nonce`
-  round-trip via short-lived httpOnly cookies; the returned `id_token` is verified
-  against Google's JWKS (issuer, audience, expiry, nonce), then userinfo is fetched
-  for name/avatar. User upsert keyed on `(provider, provider_sub)`.
-- **Apple** (`auth/apple.js`): `response_mode=form_post` — Apple POSTs the code to
-  the callback. Apple requires a **client_secret JWT signed ES256** with your
-  *Sign in with Apple* key; `apple.js` builds it at request time from
-  `APPLE_KEY_ID` + `APPLE_PRIVATE_KEY` (PEM) + `APPLE_TEAM_ID`. The returned
-  `id_token` verifies against Apple's JWKS; the user's name arrives only on first
-  authorization in the form body.
+- **Hanko** (`auth/hanko.js`): the SPA embeds the `<hanko-auth>` widget (passkeys,
+  email passcodes, social providers — all handled by Hanko). It writes an RS256
+  session JWT to a JavaScript-readable `hanko` cookie; the client POSTs
+  `/api/auth/hanko`, which verifies the token against the tenant's JWKS (issuer =
+  tenant URL, audience = App URL, expiry) and requires a verified email, then
+  exchanges it for the app's own `st_session`. User upsert keyed on
+  `(provider, provider_sub)`.
 - **Dev login** (`POST /api/auth/dev-login`): only registered when
   `ENABLE_DEV_LOGIN=true` (default outside production). Issues a real session for
   the given email — same session code path, so the whole app is testable before any
-  OAuth app is registered. Never enable in production.
+  Hanko project is connected. It refuses an email that already belongs to a Hanko
+  account. Never enable in production.
 
 ### 4.3 REST API (owner-scoped unless noted)
 
@@ -693,7 +690,7 @@ Frontend (Vitest + jsdom, 67 tests):
   `storemap-data` volume at `/data` (SQLite + uploads) and passes env through.
 - **Env** (`.env.example`): `PORT`, `PUBLIC_BASE_URL`, `SESSION_SECRET`
   (required in production), `NODE_ENV`, `TRUST_PROXY`, `ENABLE_DEV_LOGIN`,
-  `GOOGLE_CLIENT_ID/SECRET`, `APPLE_CLIENT_ID/TEAM_ID/KEY_ID/PRIVATE_KEY`.
+  `HANKO_API_URL` (the Hanko tenant URL), `HANKO_APP_URL` (only if the App URL differs).
 - **TLS** terminates at the platform/proxy; set `TRUST_PROXY=true` so secure cookies
   and rate limiting behave. Health check: `GET /api/health`.
 

@@ -1,7 +1,7 @@
 /**
  * JWT + OIDC primitives on WebCrypto (ports of backend/src/lib/jwt.js):
- * HS256 for session cookies, ES256 for Apple's client_secret, and ES256
- * id_token verification against Google/Apple JWKS.
+ * HS256 for session cookies, ES256 signing (test fixtures), and ES256
+ * id_token verification against Google/Cloudflare-Access JWKS.
  */
 import { fromB64Url, toB64Url, fromUtf8, timingSafeEqual, utf8 } from './util';
 
@@ -51,14 +51,14 @@ function pemToDer(pem: string): Uint8Array {
   return fromB64Url(body.replace(/-/g, '+').replace(/_/g, '/'));
 }
 
-/** ES256-signed JWT (Apple client_secret). keyPem: PKCS#8 or SEC1 EC private key. */
+/** ES256-signed JWT. keyPem: PKCS#8 or SEC1 EC private key. */
 export async function signEs256(payload: Record<string, unknown>, keyPem: string, kid: string): Promise<string> {
   const header = toB64Url(utf8(JSON.stringify({ alg: 'ES256', kid, typ: 'JWT' })));
   const body = toB64Url(utf8(JSON.stringify(payload)));
   const input = `${header}.${body}`;
   let der = pemToDer(keyPem);
   // SEC1 EC keys ("BEGIN EC PRIVATE KEY") need wrapping into PKCS#8 for import;
-  // Node-issued Apple keys are usually PKCS#8 already ("BEGIN PRIVATE KEY").
+  // Node-issued EC keys are usually PKCS#8 already ("BEGIN PRIVATE KEY").
   if (/BEGIN EC PRIVATE KEY/.test(keyPem)) der = sec1ToPkcs8(der);
   const key = await crypto.subtle.importKey(
     'pkcs8',
@@ -139,13 +139,42 @@ export async function verifyEs256WithKeys(
 }
 
 /**
- * Verify an ES256 OIDC id_token against a JWKS endpoint:
- * signature, issuer, audience, expiry and (optionally) nonce.
+ * Verify a signed JWT against a JWKS endpoint: signature, issuer, audience,
+ * expiry and (optionally) nonce. ES256 (Google) and RS256 (Hanko) are both
+ * accepted — the token's own alg picks the check, and the key must match its
+ * type. `aud` may be a string or an array of them.
  */
 export async function verifyOidcToken(
   token: string,
   { jwksUrl, issuer, audience, nonce }: { jwksUrl: string; issuer: string | string[]; audience: string; nonce?: string }
 ): Promise<Record<string, any>> {
+  const { header, payload, signingInput, signature } = decodeJwt(token);
+  const alg = header.alg;
+  if (alg !== 'ES256' && alg !== 'RS256') throw new Error(`unexpected alg ${alg}`);
   const keys = await fetchJwks(jwksUrl);
-  return verifyEs256WithKeys(token, keys, { issuer, audience, nonce });
+  const jwk = keys.find((k) => k.kid === header.kid) ?? keys[0];
+  if (!jwk) throw new Error('no matching JWKS key');
+  const ok = alg === 'RS256'
+    ? await verifyRs256(jwk, signingInput, signature)
+    : await verifyEs256Sig(jwk, signingInput, signature);
+  if (!ok) throw new Error('bad token signature');
+  const issuers = Array.isArray(issuer) ? issuer : [issuer];
+  if (!issuers.includes(payload.iss)) throw new Error(`bad issuer ${payload.iss}`);
+  const auds = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
+  if (!auds.includes(audience)) throw new Error('bad audience');
+  if (!payload.exp || payload.exp * 1000 < Date.now() - 60_000) throw new Error('expired token');
+  if (nonce && payload.nonce !== nonce) throw new Error('nonce mismatch');
+  return payload;
+}
+
+/** ECDSA P-256 / SHA-256 with the raw (ieee-p1363) signature JWTs use. */
+async function verifyEs256Sig(jwk: Record<string, any>, signingInput: string, signature: Uint8Array): Promise<boolean> {
+  const key = await crypto.subtle.importKey('jwk', jwk as JsonWebKey, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+  return crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, signature as BufferSource, utf8(signingInput));
+}
+
+/** RSASSA-PKCS1-v1_5 with SHA-256 — Hanko's session tokens. */
+async function verifyRs256(jwk: Record<string, any>, signingInput: string, signature: Uint8Array): Promise<boolean> {
+  const key = await crypto.subtle.importKey('jwk', jwk as JsonWebKey, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+  return crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, signature as BufferSource, utf8(signingInput));
 }

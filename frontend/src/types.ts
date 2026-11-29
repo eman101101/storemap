@@ -14,7 +14,9 @@ export interface User {
 
 export interface AuthInfo {
   user: User | null;
-  providers: { google: boolean; apple: boolean; facebook: boolean; email: boolean; dev: boolean };
+  /** Which sign-ins this instance offers. `hankoApiUrl` is the tenant URL the
+   *  <hanko-auth> widget registers against (public — the browser calls it). */
+  providers: { hanko: boolean; hankoApiUrl?: string; dev: boolean };
 }
 
 export interface Store {

@@ -1,8 +1,8 @@
 # Deploy the online StoreMap on Cloudflare — ordered runbook
 
 Every step in order, from zero to a production instance on the Workers free
-tier (D1 database + R2 media + edge assets + edge caching). ~20 minutes,
-half of it OAuth console clicking.
+tier (D1 database + R2 media + edge assets + edge caching). ~15 minutes,
+about five of it in the Hanko console.
 
 The app deploys from this repo's `main`: `worker/` (the online engine) +
 `wrangler.jsonc` at the root. The Express backend is not deployed.
@@ -39,10 +39,9 @@ Finish → you get `https://storemap.<your-subdomain>.workers.dev`.
 Open it: the homepage hero cycles the demo maps — **View live** opens one
 in the shopper viewer (`/s/:slug`), and **Edit a copy — free** drops it
 into the no-account sandbox editor (`/try/:slug`; changes persist on the
-device only). To publish your own maps, sign in via the modal (Google/Apple
-once configured per step 4, or the passwordless email form — which only
-appears when `ENABLE_DEV_LOGIN` is switched on; it ships **off**, see
-step 3).
+device only). To publish your own maps, sign in via the modal (Hanko
+once configured per step 4; the passwordless dev login only appears when
+`ENABLE_DEV_LOGIN` is switched on — it ships **off**, see step 3).
 
 CLI alternative (same result, no button):
 
@@ -127,32 +126,22 @@ Settings → **Variables and Secrets**:
 (Both have working defaults; dev login is disabled until you enable it, and
 `PUBLIC_BASE_URL` falls back to the request origin.)
 
-## 4 · Real sign-in (pick any combination)
+## 4 · Real sign-in
 
-**Google** (~10 min): [console.cloud.google.com](https://console.cloud.google.com) →
-APIs & Services → Credentials → **Create OAuth client ID** (Web application) →
+**Hanko** (~5 min): create a free project at [cloud.hanko.io](https://cloud.hanko.io)
+("Authentication and user management") and set its **App URL** to
+`https://<your-host>` — exactly, no trailing slash. Copy the project's **API
+URL** (`https://<tenant>.hanko.io`) and set it (dashboard → Variables →
+**Add variable**, type Secret, or `npx wrangler secret put NAME`):
 
-- Authorized redirect URI: `https://<your-host>/api/auth/google/callback`
+- `HANKO_API_URL` — the tenant URL above
 
-Then set two secrets (dashboard → Variables → **Add variable**, type Secret,
-or `npx wrangler secret put NAME`): `GOOGLE_CLIENT_ID`,
-`GOOGLE_CLIENT_SECRET`. The button appears on `/login` immediately.
-
-**Email codes** (zero setup): the email form on `/login` sends a 6-digit
-sign-in code — always available. With no mail provider configured the code is
-shown right in the login form (fine for private/self-host instances). To send
-real email, create a free [Resend](https://resend.com) account (100
-emails/day), verify a sender domain, then set secrets: `RESEND_API_KEY` and
-optionally `EMAIL_FROM` (e.g. `StoreMap <no-reply@yourshop.com>`).
-
-**Facebook**: [developers.facebook.com](https://developers.facebook.com) →
-Create App (type Business) → Facebook Login product → Settings →
-
-- Valid OAuth redirect URI: `https://<your-host>/api/auth/facebook/callback`
-
-Then set secrets `FACEBOOK_APP_ID` + `FACEBOOK_APP_SECRET`. The button
-appears on `/login` when both are set. (Public access to the email permission
-requires App Review — fine for testing with your own account in Dev mode.)
+The sign-in widget appears on `/login` immediately: passkeys and email
+passcodes work with nothing else to configure. To offer Google / GitHub /
+Microsoft sign-in too, add them as providers *inside* the Hanko console — no
+change here. The token's audience is the App URL; it defaults to
+`PUBLIC_BASE_URL` (or the request origin), so `HANKO_APP_URL` is only needed
+if the App URL registered in Hanko differs from where the site is served.
 
 **Cloudflare Access** (zero OAuth console, free ≤ 50 users): in Zero Trust →
 Access → Applications, add a self-hosted app for your domain covering
@@ -248,7 +237,6 @@ redeclare them, keeping the `DB`/`MEDIA` binding names so no code changes):
     "d1_databases": [{ "binding": "DB", "database_name": "storemap-test", "database_id": "<paste id>" }],
     "r2_buckets":   [{ "binding": "MEDIA", "bucket_name": "storemap-media-test" }],
     "vars": {
-      "SELF_HOSTED": "true",
       "ENABLE_DEV_LOGIN": "true",   // passwordless login ON here (OFF in prod)
       "R2_DAILY_BUDGET": "5000"     // small: a test copy should never cost anything
     }

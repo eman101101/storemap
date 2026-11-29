@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { api } from '../api';
+import { logoutHanko } from '../lib/hankoSession';
 import { useAuth, useLoginModal } from '../App';
 import { useTheme } from '../theme';
 import { FaqModal, SettingsModal } from './Help';
@@ -55,7 +56,9 @@ export default function AccountMenu() {
   };
   const logout = async () => {
     setOpen(false);
-    await api.logout();
+    // end the Hanko session too — otherwise its cookie survives and the widget
+    // silently signs straight back in the next time the modal opens
+    await Promise.all([api.logout(), logoutHanko()]);
     await refresh(); // or the avatar stays and authed calls keep 401ing
     navigate('/');
   };

@@ -36,7 +36,9 @@ export function createApp() {
         "img-src 'self' data: blob:",
         "style-src 'self' 'unsafe-inline'",
         "script-src 'self'",
-        "connect-src 'self'",
+        // the sign-in widget talks to the Hanko tenant from the browser — allow
+        // exactly that origin, and only when one is configured
+        config.hanko.apiUrl ? `connect-src 'self' ${config.hanko.apiUrl}` : "connect-src 'self'",
         "font-src 'self' data:",
         "object-src 'none'",
         "base-uri 'self'",

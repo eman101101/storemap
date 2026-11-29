@@ -26,13 +26,14 @@ frontend/           React 19 + TypeScript + Vite
 |---|---|
 | `isProd` | `NODE_ENV === 'production'` |
 | `config` | frozen-ish plain object built from `process.env` (see below) |
-| `providersConfigured()` | `{ google, apple, dev }` booleans — drives which login buttons render |
+| `providersConfigured()` | `{ hanko, hankoApiUrl, dev }` — drives whether the sign-in widget mounts; `hankoApiUrl` is the public tenant URL the browser widget registers against |
 
 Config fields: `port` (default 8787), `publicBaseUrl` (trailing slashes stripped;
-fallback `http://localhost:PORT` — used for OAuth redirect URIs and OG tags),
-`dataDir`/`dbPath`/`uploadsDir` (all derived from `DATA_DIR`, default `backend/data`),
-`frontendDist`, `sessionSecret`, `sessionDays` (30), `google.*`, `apple.*`
-(`APPLE_PRIVATE_KEY` unescapes `\n`), `devLogin` (default on outside production),
+fallback `http://localhost:PORT` — used for OG tags and as the default Hanko
+audience), `dataDir`/`dbPath`/`uploadsDir` (all derived from `DATA_DIR`, default
+`backend/data`), `frontendDist`, `sessionSecret`, `sessionDays` (30),
+`hanko.{apiUrl,appUrl}` (`HANKO_API_URL` / `HANKO_APP_URL`, trailing slashes
+stripped), `devLogin` (default on outside production),
 `maxUploadBytes` (10 MB), `r2` (null unless all four `R2_*` set), `cdn` (`CF_ZONE_ID`/
 `CF_API_TOKEN`).
 
@@ -100,9 +101,8 @@ Middleware/route assembly in exact order:
 | `decodeJwt(token)` | splits/decodes header.payload.signature; throws on malformed |
 | `signHs256(payload, secret)` | sessions: HMAC-SHA256, base64url |
 | `verifyHs256(token, secret)` | re-signs and `crypto.timingSafeEqual`s the whole token — constant-time |
-| `signEs256(payload, keyPem, kid)` | Apple `client_secret` JWT; signs with `dsaEncoding: 'ieee-p1363'` (the JOSE signature format) |
-| `verifyOidcToken(token, {jwksUrl, issuer, audience, nonce})` | the OIDC id_token gate: ES256 only, JWKS fetch with a 1 h in-memory cache, `crypto.verify`, then issuer (accepts a list), audience, `exp` (60 s clock skew), optional `nonce` |
-| `randomToken(bytes=24)` | base64url CSPRNG string — OAuth `state`/`nonce` |
+| `verifyOidcToken(token, {jwksUrl, issuer, audience, nonce})` | the external-token gate: ES256 or RS256 (the token's own `alg` picks the check), JWKS fetch with a 1 h in-memory cache, `crypto.verify`, then issuer (accepts a list), audience (string or array — Hanko sends an array), `exp` (60 s clock skew), optional `nonce` |
+| `randomToken(bytes=24)` | base64url CSPRNG string |
 
 ## `src/auth/session.js`
 
@@ -110,22 +110,18 @@ Middleware/route assembly in exact order:
 |---|---|
 | `issueSession(res, userId)` | HS256 JWT `{sub, iat, exp}` (30 d) in cookie `st_session` |
 | `clearSession` / `currentUser` / `attachUser` / `requireAuth` | the auth middleware chain; invalid/expired tokens degrade to anonymous, never error |
-| `makeState` / `checkState` / `clearState` | OAuth anti-CSRF: random value in a 10-min cookie compared on callback |
 | `upsertUser({provider, sub, email, name, avatarUrl})` | identity merge policy: same `(provider, provider_sub)` updates profile; **same email via a new provider links into the existing user** (one human, one account); otherwise insert |
 
-## `src/auth/google.js` & `src/auth/apple.js`
+## `src/auth/hanko.js`
 
-`google.js`: builds the consent URL (`openid email profile`, `state`, `nonce`),
-exchanges `code` at `oauth2.googleapis.com/token`, `verifyOidcToken` on the
-returned `id_token` (Google JWKS), fetches userinfo for name/avatar, calls
-`upsertUser`.
-
-`apple.js`: `response_mode=form_post` (callback is a POST route); builds the
-Apple-required **ES256 `client_secret` JWT** at request time (`signEs256` with
-`APPLE_KEY_ID`/`APPLE_PRIVATE_KEY`/`APPLE_TEAM_ID`, 180 s exp); verifies the
-returned `id_token` against Apple's JWKS; first-authorization name arrives in
-the `user` form field (JSON). Unconfigured providers render an explanatory
-error page, never a crash.
+Hanko (hanko.io) is the sign-in: the browser embeds the `<hanko-auth>` widget,
+which handles passkeys, email passcodes and social providers. When it creates
+a session it writes an **RS256 JWT** into a JavaScript-readable `hanko`
+cookie; the client POSTs `/api/auth/hanko` and `identityFromToken(token)`
+verifies that JWT against `<tenant>/.well-known/jwks.json` (issuer = the
+tenant URL, audience = the App URL, nested `email.is_verified` required) and
+normalises it for `upsertUser`. Unconfigured → the route returns 403 and the
+widget never mounts. A failed verification is a 401, never a crash.
 
 ## `src/lib/ownership.js`
 
@@ -241,9 +237,10 @@ limiter, then `GET /store|products|stock` (`include_products=1` for joined
 rows), `POST /products` upsert, `POST /stock/adjust|set`,
 `GET /map` (store + floors + elements + pins for offline/navigation clients).
 
-**`routes/auth.js`** — provider entry/callback/dev-login/logout/me wiring for
-the two OIDC modules above; `dev-login` exists only when enabled and issues a
-real session for any email.
+**`routes/auth.js`** — `POST /hanko` (the exchange; reads the token from the
+`hanko` cookie or the body, own rate-limit budget), `dev-login`/`demo-login`
+(exist only when enabled; refuse an email that belongs to a Hanko account),
+`/me` (user + `providers`), `/logout`, `/storage`.
 
 ## `src/lib/stocksoft/`
 
@@ -473,9 +470,14 @@ public demo payload, auto-orbits the real Map3D at ~7°/s, pointer-events
 disabled, honors `prefers-reduced-motion`, silent fallback when unseeded) +
 steps + directory search/grid.
 
-**`Login.tsx`** — provider buttons (disabled state when unconfigured), local
-demo form when enabled, honors `?next=` for post-login deep links.
-**`ui.tsx`** — `Field`, `Modal`, provider logo SVGs.
+**`Login.tsx`** — the sign-in modal: lazy-loads `HankoAuth.tsx` (its own
+~169 kB chunk, only fetched when the modal opens) when `providers.hanko`,
+shows the local demo form when `providers.dev`, honors `?next=` for
+post-login deep links (parked in sessionStorage; non-`/` paths are refused).
+**`HankoAuth.tsx`** — `register(apiUrl)` + `<hanko-auth>`; `onSessionCreated`
+(once) → `api.hankoExchange()` → signed in. **`lib/hankoSession.ts`** — the
+SDK handle used by logout so the Hanko session ends with the app's.
+**`ui.tsx`** — `Field`, `Modal`.
 
 ## Styles (`src/styles.css`)
 

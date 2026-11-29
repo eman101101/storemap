@@ -1,17 +1,22 @@
-import { useState } from 'react';
+import { Suspense, lazy, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../App';
-import { APPLE_LOGO, FACEBOOK_F, GOOGLE_G, Modal } from './ui';
+import { Modal } from './ui';
 
 /**
- * Sign-in popup. OAuth buttons (Google/Apple/Facebook — each appears once its
- * credentials are configured server-side) plus the passwordless email-code
- * form, which always works: with a mail provider configured the 6-digit code
- * is emailed; otherwise the instance returns it (local mode) and it's shown
- * right here. The unrestricted dev form stays available on instances that
+ * Sign-in popup. The <hanko-auth> widget (hanko.io) handles passkeys, email
+ * passcodes and social sign-in in one embedded flow; it appears once the
+ * instance has a Hanko tenant configured. When the widget creates a session
+ * it writes a JWT to a `hanko` cookie, and the widget module exchanges it for
+ * an app session. The unrestricted dev form stays available on instances that
  * enabled it (private/self-host).
  */
+
+// the widget is ~165 kB — only downloaded when someone actually opens sign-in.
+// Nothing here may re-export from that module, or it lands back in the main bundle.
+const HankoAuth = lazy(() => import('./HankoAuth'));
+
 export default function LoginModal({
   open, onClose, next, error,
 }: {
@@ -22,52 +27,28 @@ export default function LoginModal({
 }) {
   const { user, providers, refresh } = useAuth();
   const navigate = useNavigate();
-  const [email, setEmail] = useState('');
-  const [code, setCode] = useState('');
-  const [sent, setSent] = useState<{ devCode?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [localError, setLocalError] = useState('');
+  // the dev login signs in as whatever address is typed here (empty = the
+  // demo owner) — so a self-hoster can open their own account, not just the demo
+  const [devEmail, setDevEmail] = useState('');
 
   if (!open) return null;
 
-  // OAuth redirects away and back, dropping any ?next= — park it so App can
-  // finish the navigation once the signed-in user appears (see App.tsx)
-  const rememberOauthNext = () => {
+  // Sign-ins that leave the page and come back drop any ?next= — park it so
+  // App can finish the navigation once the signed-in user appears (see App.tsx)
+  const rememberNext = () => {
     if (user || !next || !next.startsWith('/')) return;
     try {
       sessionStorage.setItem('storemap:oauth-next', JSON.stringify({ next, ts: Date.now() }));
     } catch { /* storage unavailable */ }
   };
 
-  const requestCode = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setLocalError('');
-    try {
-      const res = await api.emailRequest(email);
-      setSent({ devCode: res.devCode });
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : 'Could not send the code');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const verifyCode = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setLocalError('');
-    try {
-      await api.emailVerify(email, code);
-      await refresh();
-      setSent(null);
-      onClose();
-      navigate(next || '/dashboard');
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : 'Sign-in failed');
-    } finally {
-      setBusy(false);
-    }
+  const finish = async () => {
+    rememberNext();
+    await refresh();
+    onClose();
+    navigate(next || '/dashboard');
   };
 
   const devLogin = async (e: React.FormEvent) => {
@@ -75,7 +56,7 @@ export default function LoginModal({
     setBusy(true);
     setLocalError('');
     try {
-      await api.devLogin(email || 'owner@example.com');
+      await api.devLogin(devEmail.trim() || 'owner@example.com');
       await refresh();
       onClose();
       navigate(next || '/dashboard');
@@ -93,96 +74,39 @@ export default function LoginModal({
       </p>
       {(error || localError) && <div className="error-note">{error || localError}</div>}
 
-      <div className="stack">
-        <a
-          className="btn oauth"
-          href="/api/auth/google"
-          onClick={rememberOauthNext}
-          style={providers.google ? undefined : { opacity: 0.55, pointerEvents: 'none' }}
-        >
-          {GOOGLE_G}
-          Continue with Google
-        </a>
-        <a
-          className="btn oauth"
-          href="/api/auth/apple"
-          onClick={rememberOauthNext}
-          style={providers.apple ? undefined : { opacity: 0.55, pointerEvents: 'none' }}
-        >
-          {APPLE_LOGO}
-          Continue with Apple
-        </a>
-        <a
-          className="btn oauth"
-          href="/api/auth/facebook"
-          onClick={rememberOauthNext}
-          style={providers.facebook ? undefined : { opacity: 0.55, pointerEvents: 'none' }}
-        >
-          {FACEBOOK_F}
-          Continue with Facebook
-        </a>
-      </div>
+      {providers.hanko && (
+        <Suspense fallback={<p className="muted">Loading sign-in…</p>}>
+          <HankoAuth
+            onSignedIn={() => {
+              rememberNext();
+              void finish();
+            }}
+          />
+        </Suspense>
+      )}
 
-      {providers.email && (
-        <form onSubmit={sent ? verifyCode : requestCode}>
-          <div className="divider">or sign in with an email code</div>
-          {!sent ? (
-            <>
-              <label className="field">
-                <span>Email</span>
-                <input
-                  className="input"
-                  type="email"
-                  placeholder="owner@example.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  required
-                />
-              </label>
-              <button className="btn primary block" disabled={busy}>
-                {busy ? 'Sending…' : 'Email me a code'}
-              </button>
-            </>
-          ) : (
-            <>
-              <p className="muted" style={{ fontSize: 12.5, margin: '4px 0 8px' }}>
-                Enter the 6-digit code sent to <b>{email}</b>.
-                {sent.devCode && (
-                  <> Local mode (no mail server configured) — your code:{' '}
-                    <b style={{ letterSpacing: 2 }}>{sent.devCode}</b>
-                  </>
-                )}
-              </p>
-              <label className="field">
-                <span>Code</span>
-                <input
-                  className="input"
-                  inputMode="numeric"
-                  placeholder="123456"
-                  maxLength={6}
-                  value={code}
-                  onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
-                  autoFocus
-                />
-              </label>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button type="button" className="btn ghost" onClick={() => { setSent(null); setCode(''); }}>
-                  ← Back
-                </button>
-                <button className="btn primary" style={{ flex: 1 }} disabled={busy || code.length !== 6}>
-                  {busy ? 'Signing in…' : 'Sign in'}
-                </button>
-              </div>
-            </>
-          )}
-        </form>
+      {!providers.hanko && !providers.dev && (
+        <p className="muted">
+          Sign-in isn't configured on this instance yet. The operator needs to connect a Hanko
+          project (see the self-host guide).
+        </p>
       )}
 
       {providers.dev && (
         <form onSubmit={devLogin}>
-          <div className="divider">or one-click local login</div>
+          {providers.hanko && <div className="divider">or local instance login</div>}
+          <label className="field">
+            <span>Email <span className="muted">(local instance — no code needed)</span></span>
+            <input
+              className="input"
+              type="email"
+              placeholder="owner@example.com"
+              value={devEmail}
+              onChange={(e) => setDevEmail(e.target.value)}
+            />
+          </label>
           <button className="btn block" disabled={busy}>
-            {busy ? 'Signing in…' : 'Sign in without a code (local instance)'}
+            {busy ? 'Signing in…' : 'Sign in without a code'}
           </button>
         </form>
       )}

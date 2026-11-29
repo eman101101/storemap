@@ -389,6 +389,36 @@ const MIGRATIONS: { name: string; sql: string; batch?: boolean }[] = [
       PRAGMA foreign_keys=ON;
     `,
   },
+  {
+    // Hanko sign-in: users.provider gains 'hanko'. Same one-batch rebuild as
+    // 011 (a CHECK can't be ALTERed; the pragma holds only inside a batch) —
+    // and users now carries the photo columns 013/014 added, so the rebuild
+    // declares and copies them too.
+    batch: true,
+    name: '018-hanko-provider',
+    sql: `
+      PRAGMA foreign_keys=OFF;
+      CREATE TABLE IF NOT EXISTS users_rebuild (
+        id TEXT PRIMARY KEY,
+        email TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL DEFAULT '',
+        avatar_url TEXT NOT NULL DEFAULT '',
+        provider TEXT NOT NULL CHECK (provider IN ('google','apple','dev','email','facebook','hanko')),
+        provider_sub TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        photo_credits INTEGER NOT NULL DEFAULT 1000,
+        photo_bytes_used INTEGER NOT NULL DEFAULT 0,
+        photo_bytes_quota INTEGER NOT NULL DEFAULT 209715200
+      );
+      INSERT INTO users_rebuild (id, email, name, avatar_url, provider, provider_sub, created_at,
+                                 photo_credits, photo_bytes_used, photo_bytes_quota)
+        SELECT id, email, name, avatar_url, provider, provider_sub, created_at,
+               photo_credits, photo_bytes_used, photo_bytes_quota FROM users;
+      DROP TABLE users;
+      ALTER TABLE users_rebuild RENAME TO users;
+      PRAGMA foreign_keys=ON;
+    `,
+  },
 ];
 
 /**

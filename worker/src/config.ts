@@ -10,16 +10,8 @@ export interface Env {
   PUBLIC_BASE_URL?: string;
   SESSION_SECRET?: string;
   DEMO_LOGIN_EMAIL?: string;
-  GOOGLE_CLIENT_ID?: string;
-  GOOGLE_CLIENT_SECRET?: string;
-  APPLE_CLIENT_ID?: string;
-  APPLE_TEAM_ID?: string;
-  APPLE_KEY_ID?: string;
-  APPLE_PRIVATE_KEY?: string;
-  FACEBOOK_APP_ID?: string;
-  FACEBOOK_APP_SECRET?: string;
-  RESEND_API_KEY?: string;
-  EMAIL_FROM?: string;
+  HANKO_API_URL?: string;
+  HANKO_APP_URL?: string;
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;
   R2_DAILY_BUDGET?: string;
@@ -35,13 +27,10 @@ export interface Config {
   publicBaseUrl: string; // var or request origin
   demoLoginEmail: string;
   maxUploadBytes: number;
-  google: { clientId: string; clientSecret: string };
-  apple: { clientId: string; teamId: string; keyId: string; privateKey: string };
-  facebook: { appId: string; appSecret: string };
-  // passwordless email codes: Resend-delivered when the key is set, otherwise
-  // the code is returned to the login UI (local mode)
-  resendApiKey: string;
-  emailFrom: string;
+  // Hanko (hanko.io): passkeys, email passcodes and social sign-in in one
+  // widget. apiUrl is the tenant URL from the Hanko console; appUrl is the
+  // "App URL" registered there — it is the token's audience.
+  hanko: { apiUrl: string; appUrl: string };
 }
 
 /** Shared Hono generics: every sub-app sees the same bindings + variables. */
@@ -54,7 +43,10 @@ export function makeConfig(env: Env, origin: string): Config {
   const isProd = true; // Workers run production always — dev gates are explicit
   return {
     isProd,
-    selfHosted: env.SELF_HOSTED === 'true',
+    // A Cloudflare deployment is the operator's own instance — local mode
+    // (paid-tier features included, demo stores seeded) is the default.
+    // SELF_HOSTED=false opts out, for a hosted-style Worker deployment.
+    selfHosted: env.SELF_HOSTED !== 'false',
     // Never available in production unless explicitly enabled — same rule as Node.
     devLogin: env.ENABLE_DEV_LOGIN === 'true',
     sessionDays: 30,
@@ -62,32 +54,19 @@ export function makeConfig(env: Env, origin: string): Config {
     publicBaseUrl: (env.PUBLIC_BASE_URL || origin).replace(/\/+$/, ''),
     demoLoginEmail: (env.DEMO_LOGIN_EMAIL || 'annex@storemap.demo').toLowerCase(),
     maxUploadBytes: Number(env.MAX_UPLOAD_BYTES) || 10 * 1024 * 1024,
-    google: {
-      clientId: env.GOOGLE_CLIENT_ID || '',
-      clientSecret: env.GOOGLE_CLIENT_SECRET || '',
+    hanko: {
+      apiUrl: (env.HANKO_API_URL || '').replace(/\/+$/, ''),
+      appUrl: (env.HANKO_APP_URL || env.PUBLIC_BASE_URL || origin).replace(/\/+$/, ''),
     },
-    apple: {
-      clientId: env.APPLE_CLIENT_ID || '',
-      teamId: env.APPLE_TEAM_ID || '',
-      keyId: env.APPLE_KEY_ID || '',
-      privateKey: (env.APPLE_PRIVATE_KEY || '').replace(/\\n/g, '\n'),
-    },
-    facebook: {
-      appId: env.FACEBOOK_APP_ID || '',
-      appSecret: env.FACEBOOK_APP_SECRET || '',
-    },
-    resendApiKey: env.RESEND_API_KEY || '',
-    emailFrom: env.EMAIL_FROM || 'StoreMap <onboarding@resend.dev>',
   };
 }
 
 export function providersConfigured(config: Config) {
   return {
-    google: Boolean(config.google.clientId && config.google.clientSecret),
-    apple: Boolean(config.apple.clientId && config.apple.teamId && config.apple.keyId && config.apple.privateKey),
-    facebook: Boolean(config.facebook.appId && config.facebook.appSecret),
-    // email codes always work — no key needed (local mode surfaces the code)
-    email: true,
+    // Hanko sign-in appears once its API URL is configured; the URL is public
+    // (the browser widget talks to it directly), so it travels to the client
+    hanko: Boolean(config.hanko.apiUrl),
+    hankoApiUrl: config.hanko.apiUrl,
     dev: config.devLogin,
   };
 }

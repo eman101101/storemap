@@ -43,13 +43,12 @@ export function requireAuth(req, res, next) {
 
 /**
  * Dev/demo login may not touch an account created through a real provider:
- * without this check, anyone could sign in as a Google/Apple user by just
- * typing that email into dev-login. Unknown emails and existing dev accounts
- * stay fine.
+ * without this check, anyone could sign in as a Hanko user by just typing
+ * that email into dev-login. Unknown emails and existing dev accounts stay
+ * fine. (Legacy email-code accounts stay claimable: that sign-in is gone.)
  */
 export function devLoginAllowed(email) {
   const row = db.prepare('SELECT provider FROM users WHERE email = ?').get(email);
-  // dev + email are both passwordless email identities — either can claim it
   return !row || row.provider === 'dev' || row.provider === 'email';
 }
 

@@ -56,30 +56,22 @@
 	"vars": {
 		// Local mode: paid-tier features (product photos) included + demo maps seed
 		// themselves on first boot.
-		"SELF_HOSTED": "true",
 		// Passwordless "Open the demo maps" login — accepts ANY email, so it must
 		// be enabled deliberately (set "true" only on a private/obscure URL, and
-		// switch to Google/Apple OAuth or Cloudflare Access below before sharing
+		// switch to Hanko sign-in or Cloudflare Access below before sharing
 		// the instance with the world).
 		"ENABLE_DEV_LOGIN": "false",
 		// Canonical public origin used in share links and printed QR codes.
 		// Leave "" to auto-use whatever origin the request came in on
 		// (your-app.workers.dev or your custom domain).
 		"PUBLIC_BASE_URL": "",
-		// Sign in with Google — the client ID is public (it appears in every
-		// login URL), so it lives here; the secret does NOT (one name, one
-		// place — a same-name vars entry would collide with the secret):
-		//   npx wrangler secret put GOOGLE_CLIENT_SECRET
-		"GOOGLE_CLIENT_ID": "771509644765-3as32ji9p6n3ga761okjv153408j6n6h.apps.googleusercontent.com",
-		// Optional Apple sign-in — all four values as secrets on Cloudflare:
-		//   APPLE_CLIENT_ID, APPLE_TEAM_ID, APPLE_KEY_ID, APPLE_PRIVATE_KEY (.p8)
-		// Optional Facebook sign-in (developers.facebook.com → app ID + secret;
-		// redirect URI {PUBLIC_BASE_URL}/api/auth/facebook/callback) — secrets:
-		//   FACEBOOK_APP_ID, FACEBOOK_APP_SECRET
-		// Email sign-in codes: always available. With a Resend API key the
-		// 6-digit code is emailed; without it the login UI shows the code
-		// (local/self-host mode). Optional secrets:
-		//   RESEND_API_KEY, EMAIL_FROM (e.g. "StoreMap <no-reply@yourshop.com>")
+		// Sign in with Hanko (hanko.io) — passkeys, email passcodes and social
+		// sign-in in one widget. Create a project at cloud.hanko.io, register this
+		// site's origin as its App URL, then set the tenant URL:
+		//   npx wrangler secret put HANKO_API_URL      e.g. https://12345678-abcd.hanko.io
+		// The token audience is the App URL; it defaults to PUBLIC_BASE_URL (or
+		// the request origin), so HANKO_APP_URL is only needed if the App URL
+		// registered in Hanko differs from where the site is served.
 		// Optional Cloudflare Access (Zero Trust) sign-in — the built-in auth option.
 		// Protect the dashboard + owner API paths with an Access application (free
 		// for up to 50 users), then set as secrets:

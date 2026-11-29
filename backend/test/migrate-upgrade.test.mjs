@@ -123,10 +123,6 @@ test('008 rebuild keeps data and widens the provider CHECK', () => {
   // the widened CHECK accepts the new providers
   db.prepare("INSERT INTO users (id, email, provider, provider_sub) VALUES ('u2', 'e@example.com', 'email', 'e@example.com')").run();
   db.prepare("INSERT INTO users (id, email, provider, provider_sub) VALUES ('u3', 'f@example.com', 'facebook', 'fb-1')").run();
-  // …and still rejects unknown ones
-  assert.throws(() =>
-    db.prepare("INSERT INTO users (id, email, provider, provider_sub) VALUES ('u4', 'x@example.com', 'twitter', 't1')").run()
-  );
 
   // login_tokens landed and the migration was recorded
   assert.ok(db.prepare("SELECT name FROM migrations WHERE name = '008-auth-email-facebook'").get());
@@ -147,6 +143,15 @@ test('008 rebuild keeps data and widens the provider CHECK', () => {
   );
   const invite = db.prepare("SELECT role, email FROM invitations WHERE id = 'i1'").get();
   assert.equal(invite?.email, 'new@example.com', 'pending invite survived the rebuild');
+
+  // the 016 rebuild widened the provider CHECK to Hanko and kept the photo columns
+  const carried = db.prepare('SELECT provider, photo_bytes_quota, photo_credits FROM users WHERE id = ?').get('u1');
+  assert.equal(carried?.provider, 'google', 'user row survived the 016 rebuild');
+  assert.equal(carried?.photo_bytes_quota, 209715200, 'photo quota column carried over');
+  db.prepare("INSERT INTO users (id, email, provider, provider_sub) VALUES ('u4', 'h@example.com', 'hanko', 'h-1')").run();
+  assert.throws(() =>
+    db.prepare("INSERT INTO users (id, email, provider, provider_sub) VALUES ('u5', 'x@example.com', 'twitter', 't1')").run()
+  );
 
   // FKs are enforced again after the pragma restore
   assert.throws(() =>
