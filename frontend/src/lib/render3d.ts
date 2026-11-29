@@ -11,6 +11,7 @@ import { polyPoints, polyMidpoint, rectCorners, type WorldPt } from './geometry'
 import { TYPE_COLOR, TYPE_STROKE } from './mapColors';
 import { boardGeometry, shelfLevels, MIN_SHELF_HEIGHT, MAX_SHELF_HEIGHT } from './shelfLayout';
 import { placeGlyph } from './placeSymbols';
+import { aisleIcon } from './aisleInfo';
 
 export interface V3 {
   x: number;
@@ -70,6 +71,33 @@ export interface Face {
   alpha?: number;
   layer?: number; // 0 floor · 0.25 grid · 0.5 decals · 1 route · 2 solid · 3 overlay
   line?: boolean; // draw as polyline instead of polygon
+  /** A product photo painted over the fill (a facing on a shelf edge): drawn
+   *  affine into the projected quad when it is near-parallelogram and large
+   *  enough on screen — the image itself comes from SceneInput.images. */
+  photo?: string;
+}
+
+/**
+ * The affine transform (for ctx.transform) that maps the unit square onto the
+ * projected quad's first three corners — p0 → (0,0), p1 → (1,0), p3 → (0,1).
+ * Exact for a parallelogram; a perspective quad takes it as an approximation.
+ */
+export function affineFor(p0: { x: number; y: number }, p1: { x: number; y: number }, p3: { x: number; y: number }): [number, number, number, number, number, number] {
+  return [p1.x - p0.x, p1.y - p0.y, p3.x - p0.x, p3.y - p0.y, p0.x, p0.y];
+}
+
+/**
+ * How far a screen quad is from a parallelogram, as a fraction of its mean
+ * edge length (0 = exact; a facing seen dead-on sits near 0, one seen at a
+ * grazing angle grows). Past it the photo would sit visibly wrong on the
+ * quad, so the coloured fill stands in.
+ */
+export function quadSkew(quad: { x: number; y: number }[]): number {
+  if (quad.length !== 4) return Infinity;
+  const [p0, p1, p2, p3] = quad;
+  const drift = Math.hypot(p0.x + p2.x - p1.x - p3.x, p0.y + p2.y - p1.y - p3.y) / 2;
+  const edge = (Math.hypot(p1.x - p0.x, p1.y - p0.y) + Math.hypot(p3.x - p0.x, p3.y - p0.y)) / 2 || 1;
+  return drift / edge;
 }
 
 export const NEAR = 0.25; // near plane, meters
@@ -1082,6 +1110,8 @@ export interface StockItem {
   /** facing size (m): height, and length along the shelf */
   h?: number;
   w?: number;
+  /** the product's photo (crop-first) — painted on the facing quads */
+  photo?: string;
 }
 
 /** Eye position of the orbit camera in world space. */
@@ -1177,6 +1207,7 @@ export function stockFaces(items: StockItem[], theme: MapTheme = MODERN_THEME): 
           : it.hovered
             ? scaleColor(it.color, 0.62)
             : scaleColor(it.color, 0.92),
+        ...(it.photo ? { photo: it.photo } : {}),
       });
     }
   }
@@ -1204,6 +1235,9 @@ export interface SceneInput {
   selectedId?: string | null;
   /** Stroke a subtler preview outline around this element (hover picking). */
   hoverId?: string | null;
+  /** Loaded product photos by url — a face whose `photo` is here (and large
+   *  enough, and near-parallelogram on screen) paints the image over its fill. */
+  images?: Map<string, HTMLImageElement>;
 }
 
 /**
@@ -1302,6 +1336,29 @@ export function renderScene(
       ctx.strokeStyle = face.stroke;
       ctx.lineWidth = face.lw ?? 1;
       ctx.stroke();
+    }
+    // a facing's product photo, painted into the quad: only once it is big
+    // enough to read (≥ 10 px on the short side) and only while the quad is
+    // near-parallelogram — at a grazing angle the affine stretch would sit
+    // visibly wrong, so the flat fill stands in until the camera is kinder
+    const img = face.photo && spts.length === 4 ? input.images?.get(face.photo) : undefined;
+    if (img && img.naturalWidth > 0) {
+      const minSide = Math.min(
+        Math.hypot(spts[1]!.x - spts[0]!.x, spts[1]!.y - spts[0]!.y),
+        Math.hypot(spts[3]!.x - spts[0]!.x, spts[3]!.y - spts[0]!.y)
+      );
+      if (minSide >= 10 && quadSkew(spts) <= 0.25) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(spts[0]!.x, spts[0]!.y);
+        for (let i = 1; i < spts.length; i++) ctx.lineTo(spts[i]!.x, spts[i]!.y);
+        ctx.closePath();
+        ctx.clip();
+        const [a, b, c, d2, e, f] = affineFor(spts[0]!, spts[1]!, spts[3]!);
+        ctx.transform(a, b, c, d2, e, f);
+        ctx.drawImage(img, 0, 0, 1, 1);
+        ctx.restore();
+      }
     }
   };
   for (const d of draws) drawFace(d);
@@ -1406,6 +1463,11 @@ const AISLE_LABEL_MIN_PX = 4.5;
     const base = project(cam, w, h, { x: mid.x, y: mid.y, z: 0.1 });
     const top = project(cam, w, h, { x: mid.x, y: mid.y, z: 2.3 });
     if (!base || !top) continue;
+    // a floor of numbered aisles drew a chain of plain discs across itself at
+    // every zoom — an aisle with no icon only shows its disc once its name
+    // would too; iconned aisles keep theirs as wayfinding at any distance
+    const aisleHasIcon = !!aisleIcon(el);
+    if (!aisleHasIcon && 260 / base.depth < AISLE_LABEL_MIN_PX * 1.4) continue;
     ctx.strokeStyle = 'rgba(93, 110, 100, 0.7)';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
@@ -1423,7 +1485,7 @@ const AISLE_LABEL_MIN_PX = 4.5;
     ctx.font = '800 12px ui-sans-serif, system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('≡', top.x, top.y + 0.5);
+    ctx.fillText(aisleIcon(el) ?? '≡', top.x, top.y + 0.5);
     hits.aisles.push({ elementId: el.id, sx: top.x, sy: top.y });
     // the name comes in on zooming: from far off a floor of numbered aisles
     // would write them all over one another (the discs stay — they are the hover targets)

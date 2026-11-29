@@ -7,8 +7,9 @@ import {
   type FitInsets, type HandleType, type Viewport, type WorldPt,
 } from '../lib/geometry';
 import { TYPE_COLOR, TYPE_STROKE, shade, inkOn } from '../lib/mapColors';
+import { productPhoto } from '../lib/productPhoto';
+import { aisleContents, aisleIcon, shelfContents } from '../lib/aisleInfo';
 import { placeGlyph } from '../lib/placeSymbols';
-import { aisleContents, shelfContents } from '../lib/aisleInfo';
 import { shelfDepartments } from '../lib/departments';
 import { AisleTooltip } from './Map3D';
 
@@ -1627,6 +1628,9 @@ function ElementNode({
   // walls never carry an on-map label — the "Outer walls" text just piled up
   // over the department names
   const label = el.type === 'wall' ? '' : el.label;
+  // an aisle's icon (its own pick, else one its label matches) walks in front
+  // of its name everywhere the name is written
+  const aisleGlyph = el.type === 'aisle' ? aisleIcon(el) : null;
   let fs = 12.5 / scale;
   let labelHidden = false;
   try {
@@ -1667,7 +1671,7 @@ function ElementNode({
               fill={shelf ? inkOn(fill) : undefined}
               transform={written ? `rotate(${written.rotate} ${cx} ${cy})` : undefined}
             >
-              {label}
+              {aisleGlyph ? `${aisleGlyph} ${label}` : label}
             </text>
           );
         })()}
@@ -1735,7 +1739,7 @@ function ElementNode({
           fontWeight={mid ? 700 : undefined}
           transform={labelRot ? `rotate(${labelRot} ${labelAt.x} ${labelAt.y})` : undefined}
         >
-          {mid ? label.toUpperCase() : label}
+          {mid ? (aisleGlyph ? `${aisleGlyph} ${label.toUpperCase()}` : label.toUpperCase()) : label}
         </text>
       )}
     </g>
@@ -1805,6 +1809,10 @@ function ProductPin({
   const along = Math.atan2(anchor?.ny ?? 0, anchor?.nx ?? 0) * (180 / Math.PI) + 90;
   const w = pinSize?.w ?? (focused ? 0.62 : 0.5); // facing width along the shelf edge
   const h = pinSize?.h ?? (focused ? 0.26 : 0.2); // depth off the face
+  // zoomed in, the facing IS the product's photo (crop-first), centred on the
+  // coloured bar; further out the bar alone keeps a 200-pin floor light
+  const [photoBroken, setPhotoBroken] = useState(false);
+  const photo = !photoBroken && Math.min(w, h) * scale >= 9 ? productPhoto(product) : '';
   return (
     <g
       onPointerDown={clickable ? (e) => { e.stopPropagation(); onClick(); } : undefined}
@@ -1812,30 +1820,55 @@ function ProductPin({
     >
       {focused && <circle className="pin-pulse" cx={px} cy={py} r={0.5} fill={color} />}
       {anchored ? (
-        <rect
-          x={px - w / 2}
-          y={py - h / 2}
-          width={w}
-          height={h}
-          transform={along ? `rotate(${along} ${px} ${py})` : undefined}
-          rx={0.05}
-          fill={color}
-          stroke="#fff"
-          strokeWidth={2}
-          vectorEffect="non-scaling-stroke"
-        />
+        <g transform={along ? `rotate(${along} ${px} ${py})` : undefined}>
+          <rect
+            x={px - w / 2}
+            y={py - h / 2}
+            width={w}
+            height={h}
+            rx={0.05}
+            fill={color}
+            stroke="#fff"
+            strokeWidth={2}
+            vectorEffect="non-scaling-stroke"
+          />
+          {photo && (
+            <image
+              href={photo}
+              x={px - w / 2}
+              y={py - h / 2}
+              width={w}
+              height={h}
+              preserveAspectRatio="xMidYMid meet"
+              onError={() => setPhotoBroken(true)}
+            />
+          )}
+        </g>
       ) : (
-        <rect
-          x={px - (pinSize?.w ?? 0.42) / 2}
-          y={py - (pinSize?.h ?? 0.42) / 2}
-          width={pinSize?.w ?? 0.42}
-          height={pinSize?.h ?? 0.42}
-          rx={0.08}
-          fill={color}
-          stroke="#fff"
-          strokeWidth={2}
-          vectorEffect="non-scaling-stroke"
-        />
+        <g>
+          <rect
+            x={px - (pinSize?.w ?? 0.42) / 2}
+            y={py - (pinSize?.h ?? 0.42) / 2}
+            width={pinSize?.w ?? 0.42}
+            height={pinSize?.h ?? 0.42}
+            rx={0.08}
+            fill={color}
+            stroke="#fff"
+            strokeWidth={2}
+            vectorEffect="non-scaling-stroke"
+          />
+          {photo && (
+            <image
+              href={photo}
+              x={px - (pinSize?.w ?? 0.42) / 2}
+              y={py - (pinSize?.h ?? 0.42) / 2}
+              width={pinSize?.w ?? 0.42}
+              height={pinSize?.h ?? 0.42}
+              preserveAspectRatio="xMidYMid meet"
+              onError={() => setPhotoBroken(true)}
+            />
+          )}
+        </g>
       )}
       {/* invisible fat hit target so the slim bar is still easy to click */}
       <circle cx={px} cy={py} r={0.45} fill="transparent" pointerEvents={clickable ? 'all' : 'none'} />

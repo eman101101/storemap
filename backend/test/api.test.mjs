@@ -747,6 +747,64 @@ test('employees: invite → accept → scoped role enforcement', async () => {
   assert.equal(after.status, 404, 'removed employee loses access');
 });
 
+test('layout role: draws the map, catalogue closed; owner re-roles a member', async () => {
+  // Team Mart from the employees test above — its owner invites directly
+  // (each dev login counts against the shared limiter, so no extra accounts)
+  const owner = await loginAs('owner-shop@example.com');
+  const mine = await call('/api/stores/mine', { cookie: owner });
+  const storeId = mine.body.stores.find((s) => s.name === 'Team Mart').id;
+  const floorId = (await call(`/api/stores/${storeId}/full`, { cookie: owner })).body.floors[0].id;
+
+  // re-invite the stock employee as Layout: the accept upserts their seat
+  // (and their already-cached session keeps the shared login limiter calm)
+  const invite = await call(`/api/stores/${storeId}/members/invite`, {
+    method: 'POST', cookie: owner, body: { email: 'employee@shop.com', role: 'layout' },
+  });
+  assert.equal(invite.status, 201);
+  const token = invite.body.inviteUrl.split('/invite/')[1];
+  const draw = await loginAs('employee@shop.com');
+  const accept = await call(`/api/invitations/${token}/accept`, { method: 'POST', cookie: draw });
+  assert.equal(accept.status, 200);
+  assert.equal(accept.body.role, 'layout');
+
+  // layout CAN draw the map: PUT elements
+  const els = await call(`/api/floors/${floorId}/elements`, {
+    method: 'PUT', cookie: draw,
+    body: { elements: [{ type: 'shelf', shape: 'rect', geometry: { x: 1, y: 1, w: 2, h: 1 } }] },
+  });
+  assert.equal(els.status, 200, 'layout edits the map');
+
+  // …but the catalogue is closed: no products, no categories
+  const prod = await call(`/api/stores/${storeId}/products`, {
+    method: 'POST', cookie: draw, body: { name: 'Nope' },
+  });
+  assert.equal(prod.status, 404, 'layout cannot create products');
+  const cat = await call(`/api/stores/${storeId}/categories`, { method: 'POST', cookie: draw, body: { name: 'Nope' } });
+  assert.equal(cat.status, 404, 'layout cannot create categories');
+
+  // …and cannot invite, change settings, or manage roles
+  const inv = await call(`/api/stores/${storeId}/members/invite`, {
+    method: 'POST', cookie: draw, body: { email: 'z@z.com', role: 'viewer' },
+  });
+  assert.equal(inv.status, 404);
+  const patchStore = await call(`/api/stores/${storeId}`, { method: 'PATCH', cookie: draw, body: { hours: '9-5' } });
+  assert.equal(patchStore.status, 404);
+
+  // the owner re-roles the layout member to viewer (permission management)
+  const members = (await call(`/api/stores/${storeId}/members`, { cookie: owner })).body.members;
+  const drawRow = members.find((m) => m.email === 'employee@shop.com');
+  const reRole = await call(`/api/stores/${storeId}/members/${drawRow.user_id}`, {
+    method: 'PATCH', cookie: owner, body: { role: 'viewer' },
+  });
+  assert.equal(reRole.status, 200);
+  // …and the map closes to them at once
+  const els2 = await call(`/api/floors/${floorId}/elements`, {
+    method: 'PUT', cookie: draw,
+    body: { elements: [{ type: 'shelf', shape: 'rect', geometry: { x: 3, y: 1, w: 2, h: 1 } }] },
+  });
+  assert.equal(els2.status, 404, 'viewer cannot edit the map');
+});
+
 test('viewers cannot modify the catalog (stock role is the baseline)', async () => {
   // reuse the Team Mart owner + store from the employees test above
   const owner = await loginAs('owner-shop@example.com');

@@ -5,10 +5,15 @@ import { all, first, run } from './db';
 import { newId, randomToken, sha256Hex } from './util';
 import { notFound } from './http';
 
-export const ROLES: Record<string, number> = { viewer: 0, stock: 1, manager: 2, owner: 3 };
-export const INVITE_ROLES = ['manager', 'stock', 'viewer'];
+export const ROLES: Record<string, number> = { viewer: 0, stock: 1, layout: 2, manager: 3, owner: 4 };
+export const INVITE_ROLES = ['manager', 'layout', 'stock', 'viewer'];
 
 export const roleAtLeast = (role: string, min: string): boolean => ROLES[role] >= ROLES[min];
+
+/** The two write powers, checked by name: Layout has the map, Stock the
+ *  catalogue, Manager and Owner both (backend/src/lib/members.js mirror). */
+export const canEditMap = (role: string): boolean => role === 'owner' || role === 'manager' || role === 'layout';
+export const canEditCatalog = (role: string): boolean => role === 'owner' || role === 'manager' || role === 'stock';
 
 /** Resolve the caller's role for a store, or null (owner_id = implicit owner). */
 export async function roleForStore(env: Env, userId: string, storeId: string): Promise<string | null> {

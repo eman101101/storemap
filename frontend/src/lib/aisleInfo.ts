@@ -6,12 +6,32 @@
 import type { MapElement, RectGeom } from '../types';
 import { distToPolyline, polyMidpoint, polyPoints, type WorldPt } from './geometry';
 import { worldToShelfLocal } from './shelfLayout';
+import { placeGlyph } from './placeSymbols';
 
 /** Aisle marker position: the arc-length midpoint of its path. */
 export function aisleMidpoint(aisle: MapElement): WorldPt | null {
   if (aisle.shape !== 'polyline') return null;
   return polyMidpoint(polyPoints(aisle));
 }
+
+/** The icon an aisle shows: the editor's own choice (meta.icon) first, then a
+ *  glyph its label matches ("Dairy" → 🥛), else null — the plain ≡ disc. One
+ *  rule for the 2D label, the 3D disc, the hover card and the search rows. */
+export function aisleIcon(aisle: MapElement): string | null {
+  try {
+    const icon = JSON.parse(aisle.meta || '{}').icon;
+    if (typeof icon === 'string' && icon.trim()) return icon.trim();
+  } catch { /* no meta */ }
+  return placeGlyph('aisle', aisle.label);
+}
+
+/** The icon an aisle shows: the editor's own choice (meta.icon) first, then a
+ *  glyph its label matches ("Dairy" → 🥛), else null — the plain ≡ disc. One
+ *  rule for the 2D label, the 3D disc, the hover card and the search rows. */
+
+/** The icon an aisle shows: the editor's own choice (meta.icon) first, then a
+ *  glyph its label matches ("Dairy" → 🥛), else null — the plain ≡ disc. One
+ *  rule for the 2D label, the 3D disc, the hover card and the search rows. */
 
 export interface AislePin {
   location: { x: number; y: number };

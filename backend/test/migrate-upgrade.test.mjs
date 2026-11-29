@@ -46,6 +46,24 @@ raw.exec(`
     price REAL,
     image_url TEXT NOT NULL DEFAULT ''
   );
+  CREATE TABLE store_members (
+    id TEXT PRIMARY KEY,
+    store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role IN ('owner','manager','stock','viewer')),
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (store_id, user_id)
+  );
+  CREATE TABLE invitations (
+    id TEXT PRIMARY KEY,
+    store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+    email TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('manager','stock','viewer')),
+    token_hash TEXT NOT NULL UNIQUE,
+    expires_at TEXT NOT NULL,
+    accepted_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
   CREATE TABLE product_locations (
     id TEXT PRIMARY KEY,
     product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
@@ -66,6 +84,9 @@ raw.prepare("INSERT INTO stores (id, owner_id, name, slug) VALUES ('s1', 'u1', '
 // a live product row: later ALTER TABLE migrations (009 image_crop, and the
 // products table itself) must apply against real data without losing it
 raw.prepare("INSERT INTO products (id, store_id, name, price) VALUES ('p1', 's1', 'Old Oat Milk', 2.49)").run();
+// a stock teammate and a pending invite: the 015 rebuild must carry both over
+raw.prepare("INSERT INTO store_members (id, store_id, user_id, role) VALUES ('m1', 's1', 'u1', 'stock')").run();
+raw.prepare("INSERT INTO invitations (id, store_id, email, role, token_hash, expires_at) VALUES ('i1', 's1', 'new@example.com', 'viewer', 'tok', datetime('now', '+1 day'))").run();
 for (const name of [
   '001_initial_schema', '002_stock_tracking_and_integrations', '003-floor-snapshots',
   '004-store-geo-views', '005-store-plan', '006-product-search-fts', '007-store-members',
@@ -116,6 +137,16 @@ test('008 rebuild keeps data and widens the provider CHECK', () => {
   assert.equal(product?.name, 'Old Oat Milk');
   assert.equal(product?.price, 2.49);
   assert.equal(product?.image_crop_url, '');
+
+  // the 015 rebuild carried the team over and widened the role CHECK
+  const member = db.prepare("SELECT role FROM store_members WHERE id = 'm1'").get();
+  assert.equal(member?.role, 'stock', 'member row survived the rebuild');
+  db.prepare("INSERT INTO store_members (id, store_id, user_id, role) VALUES ('m2', 's1', 'u2', 'layout')").run();
+  assert.throws(() =>
+    db.prepare("INSERT INTO store_members (id, store_id, user_id, role) VALUES ('m3', 's1', 'u3', 'editor')").run()
+  );
+  const invite = db.prepare("SELECT role, email FROM invitations WHERE id = 'i1'").get();
+  assert.equal(invite?.email, 'new@example.com', 'pending invite survived the rebuild');
 
   // FKs are enforced again after the pragma restore
   assert.throws(() =>

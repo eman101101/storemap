@@ -18,7 +18,7 @@ app.use('*', async (c, next) => {
 /** PATCH /api/floors/:floorId — rename, resize, set background image. */
 app.patch('/:floorId', async (c) => {
   const env = c.env as Env;
-  const floor = await ownedFloor(c, env, c.req.param('floorId'), 'manager');
+  const floor = await ownedFloor(c, env, c.req.param('floorId'), 'layout');
   if (floor instanceof Response) return floor;
   const body = await c.req.json().catch(() => ({}));
   const updates: Record<string, unknown> = {};
@@ -53,7 +53,7 @@ app.patch('/:floorId', async (c) => {
 
 app.delete('/:floorId', async (c) => {
   const env = c.env as Env;
-  const floor = await ownedFloor(c, env, c.req.param('floorId'), 'manager');
+  const floor = await ownedFloor(c, env, c.req.param('floorId'), 'layout');
   if (floor instanceof Response) return floor;
   const cnt = await first(env, 'SELECT COUNT(*) c FROM floors WHERE store_id = ?', floor.store_id);
   if (Number(cnt?.c ?? 0) <= 1) return badRequest(c, 'A store must keep at least one floor');
@@ -75,7 +75,7 @@ app.delete('/:floorId', async (c) => {
  */
 app.put('/:floorId/elements', async (c) => {
   const env = c.env as Env;
-  const floor = await ownedFloor(c, env, c.req.param('floorId'), 'manager');
+  const floor = await ownedFloor(c, env, c.req.param('floorId'), 'layout');
   if (floor instanceof Response) return floor;
   const body = await c.req.json().catch(() => ({}));
   const list = Array.isArray(body?.elements) ? body.elements : null;

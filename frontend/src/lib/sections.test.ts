@@ -36,6 +36,15 @@ const sections = buildSections(elements, []);
 const byKey = (key: string) => sections.find((s) => s.key === key) as Section;
 
 describe('buildSections', () => {
+  it('an aisle carries its icon — its own pick first, then one its label matches', () => {
+    const dairy = row({ id: 'ad', type: 'aisle', shape: 'polyline', geometry: JSON.stringify([[3, 1], [3, 9]]), label: 'Dairy', meta: JSON.stringify({ icon: '🐄' }), z_index: 0 });
+    const plain = row({ id: 'ap', type: 'aisle', shape: 'polyline', geometry: JSON.stringify([[5, 1], [5, 9]]), label: 'Aisle 3', z_index: 0 });
+    const aisle = (key: string) => sections2.filter((s) => s.key === key)[0];
+    const sections2 = buildSections([dairy, plain], []);
+    expect(aisle('aisle:ad')?.icon).toBe('🐄'); // the editor's own pick wins
+    expect(aisle('aisle:ap')?.icon).toBeUndefined(); // "Aisle 3" names nothing
+  });
+
   it('lists the aisles first, in number order, with the departments on either side and the shelves that line them', () => {
     expect(sections.filter((s) => s.kind === 'aisle').map((s) => s.name)).toEqual(['Aisle 2', 'Aisle 15']);
     const a2 = byKey('aisle:a2');

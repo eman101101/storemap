@@ -45,6 +45,8 @@ export function fitViewport(worldW: number, worldH: number, cw: number, ch: numb
   };
 }
 
+
+
 /**
  * The zoom (px per metre) a focus brings. `rest` is the zoom at which the whole
  * floor fits the canvas; `frame` the zoom the focus itself asks for — a picked

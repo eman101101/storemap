@@ -59,9 +59,10 @@ with **Google** or **Apple**.
 
 **For store owners & their teams** — Google / Apple sign-in
 - **Store organization** — invite employees by email with scoped roles:
-  *manager* (edit maps, catalog, settings), *stock* (adjust stock, edit
-  products — maps stay read-only), *viewer* (read-only). Invite links work
-  48h and only for the invited email; the owner keeps billing & deletion.
+  *Editor* (everything but billing/deletion), *Layout* (draw the map; catalog
+  read-only), *Stock* (adjust stock, edit products — maps stay read-only),
+  *Viewer* (read-only). Invite links work 48h and only for the invited email;
+  the owner keeps billing & deletion and can change anyone's role later.
 
 **For store owners** — Google / Apple sign-in
 - Guided map editor with a **pick filter** — *Fixtures* selects shelves/walls/zones,

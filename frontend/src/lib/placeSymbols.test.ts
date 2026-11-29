@@ -16,6 +16,13 @@ describe('placeGlyph — symbols for common places', () => {
     expect(placeGlyph('entrance', '')).toBe('⬆');
     expect(placeGlyph('exit', null)).toBe('⬇');
   });
+  it('names the grocery departments an aisle label may say', () => {
+    expect(placeGlyph('aisle', 'Dairy')).toBe('🥛');
+    expect(placeGlyph('aisle', 'Fountain Drinks')).toBe('🥤');
+    expect(placeGlyph('aisle', 'Candy & Chocolate')).toBe('🍬');
+    expect(placeGlyph('aisle', 'Beer & Cider')).toBe('🍺');
+    expect(placeGlyph('aisle', 'Magazines')).toBe('📰');
+  });
   it('leaves unknown places unnamed-symbol-free', () => {
     expect(placeGlyph('poi', 'Garden Centre')).toBeNull();
     expect(placeGlyph('poi', '')).toBeNull();

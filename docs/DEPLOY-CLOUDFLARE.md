@@ -93,6 +93,10 @@ node worker/scripts/load-demo-catalog.mjs --remote      # needs `wrangler login`
   (`layoutVersion` in its spec, in `worker/src/seed.ts` and
   `backend/scripts/demo-specs.mjs`): bump the one whose plan changed and the
   other two keep their catalogues.
+- Team roles are `owner / manager (Editor) / layout / stock / viewer`: Layout
+  draws the map but cannot touch the catalogue, Stock is the reverse, Viewer
+  reads. The 015 (backend) / 017 (worker) migrations widen the role CHECKs —
+  they apply on boot like the rest.
 - An example's listing — its name, address, description and hours — follows
   its spec on every boot (and every run of the seed script), for the demo's
   own store only: a renamed example reaches the databases that seeded it under

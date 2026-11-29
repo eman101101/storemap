@@ -29,6 +29,7 @@ import {
   type PlanogramView, type ShelfLayout, type ShelfPin, type ShelfSlot,
 } from '../lib/shelfLayout';
 import { facingPlace, shelfFacings, whereOnShelf, windowLayout } from '../lib/shelfWindow';
+import { productPhoto } from '../lib/productPhoto';
 
 /** Base drawing scale: pixels per metre of shelf length. A row is always
  *  `meta.rowH` px tall, so on a long shelf this alone would squeeze each
@@ -40,10 +41,6 @@ const FRAME = 10; // frame thickness in px
 const MIN_TILE_W = 56;
 
 type ViewMode = PlanogramView;
-
-/** The photo a planogram tile shows: the owner's cropped variant by default,
- *  falling back to the full product photo. */
-const productPhoto = (p: Product) => p.image_crop_url || p.image_url;
 
 /** How many facings sit in each row of a layout. */
 function facingsPerRow(layout: ShelfLayout): Map<number, number> {

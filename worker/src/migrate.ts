@@ -347,6 +347,48 @@ const MIGRATIONS: { name: string; sql: string; batch?: boolean }[] = [
       );
     `,
   },
+  {
+    // The Layout role: may draw the map (fixtures, areas, aisles) but not
+    // touch the catalogue — the team position between Stock and Manager. A
+    // CHECK can't be ALTERed in SQLite: rebuild both member tables with FKs
+    // OFF (the pragma holds only inside one batch), as 011 did for users.
+    batch: true,
+    name: '017-layout-role',
+    sql: `
+      PRAGMA foreign_keys=OFF;
+      CREATE TABLE IF NOT EXISTS store_members_rebuild (
+        id TEXT PRIMARY KEY,
+        store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        role TEXT NOT NULL CHECK (role IN ('owner','manager','layout','stock','viewer')),
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE (store_id, user_id)
+      );
+      INSERT INTO store_members_rebuild (id, store_id, user_id, role, created_at)
+        SELECT id, store_id, user_id, role, created_at FROM store_members;
+      DROP TABLE store_members;
+      ALTER TABLE store_members_rebuild RENAME TO store_members;
+      CREATE INDEX IF NOT EXISTS idx_members_store ON store_members(store_id);
+      CREATE INDEX IF NOT EXISTS idx_members_user ON store_members(user_id);
+
+      CREATE TABLE IF NOT EXISTS invitations_rebuild (
+        id TEXT PRIMARY KEY,
+        store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+        email TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('manager','layout','stock','viewer')),
+        token_hash TEXT NOT NULL UNIQUE,
+        expires_at TEXT NOT NULL,
+        accepted_at TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      INSERT INTO invitations_rebuild (id, store_id, email, role, token_hash, expires_at, accepted_at, created_at)
+        SELECT id, store_id, email, role, token_hash, expires_at, accepted_at, created_at FROM invitations;
+      DROP TABLE invitations;
+      ALTER TABLE invitations_rebuild RENAME TO invitations;
+      CREATE INDEX IF NOT EXISTS idx_invitations_store ON invitations(store_id);
+      PRAGMA foreign_keys=ON;
+    `,
+  },
 ];
 
 /**

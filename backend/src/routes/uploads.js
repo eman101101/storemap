@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { config } from '../config.js';
 import { requireAuth } from '../auth/session.js';
 import { handler, sendJson, badRequest, rateLimit } from '../lib/http.js';
-import { ownedStore } from '../lib/ownership.js';
+import { ownedStore, catalogCap } from '../lib/ownership.js';
 import { saveImage } from '../lib/storage.js';
 
 const router = Router();
@@ -40,7 +40,7 @@ router.post(
       }
     }
     if (!storeId) return badRequest(res, 'Missing field: store');
-    const store = ownedStore(req, res, String(storeId)); // needs role ≥ stock
+    const store = ownedStore(req, res, String(storeId), catalogCap); // the catalogue's media: everyone but Layout
     if (!store) return;
 
     const spec = ALLOWED[type];

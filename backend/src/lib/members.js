@@ -1,12 +1,16 @@
 /**
  * Store organization — members with scoped roles (INFRASTRUCTURE.md §9).
  *
- * Roles rank: owner > manager > stock > viewer. The store creator is owner
- * implicitly via stores.owner_id; store_members holds everyone else (and can
- * also carry an explicit owner row — the implicit check wins ties).
+ * Roles rank: owner > manager > layout > stock > viewer. The store creator
+ * is owner implicitly via stores.owner_id; store_members holds everyone else
+ * (and can also carry an explicit owner row — the implicit check wins ties).
+ * The two write powers cut across the ladder (a Layout edits the map but not
+ * the catalogue; Stock the other way round), so routes check capabilities,
+ * not bare rank — see canEditMap/canEditCatalog below.
  *
- *   owner   everything: billing/plan, delete store, manage members
- *   manager edit map, catalog, settings; invite stock/viewer
+ *   owner   everything: billing/plan, delete store, manage members' roles
+ *   manager ("Editor") edit map, catalog, settings; invite non-owners
+ *   layout  draw the map — fixtures, areas, aisles; catalogue read-only
  *   stock   adjust stock, edit products, upload media; maps stay read-only
  *   viewer  read-only dashboards
  */
@@ -14,10 +18,15 @@ import crypto from 'node:crypto';
 import { db, newId } from '../db.js';
 import { notFound, sendJson } from './http.js';
 
-export const ROLES = { viewer: 0, stock: 1, manager: 2, owner: 3 };
-export const INVITE_ROLES = ['manager', 'stock', 'viewer'];
+export const ROLES = { viewer: 0, stock: 1, layout: 2, manager: 3, owner: 4 };
+export const INVITE_ROLES = ['manager', 'layout', 'stock', 'viewer'];
 
 export const roleAtLeast = (role, min) => ROLES[role] >= ROLES[min];
+
+/** The two write powers, checked by name: Layout has the map, Stock the
+ *  catalogue, Manager and Owner both. */
+export const canEditMap = (role) => role === 'owner' || role === 'manager' || role === 'layout';
+export const canEditCatalog = (role) => role === 'owner' || role === 'manager' || role === 'stock';
 
 /**
  * Resolve the caller's role for a store, or null. The owner_id match is the

@@ -181,3 +181,15 @@ describe('R2 circuit breaker', () => {
     expect(await res.text()).toContain('daily media budget reached');
   });
 });
+
+describe('team role capabilities', () => {
+  it('gives Layout the map but not the catalogue — and Stock the other way round', async () => {
+    const { canEditMap, canEditCatalog, ROLES } = await import('../src/members');
+    for (const role of ['owner', 'manager', 'layout']) expect(canEditMap(role), `${role} draws the map`).toBe(true);
+    for (const role of ['stock', 'viewer']) expect(canEditMap(role), `${role} cannot draw`).toBe(false);
+    for (const role of ['owner', 'manager', 'stock']) expect(canEditCatalog(role), `${role} edits the catalog`).toBe(true);
+    for (const role of ['layout', 'viewer']) expect(canEditCatalog(role), `${role} cannot edit the catalog`).toBe(false);
+    expect(ROLES.layout).toBeGreaterThan(ROLES.stock);
+    expect(ROLES.manager).toBeGreaterThan(ROLES.layout);
+  });
+});

@@ -4,7 +4,7 @@ import type { AppEnv, Env } from '../config';
 import { all, first, run } from '../db';
 import { newId } from '../util';
 import { json, badRequest, notFound } from '../http';
-import { ownedStore } from '../ownership';
+import { ownedStore, catalogCap } from '../ownership';
 import { adjustStock, setStock, stockForStore, movementsForStore, generateApiKey, hashKey } from '../stock';
 
 const app = new Hono<AppEnv>();
@@ -16,7 +16,7 @@ app.use('*', async (c, next) => {
 
 app.get('/:storeId/stock', async (c) => {
   const env = c.env as Env;
-  const store = await ownedStore(c, env, c.req.param('storeId'));
+  const store = await ownedStore(c, env, c.req.param('storeId'), catalogCap);
   if (store instanceof Response) return store;
   return json(c, 200, {
     stock: await stockForStore(env, String(store.id)),
@@ -26,7 +26,7 @@ app.get('/:storeId/stock', async (c) => {
 
 app.post('/:storeId/stock/adjust', async (c) => {
   const env = c.env as Env;
-  const store = await ownedStore(c, env, c.req.param('storeId'));
+  const store = await ownedStore(c, env, c.req.param('storeId'), catalogCap);
   if (store instanceof Response) return store;
   const body = await c.req.json().catch(() => ({}));
   const delta = Number(body?.delta);
@@ -38,7 +38,7 @@ app.post('/:storeId/stock/adjust', async (c) => {
 
 app.post('/:storeId/stock/set', async (c) => {
   const env = c.env as Env;
-  const store = await ownedStore(c, env, c.req.param('storeId'));
+  const store = await ownedStore(c, env, c.req.param('storeId'), catalogCap);
   if (store instanceof Response) return store;
   const body = await c.req.json().catch(() => ({}));
   const quantity = Number(body?.quantity);
@@ -52,7 +52,7 @@ app.post('/:storeId/stock/set', async (c) => {
 
 app.get('/:storeId/keys', async (c) => {
   const env = c.env as Env;
-  const store = await ownedStore(c, env, c.req.param('storeId'));
+  const store = await ownedStore(c, env, c.req.param('storeId'), catalogCap);
   if (store instanceof Response) return store;
   const keys = await all(
     env,
@@ -64,7 +64,7 @@ app.get('/:storeId/keys', async (c) => {
 
 app.post('/:storeId/keys', async (c) => {
   const env = c.env as Env;
-  const store = await ownedStore(c, env, c.req.param('storeId'));
+  const store = await ownedStore(c, env, c.req.param('storeId'), catalogCap);
   if (store instanceof Response) return store;
   const body = await c.req.json().catch(() => ({}));
   const name = String(body?.name || 'API key').slice(0, 80);

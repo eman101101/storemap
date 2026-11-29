@@ -3,7 +3,7 @@ import { Router } from 'express';
 import { db, newId } from '../db.js';
 import { requireAuth } from '../auth/session.js';
 import { handler, sendJson, badRequest, notFound } from '../lib/http.js';
-import { ownedStore } from '../lib/ownership.js';
+import { ownedStore, catalogCap } from '../lib/ownership.js';
 import {
   adjustStock, setStock, stockForStore, movementsForStore,
   generateApiKey, hashKey,
@@ -14,7 +14,7 @@ router.use(requireAuth);
 
 /** GET /api/stores/:storeId/stock — all levels + recent movements. */
 router.get('/:storeId/stock', handler(async (req, res) => {
-  const store = ownedStore(req, res, req.params.storeId);
+  const store = ownedStore(req, res, req.params.storeId, catalogCap);
   if (!store) return;
   sendJson(res, 200, {
     stock: stockForStore(store.id),
@@ -24,7 +24,7 @@ router.get('/:storeId/stock', handler(async (req, res) => {
 
 /** POST /api/stores/:storeId/stock/adjust — { product_id, delta, reason? } */
 router.post('/:storeId/stock/adjust', handler(async (req, res) => {
-  const store = ownedStore(req, res, req.params.storeId);
+  const store = ownedStore(req, res, req.params.storeId, catalogCap);
   if (!store) return;
   const delta = Number(req.body?.delta);
   if (!Number.isFinite(delta)) return badRequest(res, 'delta must be a number');
@@ -38,7 +38,7 @@ router.post('/:storeId/stock/adjust', handler(async (req, res) => {
 
 /** POST /api/stores/:storeId/stock/set — { product_id, quantity } absolute count. */
 router.post('/:storeId/stock/set', handler(async (req, res) => {
-  const store = ownedStore(req, res, req.params.storeId);
+  const store = ownedStore(req, res, req.params.storeId, catalogCap);
   if (!store) return;
   const quantity = Number(req.body?.quantity);
   if (!Number.isFinite(quantity) || quantity < 0) return badRequest(res, 'quantity must be a non-negative number');
@@ -53,7 +53,7 @@ router.post('/:storeId/stock/set', handler(async (req, res) => {
 /* ---------------- API keys (lets independent systems track stock for this store) ---------------- */
 
 router.get('/:storeId/keys', handler(async (req, res) => {
-  const store = ownedStore(req, res, req.params.storeId);
+  const store = ownedStore(req, res, req.params.storeId, catalogCap);
   if (!store) return;
   const keys = db
     .prepare('SELECT id, name, key_prefix, created_at, last_used_at, revoked FROM store_api_keys WHERE store_id = ? ORDER BY created_at DESC')
@@ -62,7 +62,7 @@ router.get('/:storeId/keys', handler(async (req, res) => {
 }));
 
 router.post('/:storeId/keys', handler(async (req, res) => {
-  const store = ownedStore(req, res, req.params.storeId);
+  const store = ownedStore(req, res, req.params.storeId, catalogCap);
   if (!store) return;
   const name = String(req.body?.name || 'API key').slice(0, 80);
   const count = db.prepare('SELECT COUNT(*) c FROM store_api_keys WHERE store_id = ? AND revoked = 0').get(store.id).c;

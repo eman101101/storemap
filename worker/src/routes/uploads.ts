@@ -4,7 +4,7 @@ import type { AppEnv, Env } from '../config';
 import { saveImage } from '../storage';
 import { json, badRequest, rateLimit } from '../http';
 import { requireAuth } from '../session';
-import { ownedStore } from '../ownership';
+import { ownedStore, catalogCap } from '../ownership';
 
 const app = new Hono<AppEnv>();
 
@@ -41,7 +41,7 @@ app.post('/', requireAuth, limiter, async (c) => {
     buf = new Uint8Array(await c.req.arrayBuffer());
   }
   if (!storeId) return badRequest(c, 'Missing field: store');
-  const store = await ownedStore(c, env, storeId); // needs role ≥ stock
+  const store = await ownedStore(c, env, storeId, catalogCap); // the catalogue's media: everyone but Layout
   if (store instanceof Response) return store;
 
   const spec = ALLOWED[type];

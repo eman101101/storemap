@@ -5,7 +5,7 @@ import { all, first, run } from '../db';
 import { newId } from '../util';
 import { json, badRequest, notFound, rateLimit } from '../http';
 import { str, num } from '../validate';
-import { ownedStore, ownedFloor, touchStore } from '../ownership';
+import { ownedStore, ownedFloor, touchStore, catalogCap } from '../ownership';
 import { productImagesEnabled } from '../entitlements';
 import { saveImage, deleteImage } from '../storage';
 import { reindexStoreFts } from '../search';
@@ -70,7 +70,7 @@ async function ownedProduct(c: any, env: Env, id: unknown): Promise<Record<strin
 
 app.post('/stores/:storeId/categories', requireAuth, async (c) => {
   const env = c.env as Env;
-  const store = await ownedStore(c, env, c.req.param('storeId'));
+  const store = await ownedStore(c, env, c.req.param('storeId'), catalogCap);
   if (store instanceof Response) return store;
   const body = await c.req.json().catch(() => ({}));
   const name = str(body?.name, { max: 60, allowEmpty: false });
@@ -120,7 +120,7 @@ app.delete('/categories/:id', requireAuth, async (c) => {
 
 app.post('/stores/:storeId/products', requireAuth, async (c) => {
   const env = c.env as Env;
-  const store = await ownedStore(c, env, c.req.param('storeId'));
+  const store = await ownedStore(c, env, c.req.param('storeId'), catalogCap);
   if (store instanceof Response) return store;
   const body = await c.req.json().catch(() => ({}));
   const name = str(body?.name, { max: 200, allowEmpty: false });
@@ -381,7 +381,7 @@ app.post('/products/:id/locations', requireAuth, async (c) => {
   const product = await ownedProduct(c, env, c.req.param('id'));
   if (product instanceof Response) return product;
   const body = await c.req.json().catch(() => ({}));
-  const floor = body?.floor_id ? await ownedFloor(c, env, body.floor_id) : null;
+  const floor = body?.floor_id ? await ownedFloor(c, env, body.floor_id, catalogCap) : null;
   if (floor instanceof Response) return floor;
   if (!floor) return badRequest(c, 'floor_id is required');
   const x = num(body?.x);

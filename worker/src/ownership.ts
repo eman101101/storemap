@@ -3,7 +3,7 @@ import type { Context } from 'hono';
 import type { Env } from './config';
 import { first, run } from './db';
 import { notFound } from './http';
-import { roleForStore, roleAtLeast } from './members';
+import { roleForStore, roleAtLeast, canEditCatalog } from './members';
 
 /**
  * Returns the store row when the caller holds `minRole` (owner via
@@ -14,11 +14,15 @@ export async function ownedStore(
   c: Context,
   env: Env,
   storeId: unknown,
-  min = 'stock'
+  min: string | ((role: string) => boolean) = 'stock'
 ): Promise<Record<string, unknown> | Response> {
   const store = await first(env, 'SELECT * FROM stores WHERE id = ?', String(storeId));
   const role = store ? await roleForStore(env, c.get('user').id, String(store.id)) : null;
-  if (!store || !role || !roleAtLeast(role, min)) return notFound(c, 'Store not found');
+  // min is a rank ('manager') or a capability (canEditCatalog): the Layout role
+  // outranks Stock yet must not touch the catalogue, so the catalogue's gates
+  // check the power by name, not the ladder position
+  const allowed = typeof min === 'function' ? !!role && min(role) : !!role && roleAtLeast(role, min);
+  if (!store || !role || !allowed) return notFound(c, 'Store not found');
   return store;
 }
 
@@ -27,7 +31,7 @@ export async function ownedFloor(
   c: Context,
   env: Env,
   floorId: unknown,
-  min = 'stock'
+  min: string | ((role: string) => boolean) = 'stock'
 ): Promise<Record<string, unknown> | Response> {
   const floor = await first(
     env,
@@ -35,9 +39,13 @@ export async function ownedFloor(
     String(floorId)
   );
   const role = floor ? await roleForStore(env, c.get('user').id, String(floor.store_id)) : null;
-  if (!floor || !role || !roleAtLeast(role, min)) return notFound(c, 'Floor not found');
+  const allowed = typeof min === 'function' ? !!role && min(role) : !!role && roleAtLeast(role, min);
+  if (!floor || !role || !allowed) return notFound(c, 'Floor not found');
   return floor;
 }
+
+/** Catalogue-capable: everyone but Layout (owner, manager/"Editor", stock). */
+export const catalogCap = canEditCatalog;
 
 export async function touchStore(c: Context, env: Env, storeId: unknown): Promise<void> {
   await run(env, `UPDATE stores SET updated_at = datetime('now') WHERE id = ?`, String(storeId));

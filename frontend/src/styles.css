@@ -1360,6 +1360,15 @@ html[data-mode='dark'] .gh-walker circle { stroke: #131518; }
 
 /* phone: compact map controls that don't eat the screen */
 @media (max-width: 640px) {
+  /* a section row wraps: the name reads whole on its own line, the kind tag
+     and the compass sit under it — squeezed onto one line they truncated the
+     name to a letter or two */
+  .result-item.section-item { flex-wrap: wrap; row-gap: 2px; }
+  .result-item.section-item .swatch { margin: 0 10px 0 2px; }
+  .result-item.section-item .rname { flex: 1 1 calc(100% - 30px); }
+  .result-item.section-item .rname b { max-width: none; flex: 1 1 auto; }
+  .result-item.section-item .rkind { order: 3; }
+  .result-item.section-item .rgo { order: 4; margin-left: auto; }
   .pan-pad { grid-template-columns: repeat(3, 40px); grid-auto-rows: 40px; }
   .pan-pad .cam-label { font-size: 8px; }
   .pan-pad + .controls-btn { right: auto; }
@@ -1637,3 +1646,8 @@ kbd {
     background: var(--chip); border-color: var(--line);
   }
 }
+
+/* aisle strip labels: white outline on the light floor, dark on the dark one */
+.el-label.isle { paint-order: stroke; stroke: #ffffff; }
+html[data-mode='dark'] .el-label { paint-order: stroke; stroke: rgba(8, 10, 9, 0.6); stroke-width: 0.09em; }
+html[data-mode='dark'] .el-label.isle { stroke: rgba(8, 10, 9, 0.85); stroke-width: 0.14em; }

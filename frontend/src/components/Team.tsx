@@ -79,9 +79,10 @@ export function TeamModal({ storeId, onClose }: { storeId: string; onClose: () =
                       value={m.role}
                       onChange={(e) => api.updateMemberRole(storeId, m.user_id, e.target.value).then(load).catch((err) => setError(err.message))}
                     >
-                      <option value="manager">manager</option>
-                      <option value="stock">stock</option>
-                      <option value="viewer">viewer</option>
+                      <option value="manager">Editor</option>
+                      <option value="layout">Layout</option>
+                      <option value="stock">Stock</option>
+                      <option value="viewer">Viewer</option>
                     </select>
                     <button
                       className="btn sm ghost"
@@ -102,10 +103,11 @@ export function TeamModal({ storeId, onClose }: { storeId: string; onClose: () =
             <div className="divider">invite</div>
             <form onSubmit={invite} className="field-row">
               <input className="input" type="email" placeholder="employee@shop.com" value={email} onChange={(e) => setEmail(e.target.value)} required />
-              <select className="select" style={{ width: 110 }} value={role} onChange={(e) => setRole(e.target.value)}>
-                {myRole === 'owner' && <option value="manager">manager</option>}
-                <option value="stock">stock</option>
-                <option value="viewer">viewer</option>
+              <select className="select" style={{ width: 150 }} value={role} onChange={(e) => setRole(e.target.value)}>
+                {myRole === 'owner' && <option value="manager">Editor</option>}
+                {myRole === 'owner' && <option value="layout">Layout</option>}
+                <option value="stock">Stock</option>
+                <option value="viewer">Viewer</option>
               </select>
               <button className="btn primary">Invite</button>
             </form>
@@ -183,6 +185,7 @@ export default function InviteAcceptPage() {
             <p className="muted" style={{ marginTop: 0 }}>
               You've been invited to <b>{info.storeName}</b> as <b>{info.role}</b>
               {info.role === 'stock' && ' — adjust stock and edit products'}
+              {info.role === 'layout' && ' — draw the map; catalog stays read-only'}
               {info.role === 'manager' && ' — edit maps, catalog and settings'}
               {info.role === 'viewer' && ' — view-only access'}
               .

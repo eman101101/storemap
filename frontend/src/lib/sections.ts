@@ -15,6 +15,7 @@ import { groupDisplayName } from '../types';
 import type { MapPin } from '../components/MapCanvas';
 import { shelfDepartments } from './departments';
 import { bboxOf, distToPolyline, elementContains, polyPoints, rectCorners, type WorldPt } from './geometry';
+import { aisleIcon } from './aisleInfo';
 
 export type SectionKind = 'aisle' | 'department' | 'area' | 'group';
 
@@ -28,6 +29,8 @@ export interface Section {
    *  the departments an area or an aisle holds, the department a shelf sits in */
   also: string[];
   color: string;
+  /** an aisle's icon — its own pick (meta.icon) or one its label matches */
+  icon?: string;
   /** the grey line under the name, in parts */
   sub: string[];
   /** its shelves, in draw order (none for a place without products) */
@@ -122,7 +125,7 @@ export function buildSections(elements: MapElement[], pins: MapPin[]): Section[]
     aisleRows.push({ el: aisle, shelfIds, depts, box });
     // what it runs past is said under its name, not searched by: a department's
     // own row already names its aisles, and matching would crowd out its shelves
-    out.push({ key: `aisle:${aisle.id}`, kind: 'aisle', name: aisle.label.trim(), also: [], color: '#4b5563', sub: depts, shelfIds, box });
+    out.push({ key: `aisle:${aisle.id}`, kind: 'aisle', name: aisle.label.trim(), also: [], color: '#4b5563', icon: aisleIcon(aisle) ?? undefined, sub: depts, shelfIds, box });
   }
 
   // ── departments: every shelf of one department, wherever it stands ──

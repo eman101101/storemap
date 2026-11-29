@@ -9,7 +9,7 @@ import {
   camFromEyeLook, pathSampler, toCamera, clipPolygonNear, stockFaces, subdivideFaces,
   buildSceneBSP, traverseFaceBSP, MODERN_THEME, DARK_THEME, NEAR,
   screenToWorldFloor, elementHeight, shelfFaces, shelfDetailForDist, SHELF_LOD, DIST_MIN, DIST_MAX, distMaxFor,
-  labelBox, labelClears, shelfTitleFits,
+  labelBox, labelClears, shelfTitleFits, affineFor, quadSkew,
   type Face, type Camera3D,
 } from './render3d';
 
@@ -868,5 +868,32 @@ describe('labels on the 3D floor', () => {
   it('lets titles sit side by side, a hair apart', () => {
     expect(labelClears(at(202, 100), [at(100, 100)])).toBe(true); // 2 px between them: the pad
     expect(labelClears(at(201, 100), [at(100, 100)])).toBe(false); // 1 px: written over
+  });
+});
+
+describe('photos on the 3D facings', () => {
+  it('maps the unit square onto a quad by its first three corners', () => {
+    const [a, b, c, d, e, f] = affineFor({ x: 10, y: 10 }, { x: 50, y: 12 }, { x: 12, y: 40 });
+    expect([a, b]).toEqual([40, 2]);
+    expect([c, d]).toEqual([2, 30]);
+    expect([e, f]).toEqual([10, 10]);
+  });
+
+  it('calls a parallelogram unskewed and a perspective quad skewed', () => {
+    const para = [{ x: 0, y: 0 }, { x: 40, y: 2 }, { x: 42, y: 32 }, { x: 2, y: 30 }];
+    expect(quadSkew(para)).toBeCloseTo(0, 6);
+    const trapezoid = [{ x: 0, y: 0 }, { x: 40, y: 2 }, { x: 30, y: 30 }, { x: 2, y: 30 }];
+    expect(quadSkew(trapezoid)).toBeGreaterThan(0.05);
+    expect(quadSkew([{ x: 0, y: 0 }])).toBe(Infinity);
+  });
+
+  it('a stocked item with a photo carries it on every facing quad', () => {
+    const faces = stockFaces([
+      { x: 5, y: 6, nx: 0, ny: -1, color: '#cc0000', photo: '/media/cola.jpg', w: 0.3, h: 0.24 },
+    ]);
+    expect(faces.length).toBe(4); // the four board levels
+    expect(faces.every((f) => f.photo === '/media/cola.jpg')).toBe(true);
+    const bare = stockFaces([{ x: 5, y: 6, nx: 0, ny: -1, color: '#cc0000' }]);
+    expect(bare.every((f) => f.photo === undefined)).toBe(true);
   });
 });

@@ -25,6 +25,35 @@ const PLACE_GLYPHS: [RegExp, string][] = [
   [/seafood|fish\b/i, '🐟'],
   [/produce|fruit|vegetable|green\s*grocer/i, '🥬'],
   [/floral|flower/i, '💐'],
+  // the rest of the grocery — mostly matched by aisles and departments
+  [/dairy|milk\b|cheese/i, '🥛'],
+  [/frozen|ice\s*cream|slush/i, '🍦'],
+  [/candy|chocolate|confection|sweets/i, '🍬'],
+  [/chips|snack|crisp|pretzel|popcorn|nuts/i, '🍿'],
+  [/soda|soft\s*drink|beverage|juice|drinks?\b|water\b/i, '🥤'],
+  [/beer|wine|liquor|\bale\b|brew|cider/i, '🍺'],
+  [/bread|bagel|tortilla|bun\b|pastr/i, '🍞'],
+  [/cereal|breakfast|oat\b|granola/i, '🥣'],
+  [/canned|grocer|pantry|soup\b|beans?\b/i, '🥫'],
+  [/household|cleaning|detergent|paper\b|tissue|essentials/i, '🧻'],
+  [/\bpet\b|\bdog\b|\bcat\b|kitten|puppy/i, '🐾'],
+  [/\bbaby\b|diaper/i, '🍼'],
+  [/electronic|\btv\b|audio|phone\b|computer/i, '📺'],
+  [/toy|game\b|lego/i, '🧸'],
+  [/sport|fitness|gym|outdoors?\b/i, '⚽'],
+  [/plant|seed|lawn/i, '🌱'],
+  [/hardware|tool|paint|\bdiy\b|build/i, '🔧'],
+  [/\bauto\b|\bcar\b|motor\s*oil|automotive/i, '🚗'],
+  [/magazine|news\b|newspaper/i, '📰'],
+  [/health|beauty|cosmetic|pharmac/i, '💊'],
+];
+
+/** The icons the editor offers for an aisle (an "Auto" choice clears the
+ *  override and falls back to what the label matches). */
+export const AISLE_ICON_CHOICES = [
+  '🥤', '☕', '🥛', '🍺', '🍞', '🥖', '🥣', '🥫', '🍎', '🥬', '🥩', '🐟',
+  '🍬', '🍿', '💊', '🧻', '🐾', '🍼', '📺', '🧸', '⚽', '🌱', '🔧', '🚗',
+  '📰', '🎁', '🧊', '💐',
 ];
 
 /** The symbol for a place marker, or null when its label has no known glyph. */

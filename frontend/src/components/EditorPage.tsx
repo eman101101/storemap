@@ -11,8 +11,10 @@ import ShelfItemPicker from './ShelfItemPicker';
 import CropModal from './CropModal';
 import GroupCreatorModal, { type GroupItemDraft } from './GroupCreatorModal';
 import type {
-  Category, Floor, MapElement, PolyGeom, Product, ProductLocation, PublicStorePayload, RectGeom, Store,
+  Category, Floor, MapElement, PolyGeom, Product, ProductLocation, PublicStorePayload, RectGeom, Store, MemberRole,
 } from '../types';
+import { canEditMap, canEditCatalog, canManageSettings } from '../types';
+import { placeGlyph, AISLE_ICON_CHOICES } from '../lib/placeSymbols';
 import { elementToRow, groupDisplayName, locationFlags, parseElement } from '../types';
 import { bboxOf, elementPoints, translateElement, type Viewport, type WorldPt } from '../lib/geometry';
 import { fitCamera, MODERN_THEME, DARK_THEME, DIST_MIN, DIST_MAX, type Camera3D } from '../lib/render3d';
@@ -94,6 +96,13 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
   const navigate = useNavigate();
   const apix = session ?? useContext(EditorApiContext);
 
+  // the caller's seat at this store — owner via stores.owner_id (and the
+  // whole /try sandbox), else the role /full reports. Everything editable
+  // below keys off it: the servers enforce the same split.
+  const [myRole, setMyRole] = useState<MemberRole>('owner');
+  const canMap = canEditMap(myRole);
+  const canCatalog = canEditCatalog(myRole);
+  const canSettings = canManageSettings(myRole);
   const [store, setStore] = useState<Store | null>(null);
   const [floors, setFloors] = useState<Floor[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -284,6 +293,7 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
     if (!load) return;
     load
       .then((data) => {
+        setMyRole(data.role ?? 'owner');
         setStore(data.store);
         setFloors(data.floors);
         setCategories(data.categories);
@@ -1643,7 +1653,7 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
           {/* editing tools as a left icon rail: add-tools, delete, pick filter.
               In 3D only selection works — placement tools are 2D and hide. */}
           <div className="tool-rail" role="toolbar" aria-label="Map editing tools">
-            {TOOLS.filter((t) => !view3d || t.id === 'select').map((t) => (
+            {TOOLS.filter((t) => (!view3d || t.id === 'select') && (canMap || t.id === 'select')).map((t) => (
               <button
                 key={t.id}
                 className={`tool-btn ${tool === t.id ? 'active' : ''}`}
@@ -2057,8 +2067,8 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
           )}
           <div className="side-tabs">
             <button className={`side-tab ${sideTab === 'map' ? 'active' : ''}`} onClick={() => setSideTab('map')}>Map</button>
-            <button className={`side-tab ${sideTab === 'products' ? 'active' : ''}`} onClick={() => setSideTab('products')}>Items</button>
-            <button className={`side-tab ${sideTab === 'store' ? 'active' : ''}`} onClick={() => setSideTab('store')}>Store</button>
+            {canCatalog && <button className={`side-tab ${sideTab === 'products' ? 'active' : ''}`} onClick={() => setSideTab('products')}>Items</button>}
+            {canSettings && <button className={`side-tab ${sideTab === 'store' ? 'active' : ''}`} onClick={() => setSideTab('store')}>Store</button>}
             <button className={`side-tab ${sideTab === 'history' ? 'active' : ''}`} onClick={() => setSideTab('history')}>History</button>
           </div>
           <div className="side-content">
@@ -2366,6 +2376,13 @@ function ElementPanel({
     if (!shelfMeta) return;
     patch({ meta: JSON.stringify({ ...shelfMeta, ...fields }) });
   };
+  // an aisle's icon: the user's pick (meta.icon) standing in front of the
+  // name on the map, in the 3D disc, in hover cards and in search rows. Empty
+  // = Auto — a glyph the label matches ("Dairy" → 🥛), or the plain disc.
+  const aisleIcon = el.type === 'aisle' ? parseMeta(el.meta).icon : undefined;
+  const setAisleIcon = (icon?: string) =>
+    patch({ meta: JSON.stringify({ ...parseMeta(el.meta), icon }) });
+  const autoIcon = el.type === 'aisle' ? placeGlyph('aisle', el.label) : null;
   // label text scale + per-element hide: stored on the element meta, read by
   // both renderers
   const labelMeta = el.label ? parseMeta(el.meta) : null;
@@ -2405,6 +2422,35 @@ function ElementPanel({
               >
                 Hide label
               </button>
+            </div>
+          </div>
+        )}
+        {el.type === 'aisle' && (
+          <div style={{ marginBottom: 12 }}>
+            <span style={{ display: 'block', fontSize: 13, fontWeight: 600, color: 'var(--ink-soft)', marginBottom: 5 }}>
+              Icon {autoIcon ? <span style={{ fontWeight: 400 }}>(auto: {autoIcon})</span> : null}
+            </span>
+            <div className="chips" style={{ maxWidth: 260 }}>
+              <button
+                type="button"
+                className={`badge ${aisleIcon ? 'gray' : 'green'}`}
+                aria-pressed={!aisleIcon}
+                title="No own icon — use what the label matches, else the plain disc"
+                onClick={() => setAisleIcon(undefined)}
+              >
+                Auto{autoIcon ? ` ${autoIcon}` : ''}
+              </button>
+              {AISLE_ICON_CHOICES.map((icon) => (
+                <button
+                  key={icon}
+                  type="button"
+                  className={`badge ${aisleIcon === icon ? 'green' : 'gray'}`}
+                  aria-pressed={aisleIcon === icon}
+                  onClick={() => setAisleIcon(aisleIcon === icon ? undefined : icon)}
+                >
+                  {icon}
+                </button>
+              ))}
             </div>
           </div>
         )}

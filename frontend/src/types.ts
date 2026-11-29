@@ -166,7 +166,13 @@ export function groupDisplayName(shelf: { label: string; meta?: string } | null 
   return shelf.label || null;
 }
 
-export type MemberRole = 'owner' | 'manager' | 'stock' | 'viewer';
+export type MemberRole = 'owner' | 'manager' | 'layout' | 'stock' | 'viewer';
+
+/** The two write powers, checked by name — Layout has the map, Stock the
+ *  catalogue, Manager and Owner both (the servers enforce the same split). */
+export const canEditMap = (r: MemberRole): boolean => r === 'owner' || r === 'manager' || r === 'layout';
+export const canEditCatalog = (r: MemberRole): boolean => r === 'owner' || r === 'manager' || r === 'stock';
+export const canManageSettings = (r: MemberRole): boolean => r === 'owner' || r === 'manager';
 
 export interface StoreMember {
   user_id: string;

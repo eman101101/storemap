@@ -4,7 +4,7 @@ import { db, newId } from '../db.js';
 import { requireAuth } from '../auth/session.js';
 import { handler, sendJson, badRequest, notFound, rateLimit } from '../lib/http.js';
 import { str, num } from '../lib/validate.js';
-import { ownedStore, ownedFloor, touchStore } from '../lib/ownership.js';
+import { ownedStore, ownedFloor, touchStore, catalogCap } from '../lib/ownership.js';
 import { reindexStoreFts } from '../lib/search.js';
 import { roleForStore, roleAtLeast } from '../lib/members.js';
 import { productImagesEnabled } from '../lib/entitlements.js';
@@ -55,7 +55,7 @@ const PRODUCT_JOIN = `SELECT p.*, c.name AS category_name, c.color AS category_c
 
 // ---- Categories ----
 router.post('/stores/:storeId/categories', requireAuth, handler(async (req, res) => {
-  const store = ownedStore(req, res, req.params.storeId);
+  const store = ownedStore(req, res, req.params.storeId, catalogCap);
   if (!store) return;
   const name = str(req.body?.name, { max: 60, allowEmpty: false });
   if (!name) return badRequest(res, 'Category name is required');
@@ -126,7 +126,7 @@ router.delete('/categories/:id', requireAuth, handler(async (req, res) => {
 
 // ---- Products ----
 router.post('/stores/:storeId/products', requireAuth, handler(async (req, res) => {
-  const store = ownedStore(req, res, req.params.storeId);
+  const store = ownedStore(req, res, req.params.storeId, catalogCap);
   if (!store) return;
   const name = str(req.body?.name, { max: 200, allowEmpty: false });
   if (!name) return badRequest(res, 'Product name is required');
@@ -340,7 +340,7 @@ router.delete('/products/:id', requireAuth, handler(async (req, res) => {
 router.post('/products/:id/locations', requireAuth, handler(async (req, res) => {
   const product = ownedProduct(req, res, req.params.id);
   if (!product) return;
-  const floor = req.body?.floor_id ? ownedFloor(req, res, req.body.floor_id) : null;
+  const floor = req.body?.floor_id ? ownedFloor(req, res, req.body.floor_id, catalogCap) : null;
   if (!floor) return badRequest(res, 'floor_id is required');
   const x = num(req.body?.x);
   const y = num(req.body?.y);

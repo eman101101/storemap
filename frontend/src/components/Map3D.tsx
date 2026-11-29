@@ -8,12 +8,21 @@ import {
   type Camera3D, type Face, type MapTheme, type Pin3D, type PinHit, type AisleHit, type StockItem, type ShelfDetail,
 } from '../lib/render3d';
 import { snap, elementPoints, shelfAnchor, translateElement, type WorldPt } from '../lib/geometry';
-import { aisleContents, shelfContents, AISLE_REACH_M, SHELF_TOL_M } from '../lib/aisleInfo';
+import { productPhoto } from '../lib/productPhoto';
+import { aisleContents, aisleIcon, shelfContents, AISLE_REACH_M, SHELF_TOL_M } from '../lib/aisleInfo';
 import { shelfBoardZs, shelfItemSize, shelfSideOf, shelfRunLength } from '../lib/shelfLayout';
 
 export interface Pin {
   location: { id: string; x: number; y: number; product_id: string; meta?: string };
-  product: { name: string; category_name?: string | null; category_color?: string | null };
+  product: {
+    name: string;
+    category_name?: string | null;
+    category_color?: string | null;
+    /** photos, when the caller carries them — the stocking facings paint the
+     *  cropped one (see productPhoto) */
+    image_url?: string | null;
+    image_crop_url?: string | null;
+  };
 }
 
 interface Props {
@@ -221,12 +230,41 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
             zs: heavy ? [zs[Math.floor(zs.length / 2)] ?? zs[0]!] : zs,
             h: pinSize?.h ?? size.h,
             w: pinSize ? pinSize.w : size.w * scaleW,
+            photo: productPhoto(p.product) || undefined,
           };
         })
         .filter((s): s is StockItem => s !== null);
     },
     [stockPins, elements, stockFaces, focusPinId, focusPinIds, hoverLoc, heavy]
   );
+
+  // loaded product photos by url, for the facings the renderer paints them on.
+  // Loads start when the stocking list first names a photo; each completion
+  // bumps a tick so the next frame paints it (the map itself is a ref — the
+  // render effect must not re-run for the map, only for the tick).
+  const photosRef = useRef(new Map<string, HTMLImageElement>());
+  const photosPending = useRef(new Set<string>());
+  const [photoTick, setPhotoTick] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    for (const it of stocking) {
+      const url = it.photo;
+      if (!url || photosRef.current.has(url) || photosPending.current.has(url)) continue;
+      photosPending.current.add(url);
+      const img = new Image();
+      img.onload = () => {
+        if (cancelled) return;
+        photosPending.current.delete(url);
+        photosRef.current.set(url, img);
+        setPhotoTick((t) => t + 1);
+      };
+      img.onerror = () => {
+        if (!cancelled) photosPending.current.delete(url);
+      };
+      img.src = url;
+    }
+    return () => { cancelled = true; };
+  }, [stocking]);
 
   // zoom LOD for the shelf detailing (hysteresis): past solidBeyond the painted
   // board strips are sub-pixel noise, so shelves draw as plain boxes; they earn
@@ -547,6 +585,7 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
     }
     hitsRef.current = renderScene(ctx, size.w, size.h, cam, floor, elements, {
       bsp: sceneBSP,
+      images: photosRef.current,
       overlayFaces: routeFacesMemo,
       pins: pins3d,
       routeStart: route && route.length > 1 ? route[0] : null,
@@ -555,7 +594,7 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
       selectedId: edit ? selectedId : null,
       hoverId: edit ? hoverPick : null,
     });
-  }, [cam, size, floor, elements, pins, stockPins, showItems, focusPinId, focusPinIds, route, routeFacesMemo, sceneBSP, theme, edit, selectedId, hoverPick]);
+  }, [cam, size, floor, elements, pins, stockPins, showItems, focusPinId, focusPinIds, route, routeFacesMemo, sceneBSP, theme, edit, selectedId, hoverPick, photoTick]);
 
   // middle-click autoscroll guard — pointerdown preventDefault can't stop it
   useEffect(() => {
@@ -910,6 +949,7 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
         <AisleTooltip
           style={{ left: hoverAisle.sx, top: hoverAisle.sy }}
           label={hoverAisleEl.label || 'Aisle'}
+          icon={aisleIcon(hoverAisleEl)}
           contents={hoverContents}
         />
       )}
@@ -935,18 +975,21 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
 export function AisleTooltip({
   style,
   label,
+  icon,
   contents,
   kind = 'aisle',
 }: {
   style: React.CSSProperties;
   label: string;
+  /** the aisle's icon (meta.icon, else one its label matches) — shelves have none */
+  icon?: string | null;
   contents: { categories: { name: string; color: string; count: number }[]; count: number; examples: string[] } | null;
   kind?: 'aisle' | 'shelf';
 }) {
   const empty = kind === 'shelf' ? 'No pinned products on this shelf yet' : 'No pinned products along this aisle yet';
   return (
     <div className="aisle-tip" style={style} role="tooltip">
-      <b>{label}</b>
+      <b>{icon ? `${icon} ${label}` : label}</b>
       {contents && contents.count > 0 ? (
         <>
           <div className="aisle-tip-cats">
