@@ -8,8 +8,8 @@
  *   still comes through.
  * - Never caches /api/* except public stores; uploads are immutable (1y).
  */
-const SHELL_CACHE = 'storemap-shell-v1';
-const DATA_CACHE = 'storemap-data-v1';
+const SHELL_CACHE = 'storemap-shell-v2';
+const DATA_CACHE = 'storemap-data-v2';
 const CACHE_PREFIX = 'storemap-';
 const ASSETS_MAX = 200;
 const ASSETS_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // ~30 days

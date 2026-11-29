@@ -56,6 +56,8 @@ export class LocalSession implements EditorApi {
   /** What happened and when — the sandbox's save log (newest last). */
   log: SandboxLogEntry[] = [];
   private _persistFailed = false;
+  /** The example's updated_at this copy was cloned at (null: a blank map). */
+  sourceUpdatedAt: string | null;
   private store: Store;
   private floors: Floor[];
   private categories: Category[];
@@ -72,10 +74,14 @@ export class LocalSession implements EditorApi {
       products: Product[];
       locations: ProductLocation[];
       elements: MapElementRow[];
+      /** the example's updated_at when this copy was cloned from it — a stale
+       *  stamp is how a saved sandbox learns the example moved on */
+      sourceUpdatedAt?: string | null;
     },
     storageKey: string | null = null
   ) {
     this.sandboxId = init.store.id ?? uid();
+    this.sourceUpdatedAt = init.sourceUpdatedAt ?? null;
     this.storageKey = storageKey;
     this.store = {
       ...init.store,
@@ -128,6 +134,7 @@ export class LocalSession implements EditorApi {
     return new LocalSession(
       {
         store: { ...p.store, slug: '' },
+        sourceUpdatedAt: p.store.updated_at ?? null,
         floors: p.floors.map((f) => ({ ...f, store_id: 'sandbox' })),
         categories: p.categories.map((c) => ({ ...c, store_id: 'sandbox' })),
         products: p.products.map((pr) => ({
@@ -169,7 +176,15 @@ export class LocalSession implements EditorApi {
         return null;
       }
       const sess = new LocalSession(
-        { store: s.store, floors: s.floors, categories: s.categories, products: s.products, locations: s.locations, elements: s.elements },
+        {
+          store: s.store,
+          floors: s.floors,
+          categories: s.categories,
+          products: s.products,
+          locations: s.locations,
+          elements: s.elements,
+          sourceUpdatedAt: (s as { sourceUpdatedAt?: string | null }).sourceUpdatedAt ?? null,
+        },
         storageKey
       );
       if (Array.isArray(s.log)) sess.log = s.log;
@@ -200,7 +215,8 @@ export class LocalSession implements EditorApi {
     } catch { /* storage unavailable */ }
   }
 
-  private persist() {
+  /** Writes the snapshot to device storage (a no-op when storage refused earlier). */
+  persist() {
     if (!this.storageKey) return;
     try {
       localStorage.setItem(`storemap.try.${this.storageKey}`, JSON.stringify(this.snapshot()));
@@ -212,9 +228,17 @@ export class LocalSession implements EditorApi {
     }
   }
 
+  /** Whether the live example this copy came from still matches — false when
+   *  the example was rebuilt or edited since the clone (or the copy predates
+   *  the stamp entirely, i.e. it was made before examples were versioned). */
+  matchesSource(p: PublicStorePayload): boolean {
+    return (p.store.updated_at ?? null) === this.sourceUpdatedAt;
+  }
+
   snapshot() {
     return {
       v: 1 as const,
+      sourceUpdatedAt: this.sourceUpdatedAt,
       store: this.store,
       floors: this.floors,
       elements: this.floors.flatMap((f) => this.rows.get(f.id) ?? []),

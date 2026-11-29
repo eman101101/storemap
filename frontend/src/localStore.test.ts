@@ -123,6 +123,38 @@ describe('LocalSession device persistence', () => {
     expect(LocalSession.loadSaved('ver-none')).not.toBeNull();
   });
 
+  it('a clone stamps the example it came from, and matchesSource says when it moved on', () => {
+    const stamped = { ...payload, store: { ...payload.store, updated_at: '2026-11-20T10:00:00Z' } };
+    const s = LocalSession.fromPublic(stamped, 'stale-test');
+    expect(s.sourceUpdatedAt).toBe('2026-11-20T10:00:00Z');
+    expect(s.matchesSource(stamped)).toBe(true);
+    // the example was redesigned: a newer updated_at means the copy is stale
+    const fresh = { ...payload, store: { ...payload.store, updated_at: '2026-11-28T10:00:00Z' } };
+    expect(s.matchesSource(fresh)).toBe(false);
+    // a copy with no stamp (made before examples were versioned) never matches
+    expect(LocalSession.fromPublic({ ...stamped, store: { ...stamped.store, updated_at: '' } }).matchesSource(stamped)).toBe(false);
+    expect(LocalSession.blank('blank-test').matchesSource(stamped)).toBe(false);
+  });
+
+  it('the stamp survives a save/load roundtrip, and older snapshots load as never-matching', () => {
+    const stamped = { ...payload, store: { ...payload.store, updated_at: '2026-11-20T10:00:00Z' } };
+    const s = LocalSession.fromPublic(stamped, 'roundtrip');
+    s.persist();
+    const raw = JSON.parse(localStorage.getItem('storemap.try.roundtrip') ?? '{}');
+    expect(raw.sourceUpdatedAt).toBe('2026-11-20T10:00:00Z');
+    const back = LocalSession.loadSaved('roundtrip');
+    expect(back?.sourceUpdatedAt).toBe('2026-11-20T10:00:00Z');
+    expect(back?.matchesSource(stamped)).toBe(true);
+    // a snapshot written before the stamp existed: sourceUpdatedAt undefined —
+    // loads fine (an old copy of an example is exactly the stale case)
+    const legacy = JSON.parse(localStorage.getItem('storemap.try.roundtrip') ?? '{}');
+    delete legacy.sourceUpdatedAt;
+    localStorage.setItem('storemap.try.legacy', JSON.stringify(legacy));
+    const old = LocalSession.loadSaved('legacy');
+    expect(old?.sourceUpdatedAt).toBeNull();
+    expect(old?.matchesSource(stamped)).toBe(false);
+  });
+
   it('loadSaved ignores snapshots whose payload is not made of arrays', () => {
     const snap = LocalSession.fromPublic(payload).snapshot();
     localStorage.setItem('storemap.try.shape-bad', JSON.stringify({ ...snap, products: 'nope' }));

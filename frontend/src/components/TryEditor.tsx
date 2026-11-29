@@ -30,8 +30,33 @@ export default function TryEditor() {
     // starter-skeleton choice only appears on a genuinely new blank map
     const saved = LocalSession.loadSaved(key);
     setStartOffer(key === 'blank' && !saved);
-    const load = async (): Promise<LocalSession> =>
-      saved ?? (key === 'blank' ? LocalSession.blank(key) : await LocalSession.fromSlug(key));
+    const load = async (): Promise<LocalSession> => {
+      if (key === 'blank') return saved ?? LocalSession.blank(key);
+      if (saved) {
+        // a saved copy of an EXAMPLE goes stale when the example itself moves
+        // on (a redesign, a reseed) — then the copy refreshes to the current
+        // map: the sandbox is a scratch clone of a living thing, not an
+        // archive. Offline or cache-stale, the saved copy stands.
+        try {
+          const { api } = await import('../api');
+          const fresh = await api.publicStore(key);
+          if (!saved.matchesSource(fresh)) {
+            const s = LocalSession.fromPublic(fresh, key);
+            s.log.unshift({
+              ts: Date.now(),
+              label: 'Refreshed — the example changed since your copy',
+              elements: fresh.elements.length,
+              products: fresh.products.length,
+            });
+            return s;
+          }
+          return saved;
+        } catch {
+          return saved; // offline, or the example vanished — the copy stands
+        }
+      }
+      return LocalSession.fromSlug(key);
+    };
     load()
       .then((s) => {
         if (live) setSession(s);
