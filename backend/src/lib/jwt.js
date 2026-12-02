@@ -47,9 +47,11 @@ async function fetchJwks(jwksUrl) {
  * Verify a signed JWT against a JWKS endpoint: signature, issuer, audience,
  * expiry and (optionally) nonce. ES256 (Google, Cloudflare Access) and RS256
  * (Hanko) are both accepted — the token's own alg picks the check, and the
- * key must match its type. `aud` may be a string or an array of them.
+ * key must match its type. `issuer` and `audience` accept a value or a list
+ * of them; with `issuerOptional` a token that carries no iss at all passes
+ * (Hanko Cloud omits it unless the tenant configures a session issuer).
  */
-export async function verifyOidcToken(token, { jwksUrl, issuer, audience, nonce }) {
+export async function verifyOidcToken(token, { jwksUrl, issuer, audience, nonce, issuerOptional }) {
   const { header, payload, signingInput, signature } = decodeJwt(token);
   const alg = header.alg;
   if (alg !== 'ES256' && alg !== 'RS256') throw new Error(`unexpected alg ${alg}`);
@@ -61,10 +63,13 @@ export async function verifyOidcToken(token, { jwksUrl, issuer, audience, nonce 
     ? crypto.verify('sha256', Buffer.from(signingInput), { key, dsaEncoding: 'ieee-p1363' }, signature)
     : crypto.verify('RSA-SHA256', Buffer.from(signingInput), key, signature);
   if (!ok) throw new Error('bad token signature');
-  const issuers = Array.isArray(issuer) ? issuer : [issuer];
-  if (!issuers.includes(payload.iss)) throw new Error(`bad issuer ${payload.iss}`);
+  if (payload.iss !== undefined || !issuerOptional) {
+    const issuers = Array.isArray(issuer) ? issuer : [issuer];
+    if (!issuers.includes(payload.iss)) throw new Error(`bad issuer ${payload.iss}`);
+  }
   const auds = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
-  if (!auds.includes(audience)) throw new Error('bad audience');
+  const audiences = Array.isArray(audience) ? audience : [audience];
+  if (!audiences.some((a) => auds.includes(a))) throw new Error('bad audience');
   if (!payload.exp || payload.exp * 1000 < Date.now() - 60_000) throw new Error('expired token');
   if (nonce && payload.nonce !== nonce) throw new Error('nonce mismatch');
   return payload;

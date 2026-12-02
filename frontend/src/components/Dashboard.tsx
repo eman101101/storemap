@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import QRCode from 'qrcode';
+import { STORE_KINDS, type StoreKind, vocabFor } from '../lib/vocab';
+import { buildingTemplate } from '../lib/buildingTemplates';
+import { elementToRow } from '../types';
 import { api } from '../api';
 import { useAuth } from '../App';
 import { Modal, Field, copyToClipboard } from './ui';
@@ -239,6 +242,11 @@ function CreateStoreModal({
 }: { onClose: () => void; onCreated: (s: StoreSummary) => void }) {
   const [name, setName] = useState('');
   const [address, setAddress] = useState('');
+  // what kind of place this is — it sets the words the editor and the shopper
+  // view use (shelves/aisles, racks/rows, stacks…)
+  const [kind, setKind] = useState<StoreKind>('store');
+  // a non-store building can start from a template of its typical fixtures
+  const [useTemplate, setUseTemplate] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -247,7 +255,20 @@ function CreateStoreModal({
     setBusy(true);
     setError('');
     try {
-      const { store } = await api.createStore({ name, address });
+      const { store } = await api.createStore({ name, address, kind });
+      // the template is written onto the fresh floor — a best-effort bonus,
+      // never a reason for the create to fail
+      if (kind !== 'store' && useTemplate) {
+        try {
+          const full = await api.storeFull(store.id);
+          const floor = full.floors[0];
+          if (floor) {
+            await api.saveElements(floor.id, buildingTemplate(kind, floor.id, floor.width_m, floor.height_m).map(elementToRow));
+          }
+        } catch {
+          /* the owner can draw it by hand — the store exists */
+        }
+      }
       onCreated(store);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create store');
@@ -265,6 +286,19 @@ function CreateStoreModal({
         <Field label="Address (optional)">
           <input className="input" value={address} onChange={(e) => setAddress(e.target.value)} placeholder="12 High St, Springfield" />
         </Field>
+        <Field label="What kind of place?">
+          <select className="select" value={kind} onChange={(e) => setKind(e.target.value as StoreKind)} aria-label="Kind of place">
+            {STORE_KINDS.map((k) => (
+              <option key={k.id} value={k.id}>{k.label} — {k.blurb}</option>
+            ))}
+          </select>
+        </Field>
+        {kind !== 'store' && (
+          <label className="radio" style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13 }}>
+            <input type="checkbox" checked={useTemplate} onChange={(e) => setUseTemplate(e.target.checked)} />
+            Start from a {vocabFor(kind).place} template (walls, entrance, {vocabFor(kind).shelves})
+          </label>
+        )}
         {error && <div className="error-note">{error}</div>}
         <div className="modal-actions">
           <button type="button" className="btn" onClick={onClose}>Cancel</button>

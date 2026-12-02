@@ -1,0 +1,41 @@
+/** Shopify webhooks: POST /api/webhooks/shopify (port of backend/src/routes/webhooks.js).
+ *  Authenticated by HMAC over the RAW body — Hono's arrayBuffer() is the
+ *  untouched bytes; parsing first would re-serialise and break the signature. */
+import { Hono } from 'hono';
+import type { AppEnv, Env } from '../config';
+import { json } from '../http';
+import { webhookHmacValid, handleWebhook, storeIdForShop, credentialsFor } from '../shopify';
+
+export const webhooks = new Hono<AppEnv>();
+
+webhooks.post('/shopify', async (c) => {
+  const env = c.env as Env;
+  const topic = String(c.req.header('x-shopify-topic') || '');
+  const shop = String(c.req.header('x-shopify-shop-domain') || '').toLowerCase();
+  const hmac = c.req.header('x-shopify-hmac-sha256');
+  const eventId = c.req.header('x-shopify-webhook-id');
+  if (!topic || !shop) return json(c, 400, { error: 'Not a Shopify webhook' });
+
+  const storeId = await storeIdForShop(env, shop);
+  // an unknown shop gets a 200: there is nothing to do, and Shopify would only retry a 404
+  if (!storeId) return json(c, 200, { ok: true, ignored: 'unknown shop' });
+  const creds = await credentialsFor(env, storeId).catch(() => null);
+  if (!creds?.secret) return json(c, 503, { error: 'Webhook secret not configured for this shop' });
+
+  const raw = await c.req.arrayBuffer();
+  if (!(await webhookHmacValid(raw, hmac, creds.secret))) return json(c, 401, { error: 'Invalid signature' });
+  let body: unknown;
+  try {
+    body = JSON.parse(new TextDecoder().decode(raw));
+  } catch {
+    return json(c, 400, { error: 'Malformed body' });
+  }
+  try {
+    const result = await handleWebhook(env, storeId, { topic, body, eventId });
+    // 200 always: Shopify retries anything else, and a bad event is not fixable by retrying
+    return json(c, 200, { ok: true, result });
+  } catch (err) {
+    console.error('Shopify webhook failed:', (err as Error).message);
+    return json(c, 200, { ok: false, error: 'Webhook could not be processed' });
+  }
+});

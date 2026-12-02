@@ -43,12 +43,20 @@ function insertWithUniqueSlug(name, insert) {
 }
 
 const EDITABLE_FIELDS = ['name', 'address', 'description', 'phone', 'website', 'hours', 'logo_url'];
+/** The kinds of place a map can be — mirrored in the worker and frontend/src/lib/vocab.ts. */
+const STORE_KINDS = new Set(['store', 'warehouse', 'library', 'office', 'pharmacy', 'facility']);
 
 function storeJson(row) {
+  // verify_token is the owner's proof-of-ownership challenge — it never
+  // needs to travel back in a payload (it is shown once, by the token route)
+  const { verify_token: _omit, ...rest } = row;
   return {
-    ...row,
+    ...rest,
     is_public: Boolean(row.is_public),
     plan: row.plan || 'free',
+    directory: Boolean(row.directory),
+    verified_at: row.verified_at ?? null,
+    kind: row.kind || 'store',
     entitlements: entitlementsFor(row),
     // canonical public link — QR codes must encode THIS url, not window.origin
     // (an iframe/phishing host could otherwise mint codes to its own domain)
@@ -104,13 +112,15 @@ router.post('/', handler(async (req, res) => {
     (slug) =>
       db
         .prepare(
-          `INSERT INTO stores (id, owner_id, name, slug, address, description, phone, website, hours)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO stores (id, owner_id, name, slug, address, description, phone, website, hours, kind)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .run(
           id, req.user.id, name, slug,
           str(req.body?.address, { max: 300 }), str(req.body?.description, { max: 1000 }),
-          str(req.body?.phone, { max: 40 }), str(req.body?.website, { max: 300 }), str(req.body?.hours, { max: 300 })
+          str(req.body?.phone, { max: 40 }), str(req.body?.website, { max: 300 }), str(req.body?.hours, { max: 300 }),
+          // what kind of place — drives the vocabulary; unknown kinds are the store
+          STORE_KINDS.has(String(req.body?.kind)) ? String(req.body.kind) : 'store'
         )
   );
   // Every store starts with one floor so the editor opens ready to draw.
@@ -193,6 +203,12 @@ router.patch('/:id', handler(async (req, res) => {
     if (!['free', 'pro'].includes(plan)) return badRequest(res, 'Invalid plan');
     updates.plan = plan;
   }
+  // what kind of place this is — drives the vocabulary; only known kinds
+  if (req.body?.kind !== undefined) {
+    const kind = String(req.body.kind);
+    if (!STORE_KINDS.has(kind)) return badRequest(res, 'Invalid kind');
+    updates.kind = kind;
+  }
   // Note: slug intentionally stays stable after creation so public links never break.
   const keys = Object.keys(updates);
   if (keys.length) {
@@ -200,6 +216,8 @@ router.patch('/:id', handler(async (req, res) => {
     db.prepare(`UPDATE stores SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(
       ...keys.map((k) => updates[k]), store.id
     );
+    // a new address means new coordinates for the directory
+    if (updates.address !== undefined) maybeGeocode(store.id, updates.address);
   }
   sendJson(res, 200, { store: storeJson(db.prepare('SELECT * FROM stores WHERE id = ?').get(store.id)) });
 }));
@@ -226,9 +244,12 @@ router.post('/:id/floors', handler(async (req, res) => {
   sendJson(res, 201, { floor: db.prepare('SELECT * FROM floors WHERE id = ?').get(id) });
 }));
 
-/** Best-effort address→lat/lng (env-gated so tests never touch the network). */
+/** Best-effort address→lat/lng. On by default — "maps in your area" needs
+ *  coordinates — but off under test and when STOREMAP_GEOCODE=false, so a
+ *  suite never touches the network. */
 function maybeGeocode(storeId, address) {
-  if (process.env.STOREMAP_GEOCODE !== 'true') return;
+  if (process.env.NODE_ENV === 'test' || process.env.STOREMAP_GEOCODE === 'false') return;
+  if (!address) return;
   geocode(address)
     .then((hit) => {
       if (hit) db.prepare('UPDATE stores SET lat = ?, lng = ? WHERE id = ?').run(hit.lat, hit.lng, storeId);

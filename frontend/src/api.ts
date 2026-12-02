@@ -1,6 +1,6 @@
 import type { StoreMember, MemberRole,
   AuthInfo, Category, Floor, MapElementRow, Product, ProductFacings, ProductLocation, PublicStorePayload, SearchResult, ShelfWindow,
-  Store, StoreFull, StoreSummary, StockRow, StockMovement, ApiKeyRow,
+  Store, StoreFull, StoreSummary, StockRow, StockMovement, ApiKeyRow, SearchAnalytics, ItemReport, DirectoryStore,
 } from './types';
 import { compressImage } from './lib/image';
 
@@ -124,6 +124,48 @@ export const api = {
   storeFull: (id: string) => request<StoreFull>(`/api/stores/${id}/full`),
   updateStore: (id: string, body: Partial<Store>) =>
     request<{ store: Store }>(`/api/stores/${id}`, { method: 'PATCH', body: json(body) }),
+  /** A signed-in shopper reports an item that is not where the map says. */
+  fileReport: (slug: string, body: { productId: string; note?: string; turnstileToken?: string }) =>
+    request<{ report: { id: string; status: string; repeated: boolean } }>(`/api/public/stores/${slug}/reports`, {
+      method: 'POST',
+      body: json(body),
+    }),
+  /** The store's misplaced-item reports (owner / manager). */
+  reports: (id: string) => request<{ reports: ItemReport[] }>(`/api/stores/${id}/reports`),
+  setReportStatus: (reportId: string, status: 'resolved' | 'dismissed') =>
+    request<{ report: { id: string; status: string; resolved_at: string | null } }>(`/api/reports/${reportId}`, {
+      method: 'PATCH',
+      body: json({ status }),
+    }),
+  /** The public directory: by name, or by location (verified stores within a radius). */
+  directory: (params: { q?: string; lat?: number; lng?: number; radius?: number }): Promise<{ stores: DirectoryStore[] }> => {
+    const qs = new URLSearchParams();
+    if (params.q) qs.set('q', params.q);
+    if (params.lat !== undefined && params.lng !== undefined) {
+      qs.set('lat', String(params.lat));
+      qs.set('lng', String(params.lng));
+      if (params.radius !== undefined) qs.set('radius', String(params.radius));
+    }
+    return request<{ stores: DirectoryStore[] }>(`/api/public/stores?${qs}`);
+  },
+  /** The Shopify connection for a store. */
+  shopifyStatus: (id: string) => request<{ connected: boolean; shop?: string; last_sync_at?: string | null; last_error?: string; last_summary?: { created: number; updated: number; stock: number; variants?: number; at?: string } | null }>(`/api/stores/${id}/integrations/shopify`),
+  shopifyConnect: (id: string, body: { shop: string; token: string; secret?: string }) =>
+    request<{ connected: boolean; shop: string; shopName?: string | null }>(`/api/stores/${id}/integrations/shopify`, { method: 'POST', body: json(body) }),
+  shopifySync: (id: string) =>
+    request<{ created: number; updated: number; stock: number; variants: number }>(`/api/stores/${id}/integrations/shopify/sync`, { method: 'POST' }),
+  shopifyDisconnect: (id: string) => request<{ ok: true }>(`/api/stores/${id}/integrations/shopify`, { method: 'DELETE' }),
+  /** A typed place → coordinates (the server asks the geocoder). */
+  geocode: (q: string) => request<{ lat: number; lng: number }>(`/api/public/geocode?q=${encodeURIComponent(q)}`),
+  /** Start proving ownership of the store's website: get a token to publish there. */
+  verifyToken: (id: string) => request<{ token: string; website: string }>(`/api/stores/${id}/verify/token`, { method: 'POST' }),
+  /** Check the published token — a meta tag on the page, or a DNS TXT record. */
+  verifySite: (id: string, method?: 'meta' | 'dns') =>
+    request<{ verified: boolean; method?: string; detail: string }>(`/api/stores/${id}/verify`, { method: 'POST', body: json(method ? { method } : {}) }),
+  leaveDirectory: (id: string) => request<{ ok: true }>(`/api/stores/${id}/directory`, { method: 'DELETE' }),
+  /** Search analytics for a store (owner / manager). */
+  searchAnalytics: (id: string, days = 30): Promise<SearchAnalytics> =>
+    request<SearchAnalytics>(`/api/stores/${id}/analytics/search?days=${days}`),
   deleteStore: (id: string) =>
     request<{ ok: true }>(`/api/stores/${id}`, { method: 'DELETE' }),
 
@@ -222,6 +264,21 @@ export const api = {
     request<ShelfWindow>(`/api/public/stores/${slug}/shelves/${shelfId}/window?u=${u.toFixed(5)}&each=${each}`),
   /** a product with everywhere it faces — for an item the map payload did not carry */
   publicProduct: (slug: string, id: string): Promise<ProductFacings> => request<ProductFacings>(`/api/public/stores/${slug}/products/${id}`),
+  /** Report a search to the store's analytics — fire-and-forget. sendBeacon
+   *  survives the page unloading, and a failing call never delays a search. */
+  searchEvent: (slug: string, body: { q: string; hits?: number; clicked?: string }): void => {
+    try {
+      const url = `/api/public/stores/${encodeURIComponent(slug)}/search/events`;
+      const payload = JSON.stringify(body);
+      if (typeof navigator !== 'undefined' && navigator.sendBeacon) {
+        navigator.sendBeacon(url, new Blob([payload], { type: 'application/json' }));
+      } else {
+        void fetch(url, { method: 'POST', body: payload, headers: { 'Content-Type': 'application/json' }, keepalive: true }).catch(() => {});
+      }
+    } catch {
+      /* analytics is best-effort */
+    }
+  },
 
   // ---- Stock tracking & integrations ----
   stock: (storeId: string) =>

@@ -16,7 +16,7 @@ export interface AuthInfo {
   user: User | null;
   /** Which sign-ins this instance offers. `hankoApiUrl` is the tenant URL the
    *  <hanko-auth> widget registers against (public — the browser calls it). */
-  providers: { hanko: boolean; hankoApiUrl?: string; dev: boolean };
+  providers: { hanko: boolean; hankoApiUrl?: string; /** Turnstile site key — empty string = no bot-check widget */ turnstileSiteKey?: string; dev: boolean };
 }
 
 export interface Store {
@@ -35,9 +35,56 @@ export interface Store {
   plan: string;
   /** Canonical public link (server-built from PUBLIC_BASE_URL) — QR codes encode this. */
   shareUrl?: string;
+  /** Listed in the public directory (verified ownership). */
+  directory?: boolean;
+  verified_at?: string | null;
+  /** What kind of place this is — drives the vocabulary ('store' | 'warehouse' | …). */
+  kind?: string;
   entitlements?: { productImages: boolean };
   created_at: string;
   updated_at: string;
+}
+
+/** Search analytics for one store over a period (GET …/analytics/search). */
+export interface SearchAnalytics {
+  days: number;
+  totalSearches: number;
+  totalClicks: number;
+  clickRate: number;
+  top: { q: string; searches: number; hits: number; clicks: number }[];
+  /** searched for and found nothing — the "not in store" list */
+  notFound: { q: string; searches: number }[];
+  daily: { day: string; searches: number; misses: number }[];
+}
+
+/** A misplaced-item report (GET …/reports). */
+export interface ItemReport {
+  id: string;
+  product_id: string;
+  product_name: string;
+  note: string;
+  status: 'open' | 'resolved' | 'dismissed';
+  created_at: string;
+  resolved_at: string | null;
+  reporter_email: string | null;
+  shelf_id: string | null;
+}
+
+/** A store in the public directory (GET /api/public/stores). */
+export interface DirectoryStore {
+  id: string;
+  name: string;
+  slug: string;
+  address: string;
+  description: string;
+  logo_url: string;
+  lat: number | null;
+  lng: number | null;
+  kind: string;
+  verified_at: string | null;
+  floor_count: number;
+  product_count: number;
+  distance_km?: number;
 }
 
 export interface StoreSummary extends Store {

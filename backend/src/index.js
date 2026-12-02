@@ -41,6 +41,25 @@ const server = app.listen(config.port, () => {
   console.log(`  dev login: ${config.devLogin ? 'enabled' : 'disabled'}`);
 });
 
+// Hourly Shopify re-sync of every connected store (the Worker does the same
+// from its cron trigger). Off unless SHOPIFY_SYNC_CRON=true — a dev server or
+// a test run never starts a timer; a self-host that uses Shopify turns it on.
+if (process.env.SHOPIFY_SYNC_CRON === 'true') {
+  const { connectedStoreIds, syncStore } = await import('./lib/shopify.js');
+  const tick = async () => {
+    for (const id of connectedStoreIds()) {
+      try {
+        await syncStore(id);
+      } catch (err) {
+        db.prepare("UPDATE integrations SET last_error = ? WHERE store_id = ? AND provider = 'shopify'").run(String(err.message).slice(0, 500), id);
+      }
+    }
+  };
+  setInterval(tick, 60 * 60 * 1000).unref();
+  setTimeout(tick, 30_000).unref(); // the first run shortly after boot, not an hour in
+  console.log('  shopify sync cron: enabled');
+}
+
 // Local mode: seed the demo maps on boot so a fresh one-click deploy is
 // immediately explorable AND existing databases pick up newly added examples
 // (the seed script is idempotent per store — present stores are skipped).

@@ -11,6 +11,10 @@ services:
       TRUST_PROXY: ${TRUST_PROXY:-true}
       HANKO_API_URL: ${HANKO_API_URL}
       HANKO_APP_URL: ${HANKO_APP_URL:-}
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
+      CREDENTIALS_KEY: ${CREDENTIALS_KEY:-}
+      SHOPIFY_SYNC_CRON: ${SHOPIFY_SYNC_CRON:-false}
       ENABLE_DEV_LOGIN: ${ENABLE_DEV_LOGIN:-false}
     volumes:
       - storemap-data:/data

@@ -7,7 +7,7 @@ import Map3D from './Map3D';
 import ShelfDetail from './ShelfDetail';
 import SearchBox, { searchHits, type SearchHit } from './SearchBox';
 import { BlockText } from './GridHero';
-import { CameraPad, CameraToggle, ZoomPad } from './ui';
+import { CameraPad, CameraToggle, ZoomPad, copyToClipboard } from './ui';
 import type {
   Floor, MapElement, Product, ProductLocation, PublicStorePayload, SearchResult, ShelfWindow, ShelfWindowSlot,
 } from '../types';
@@ -19,12 +19,15 @@ import { buildSections, searchSections, type Box, type Section } from '../lib/se
 import { computeShelfLayout } from '../lib/shelfLayout';
 import { closestFacing, facingPlace, shelfFacings, whereOnShelf } from '../lib/shelfWindow';
 import { buildGroupPins } from '../lib/itemGroups';
+import { parseListParam, listUrl, linesToList, fuzzyMatch } from '../lib/shopList';
 import { formatStoreHours } from '../lib/storeHours';
 import { getViewPref, setViewPref } from '../lib/prefs';
 import { fitCamera, MODERN_THEME, DARK_THEME, DIST_MIN, DIST_MAX, type Camera3D } from '../lib/render3d';
 import { useAuth } from '../App';
 import { useTheme } from '../theme';
 import ThemeSettings from './ThemeSettings';
+import { ReportModal } from './ReportModal';
+import { t as tv, tLower, withArticle } from '../lib/vocab';
 
 interface Pin {
   location: ProductLocation;
@@ -198,11 +201,35 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
 
   // A6: /s/:slug?p=<productId> deep-links straight to an item's route
   const deepLinked = useRef(false);
+  // /s/:slug?list=<id,name,…> — a shopping list in the link routes the shopper
+  // through every item as one trip (see the effect below)
+  const listSeeded = useRef(false);
+  // ?p=<id>&report=1: opened once per store, once the shopper is signed in
+  // (declared here — the slug-change block below resets it)
+  const reportOpened = useRef(false);
+  const [listMisses, setListMisses] = useState<string[]>([]);
+  const [listLabel, setListLabel] = useState('');
+  // the misplaced-item report modal: the item it is about, or closed
+  const [reportProduct, setReportProduct] = useState<Product | null>(null);
+  // list tools on the trip panel — state lives here, above the loading /
+  // not-found returns, so the hook count never changes between renders
+  const [listCopied, setListCopied] = useState(false);
+  const [listPasteOpen, setListPasteOpen] = useState(false);
+  const [listPaste, setListPaste] = useState('');
+  // what the pasted text matches in the payload — a unique contains-match per
+  // line; anything ambiguous or unknown is left for the shopper to search
+  const pastePreview = useMemo(() => {
+    const lines = data ? linesToList(listPaste) : [];
+    const ids = lines.map((l) => fuzzyMatch(l, data?.products ?? [])).filter((x): x is string => !!x);
+    return { total: lines.length, found: ids.length, ids };
+  }, [listPaste, data]);
   // navigating between stores must re-arm the deep link (/s/a?p=x → /s/b?p=y)
   const lastSlug = useRef(slug);
   if (lastSlug.current !== slug) {
     lastSlug.current = slug;
     deepLinked.current = false;
+    listSeeded.current = false;
+    reportOpened.current = false;
   }
   useEffect(() => {
     if (!data || deepLinked.current) return;
@@ -229,6 +256,50 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
         deepLinked.current = true;
       });
   }, [data, params]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // /s/:slug?list=<id,name,…> — a shopping list in the link routes the shopper
+  // through every item as one trip. Payload items resolve at once; catalogue
+  // items (not in the payload) are asked of the server, as ?p= does. Entries
+  // that match nothing are listed so the shopper knows what was not found.
+  useEffect(() => {
+    const list = params.get('list');
+    if (!data || listSeeded.current || !list) return;
+    listSeeded.current = true;
+    setListLabel(params.get('name') ?? '');
+    const entries = parseListParam(list, data.products);
+    entries.filter((e) => e.found).forEach((e) => e.product && addToTrip(e.product));
+    const misses = entries.filter((e) => !e.found).map((e) => e.raw);
+    setListMisses(misses);
+    // a catalogue store keeps most SKUs on the server — give each miss one ask.
+    // A catalogue item has no pin in the payload, so its facing must come from
+    // the server too (as focusRemote does): addToTrip(place-less) would no-op.
+    if (data.catalog) {
+      misses.forEach((raw) => {
+        api.publicProduct(data.store.slug, raw)
+          .then(({ product, facings }) => {
+            facingsOf.current.set(product.id, facings);
+            const chosen = nearestFacing(facings);
+            if (!chosen) return; // the item is stocked nowhere on the map
+            addToTrip(product, chosen.location);
+            setListMisses((m) => m.filter((x) => x !== raw));
+          })
+          .catch(() => { /* genuinely not in the store — it stays in the misses */ });
+      });
+    }
+  }, [data, params]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // /s/:slug?p=<id>&report=1 — the shopper asked to report, was sent to sign
+  // in, and came back to the same URL. The ?p= effect has already latched by
+  // then, so the report flag opens the modal here, once signed in.
+  useEffect(() => {
+    if (reportOpened.current || !user || !data || params.get('report') !== '1') return;
+    const id = params.get('p');
+    const product = id ? data.products.find((x) => x.id === id) : undefined;
+    if (product) {
+      reportOpened.current = true;
+      setReportProduct(product);
+    }
+  }, [user, data, params]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A8: viewer keyboard shortcuts (when not typing) — the handler is kept in
   // a ref so subscription happens once, not on every render
@@ -375,6 +446,15 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   const remotePinsRef = useRef(remotePins);
   remotePinsRef.current = remotePins;
   useEffect(() => {
+    // an in-browser search: the server never sees it, so report it here — once
+    // the keystrokes settle (the same debounce the server search uses), or
+    // every prefix of the word would count as a search of its own
+    if (!isRemote && data && search.length >= 2) {
+      const timer = window.setTimeout(() => {
+        api.searchEvent(data.store.slug, { q: search, hits: localHits.length });
+      }, 500);
+      return () => window.clearTimeout(timer);
+    }
     if (!isRemote || !data) return;
     setRemoteHits(localHits);
     if (search.length < 2) return;
@@ -402,7 +482,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
       alive = false;
       window.clearTimeout(timer);
     };
-  }, [search, isRemote, data, localHits]);
+  }, [search, isRemote, data, localHits]); // eslint-disable-line react-hooks/exhaustive-deps
   const hits = isRemote ? remoteHits : localHits;
   const matching = useMemo(() => hits.map((h) => h.product), [hits]);
   const productIds = useMemo(() => new Set(matching.map((p) => p.id)), [matching]);
@@ -574,7 +654,8 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
         }
       }
       return {
-        to: i === 0 ? tour.order[0].name : tour.order[i].name,
+        productId: tour.order[i].productId,
+        to: tour.order[i].name,
         text: `${dist > 0 ? dist + ' m ' : ''}${word}${near ? ` past ${near}` : ''}`,
       };
     });
@@ -693,6 +774,8 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
     const hit: SearchHit | null = 'product' in target ? target : null;
     const product: Product = 'product' in target ? target.product : target;
     if (!data) return;
+    // a picked search result is a click on that query (analytics; best-effort)
+    if (search) api.searchEvent(data.store.slug, { q: search, clicked: product.id });
     // a catalogue item is not in the payload — the server says where it faces
     if (isRemote && !data.products.some((p) => p.id === product.id)) {
       void focusRemote(product, facing ?? null);
@@ -918,6 +1001,26 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
     setSheetProduct(null);
   };
 
+  // ---- list tools (handlers; their state lives with the other list state above) ----
+  const copyListLink = async () => {
+    if (!slug) return; // the editor preview has no public link
+    const url = listUrl(window.location.origin, slug, trip.map((t) => t.product.id));
+    if (await copyToClipboard(url)) {
+      setListCopied(true);
+      setTimeout(() => setListCopied(false), 1500);
+    }
+  };
+
+  const applyPastedList = (e: React.FormEvent) => {
+    e.preventDefault();
+    pastePreview.ids.forEach((id) => {
+      const product = data?.products.find((p) => p.id === id);
+      if (product) addToTrip(product);
+    });
+    setListPaste('');
+    setListPasteOpen(false);
+  };
+
   /** One camera-pad tap = one smooth glide (~0.45 s); per-frame eased chunks
    *  sum to 1, so a pan covers ~18% of the view and a zoom step is ×0.78. */
   const cam3dMove = (dirX: number, dirY: number, zoom: number, dt: number) => {
@@ -953,7 +1056,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
     : [
         ...section.sub,
         // an aisle's line names its departments; how many shelves line it is said here
-        ...(section.kind === 'aisle' ? [sectionGroups.length === 1 ? '1 shelf' : `${sectionGroups.length} shelves`] : []),
+        ...(section.kind === 'aisle' ? [sectionGroups.length === 1 ? `1 ${tLower(data?.store, 'shelf')}` : `${sectionGroups.length} ${tLower(data?.store, 'shelves')}`] : []),
       ]
         .join(' · ') || (section.kind === 'area' ? 'Area of the store' : '');
 
@@ -1056,7 +1159,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
             activeSectionKey={section?.key ?? null}
             open={searchOpen}
             setOpen={setSearchOpen}
-            placeholder="Search an item… e.g. milk"
+            placeholder={`Search for ${withArticle(tv(data?.store, 'item'))}… e.g. ${tv(data?.store, 'example')}`}
             images={showResultImages}
             onToggleImages={() => setShowResultImages((v) => !v)}
             focusedId={focusPinLocationId}
@@ -1169,10 +1272,10 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
 
           {/* a tapped shelf or group: its name, and the one way in */}
           {groupSheet && (
-            <div className="product-sheet group-sheet card" role="dialog" aria-label={groupDisplayName(groupSheet) ?? 'Shelf'}>
+            <div className="product-sheet group-sheet card" role="dialog" aria-label={groupDisplayName(groupSheet) ?? tv(data?.store, 'shelf')}>
               <span className="dot" style={{ background: groupSheet.color || '#2f6f3e' }} />
               <div className="sheet-info">
-                <b>{groupDisplayName(groupSheet) ?? 'Shelf'}</b>
+                <b>{groupDisplayName(groupSheet) ?? tv(data?.store, 'shelf')}</b>
                 {groupNote && <span>{groupNote}</span>}
               </div>
               <button className="route-badge-x" onClick={() => setGroupSheetId(null)} aria-label="Close">✕</button>
@@ -1199,7 +1302,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
                   {sectionGroups.map((g) => (
                     <button key={g.id} className="dir-cat" onClick={() => tapShelf(g.id)} title="Show this shelf">
                       <span className="dot" style={{ background: g.color || section.color }} aria-hidden />
-                      {groupDisplayName(g) ?? 'Shelf'}
+                      {groupDisplayName(g) ?? tv(data?.store, 'shelf')}
                     </button>
                   ))}
                 </div>
@@ -1241,12 +1344,24 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
                     ▦ View shelf
                   </button>
                 )}
+                {!preview && (
+                  <button className="btn sm" title="Tell the store this item is not where the map shows it" onClick={() => setReportProduct(sheetProduct)}>
+                    ⚑ Report
+                  </button>
+                )}
                 {FLY_ENABLED && <button className="fly-btn" onClick={startFlight}>✈ Fly</button>}
               </div>
             </div>
           )}
 
-          {/* A1/A2/A3: multi-stop trip panel */}
+          {reportProduct && slug && (
+            <ReportModal slug={slug} product={reportProduct} onClose={() => setReportProduct(null)} />
+          )}
+
+          {/* A1/A2/A3: multi-stop trip panel — and the "not in this store" note
+              stacked above it. One positioned wrapper: the note follows the
+              panel's height, so the two never overlap. */}
+          <div className="trip-stack">
           {trip.length > 0 && (
             <div className="trip-panel card">
               <div className="row-between" style={{ marginBottom: 4 }}>
@@ -1268,7 +1383,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
                       <button
                         className="route-badge-x"
                         aria-label={`Remove ${leg.to}`}
-                        onClick={() => setTrip((t) => t.filter((x) => x.product.name !== leg.to))}
+                        onClick={() => setTrip((t) => t.filter((x) => x.product.id !== leg.productId))}
                       >
                         ✕
                       </button>
@@ -1278,20 +1393,57 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
               ) : (
                 <p className="muted" style={{ fontSize: 12.5, margin: 0 }}>Routing…</p>
               )}
+              {/* share this list, or bring one in (a receipt, an order, a note) */}
+              <div className="trip-tools">
+                <button className="btn sm" onClick={copyListLink} disabled={listCopied}>
+                  {listCopied ? 'Link copied ✓' : 'Copy list link'}
+                </button>
+                <button className="btn sm" onClick={() => setListPasteOpen((v) => !v)} aria-expanded={listPasteOpen}>
+                  Paste a list
+                </button>
+              </div>
+              {listPasteOpen && (
+                <form className="trip-paste" onSubmit={applyPastedList}>
+                  <textarea
+                    className="textarea"
+                    rows={3}
+                    placeholder="One item per line — e.g. pasted from an order or a receipt"
+                    value={listPaste}
+                    onChange={(e) => setListPaste(e.target.value)}
+                    aria-label="Paste a list"
+                  />
+                  <div className="row-between">
+                    <span className="muted" style={{ fontSize: 12 }}>
+                      {pastePreview.found} of {pastePreview.total} matched
+                      {pastePreview.total > 0 && pastePreview.found < pastePreview.total ? ' — the rest stay as text to search for' : ''}
+                    </span>
+                    <button className="btn sm primary" type="submit" disabled={!pastePreview.total}>Add to trip</button>
+                  </div>
+                </form>
+              )}
             </div>
           )}
+          {listMisses.length > 0 && trip.length > 0 && (
+            <div className="trip-misses card" role="status">
+              <b>Not in this store ({listMisses.length})</b>
+              <p className="muted" style={{ fontSize: 12.5, margin: '4px 0 0' }}>
+                {listMisses.join(', ')}
+              </p>
+            </div>
+          )}
+          </div>
 
           {!activeRoute && !searchOpen && (
             <div className="map-hint map-hint-center">
               <span className="hint-fine">
                 {view3d
-                  ? 'Hover an aisle to peek inside · search an item to see the route'
-                  : 'Hover or tap a shelf to see what\'s on it · pinch or scroll to zoom'}
+                  ? `Hover ${withArticle(tv(data?.store, 'aisle'))} to peek inside · search for ${withArticle(tv(data?.store, 'item'))} to see the route`
+                  : `Hover or tap ${withArticle(tv(data?.store, 'shelf'))} to see what's on it · pinch or scroll to zoom`}
               </span>
               <span className="hint-coarse">
                 {view3d
                   ? "Tap a shelf or group to see what's on it · search an item to see the route"
-                  : 'Tap a shelf to see what\'s on it · pinch to zoom'}
+                  : `Tap ${withArticle(tv(data?.store, 'shelf'))} to see what's on it · pinch to zoom`}
               </span>
             </div>
           )}

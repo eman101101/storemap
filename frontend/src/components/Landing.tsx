@@ -504,6 +504,17 @@ export default function Landing() {
         </div>
       </section>
 
+      {/* the public directory: every store here has proved it owns its site */}
+      <section className="directory-band">
+        <div>
+          <h2 style={{ margin: '0 0 4px', fontSize: 22 }}>Looking for a store near you?</h2>
+          <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
+            Verified store maps in your area — open one and find what you need without walking the aisles.
+          </p>
+        </div>
+        <Link to="/stores" className="btn primary">Find a store near me</Link>
+      </section>
+
       {picks.length > 0 && (
         <section className="planogram-band">
           <h2>Planograms</h2>

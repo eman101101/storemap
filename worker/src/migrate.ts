@@ -419,6 +419,83 @@ const MIGRATIONS: { name: string; sql: string; batch?: boolean }[] = [
       PRAGMA foreign_keys=ON;
     `,
   },
+
+  // ---- the 019–023 block (mirrors backend 017–021): one feature each. Plain
+  // CREATE/ALTER, no batch — statements run one by one and are idempotent. ----
+  {
+    // Search analytics: one row per settled search (and per result click).
+    name: '019-search-events',
+    sql: `
+      CREATE TABLE IF NOT EXISTS search_events (
+        id TEXT PRIMARY KEY,
+        store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+        q TEXT NOT NULL,
+        hits INTEGER NOT NULL DEFAULT 0,
+        clicked_product_id TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_search_store_day ON search_events(store_id, created_at);
+    `,
+  },
+  {
+    // "This item is not where the map says": signed-in shoppers file these.
+    name: '020-item-reports',
+    sql: `
+      CREATE TABLE IF NOT EXISTS item_reports (
+        id TEXT PRIMARY KEY,
+        store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+        product_id TEXT NOT NULL,
+        reporter_user_id TEXT NOT NULL,
+        note TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','resolved','dismissed')),
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        resolved_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_reports_store_status ON item_reports(store_id, status);
+      CREATE INDEX IF NOT EXISTS idx_reports_reporter_day ON item_reports(reporter_user_id, created_at);
+    `,
+  },
+  {
+    // The public directory: opt-in + proof of ownership before listing.
+    name: '021-store-directory',
+    sql: `
+      ALTER TABLE stores ADD COLUMN directory INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE stores ADD COLUMN verify_token TEXT NOT NULL DEFAULT '';
+      ALTER TABLE stores ADD COLUMN verified_at TEXT;
+    `,
+  },
+  {
+    // What kind of place a map is — drives the vocabulary.
+    name: '022-store-kind',
+    sql: `
+      ALTER TABLE stores ADD COLUMN kind TEXT NOT NULL DEFAULT 'store';
+    `,
+  },
+  {
+    // Shopify sync. The integrations table was never created on D1 (002 here
+    // only made the keys/stock tables), so it is created in this migration.
+    name: '023-shopify',
+    sql: `
+      CREATE TABLE IF NOT EXISTS integrations (
+        id TEXT PRIMARY KEY,
+        store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+        provider TEXT NOT NULL,
+        credentials TEXT NOT NULL DEFAULT '{}',
+        config TEXT NOT NULL DEFAULT '{}',
+        last_sync_at TEXT,
+        last_error TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE (store_id, provider)
+      );
+      CREATE INDEX IF NOT EXISTS idx_integrations_store ON integrations(store_id);
+      ALTER TABLE products ADD COLUMN external_id TEXT NOT NULL DEFAULT '';
+      CREATE INDEX IF NOT EXISTS idx_products_store_external ON products(store_id, external_id);
+      CREATE TABLE IF NOT EXISTS webhook_events (
+        id TEXT PRIMARY KEY,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+    `,
+  },
 ];
 
 /**

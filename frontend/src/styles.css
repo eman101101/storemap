@@ -756,7 +756,6 @@ html[data-mode='dark'] .tool-rail .tool-btn.danger:not(:disabled):hover { backgr
    direction, in the same words), on its own row under brand · price · aisle */
 .product-sheet .sheet-where { display: block; line-height: 1.4; }
 .trip-panel {
-  position: absolute; bottom: 52px; left: 12px; z-index: 8; width: 300px; max-width: calc(100vw - 24px);
   padding: 12px 14px; border-radius: 14px; box-shadow: 0 8px 28px rgba(0,0,0,0.16);
   font-size: 13px;
 }
@@ -769,6 +768,71 @@ html[data-mode='dark'] .tool-rail .tool-btn.danger:not(:disabled):hover { backgr
 .trip-steps .step-text { flex: 1; min-width: 0; }
 .trip-steps .step-text b { display: block; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .trip-steps .step-text span { font-size: 11.5px; color: var(--ink-soft); }
+/* list tools under the steps: share the trip as a link, or bring a list in */
+.trip-tools { display: flex; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.trip-tools .btn { flex: 1; }
+.trip-paste { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.trip-paste .textarea { font-size: 12.5px; }
+/* the trip panel and its "not in this store" note stack in one column, so the
+   note always sits exactly above the panel whatever the panel's height */
+.trip-stack {
+  position: absolute; bottom: 52px; left: 12px; z-index: 8; width: 300px; max-width: calc(100vw - 24px);
+  display: flex; flex-direction: column; gap: 6px; pointer-events: none;
+}
+.trip-stack > * { pointer-events: auto; }
+.trip-misses { order: -1; } /* the note goes above the trip, which stays anchored at the bottom */
+/* owner-side shopping-list builder (Store tab) */
+.list-matches { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.list-matches .btn { font-size: 12.5px; }
+.list-picked { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.list-picked li { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+.list-picked .list-picked-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* search analytics (editor side tab) */
+.stat-row { display: flex; gap: 8px; margin-bottom: 10px; }
+.stat { flex: 1; display: flex; flex-direction: column; align-items: center; padding: 8px 4px; border: 1px solid var(--line); border-radius: 10px; }
+.stat b { font-size: 18px; line-height: 1.1; }
+.stat span { font-size: 11px; color: var(--ink-soft); }
+.chart { width: 100%; height: 60px; display: block; }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 2px; }
+.analytics-list { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.analytics-list li { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+.analytics-list .analytics-q { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* misplaced-item reports (editor side tab) */
+.report-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.report-row { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; }
+.report-row.handled { opacity: 0.6; }
+.report-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.report-note { font-size: 12.5px; color: var(--ink-soft); font-style: italic; }
+.report-actions { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+/* the public directory ("maps in your area") */
+.topnav-link { font-size: 13.5px; color: var(--ink); text-decoration: none; margin-right: 14px; }
+.topnav-link:hover { text-decoration: underline; }
+.directory-band {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  margin: 18px 0 6px; padding: 18px 22px; border: 1px solid var(--line); border-radius: 16px;
+  background: var(--chip);
+}
+.directory { max-width: 760px; padding-top: 28px; }
+.directory-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 14px 0 6px; }
+.directory-form { display: flex; gap: 8px; flex: 1; min-width: 260px; }
+.directory-radius { display: flex; align-items: center; gap: 8px; font-size: 13px; margin-bottom: 12px; flex-wrap: wrap; }
+.chip {
+  padding: 4px 12px; border-radius: 999px; border: 1px solid var(--line); background: transparent;
+  font-size: 12.5px; cursor: pointer; color: var(--ink);
+}
+.chip.active { background: var(--ink); color: var(--paper, #fff); border-color: var(--ink); }
+.directory-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.directory-card { display: flex; justify-content: space-between; gap: 14px; padding: 14px 16px; }
+.directory-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.directory-main b { font-size: 15.5px; }
+.badge.verified { align-self: flex-start; margin-top: 2px; color: #2f6f3e; border-color: #2f6f3e; }
+.directory-side { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex-shrink: 0; }
+.directory-side b { font-size: 15px; }
+/* the Store tab's directory section */
+.verify-steps { margin: 6px 0; padding-left: 20px; font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
+.verify-token { display: block; padding: 8px 10px; border-radius: 8px; background: var(--chip); font-family: ui-monospace, monospace; font-size: 12px; word-break: break-all; user-select: all; }
+.verify-status { margin-top: 10px; font-size: 13px; }
+.trip-misses { padding: 8px 12px; border-radius: 12px; box-shadow: 0 6px 20px rgba(0,0,0,0.12); font-size: 12.5px; }
 
 /* G4: comfortable touch targets on coarse pointers */
 @media (pointer: coarse) {
@@ -931,6 +995,9 @@ html[data-mode='dark'] .hero-visual {
 html[data-mode='dark'] .btn.danger { border-color: #53342f; }
 html[data-mode='dark'] .btn.danger:hover { background: #2c1d1a; }
 html[data-mode='dark'] .error-note { background: #2c1d1a; border-color: #53342f; color: #f0a79c; }
+/* a success message — the error note's calm sibling */
+.ok-note { padding: 8px 12px; border-radius: 10px; font-size: 12.5px; margin: 0 0 8px; background: #eef7ee; border: 1px solid #bcdcbc; color: #245a2a; }
+html[data-mode='dark'] .ok-note { background: #1d2c22; border-color: #2f533a; color: #9cd3a7; }
 html[data-mode='dark'] .warn-note { background: #2c2416; border-color: #544424; color: #d9b96a; }
 html[data-mode='dark'] .floor-tab.active { border-color: #33503a; }
 html[data-mode='dark'] .modal-backdrop { background: rgba(0, 0, 0, 0.62); }

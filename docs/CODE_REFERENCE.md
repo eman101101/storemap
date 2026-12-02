@@ -101,7 +101,7 @@ Middleware/route assembly in exact order:
 | `decodeJwt(token)` | splits/decodes header.payload.signature; throws on malformed |
 | `signHs256(payload, secret)` | sessions: HMAC-SHA256, base64url |
 | `verifyHs256(token, secret)` | re-signs and `crypto.timingSafeEqual`s the whole token — constant-time |
-| `verifyOidcToken(token, {jwksUrl, issuer, audience, nonce})` | the external-token gate: ES256 or RS256 (the token's own `alg` picks the check), JWKS fetch with a 1 h in-memory cache, `crypto.verify`, then issuer (accepts a list), audience (string or array — Hanko sends an array), `exp` (60 s clock skew), optional `nonce` |
+| `verifyOidcToken(token, {jwksUrl, issuer, audience, nonce, issuerOptional})` | the external-token gate: ES256 or RS256 (the token's own `alg` picks the check), JWKS fetch with a 1 h in-memory cache, `crypto.verify`, then issuer (list; may be absent for Hanko — `issuerOptional`), audience (any-of list — the App URL and its bare host: Hanko puts the WebAuthn RP ID in `aud`), `exp` (60 s clock skew), optional `nonce` |
 | `randomToken(bytes=24)` | base64url CSPRNG string |
 
 ## `src/auth/session.js`
@@ -169,6 +169,22 @@ plus `Cache-Tag: store:<id>, …` on public responses (no-op without CF creds).
 `purgeStoreCache(storeIds)` — fire-and-forget POST to Cloudflare's tag-purge
 endpoint with 4 s timeout; errors logged, never thrown. Both no-ops locally.
 
+## `src/lib/analytics.js` (search analytics)
+
+`recordSearch(storeId, {q, hits, clicked})` — one row per settled search (and one per result click) in `search_events`; the query is trimmed, lower-cased, ≤100 chars, and a non-string is **not** a search. `searchAnalytics(storeId, days)` aggregates the top queries, the zero-hit "not in store" list, daily counts and the click rate. Written by the public beacon (`POST /api/public/stores/:slug/search/events`) and by the server-side search — most stores search in the browser, so the beacon is what reaches them.
+
+## `src/lib/reports.js` + `src/lib/turnstile.js` (item reports)
+
+`fileReport(store, user, {productId, note, turnstileToken, remoteIp})` is the abuse policy in one place, in the order a request meets it: the route's `requireAuth`, one OPEN report per product per reporter (a repeat refreshes the note), a daily cap per reporter counted from the table (`DAILY_REPORT_CAP`), and `verifyTurnstile`. Turnstile: `POST https://challenges.cloudflare.com/turnstile/v0/siteverify` with `secret` + `response` (+ `remoteip`), requiring `success: true`; unconfigured → passes (an account is the gate); a siteverify outage → **refused**, never a 500.
+
+## `src/lib/verify.js` (store-directory ownership)
+
+`verifyWebsite(website, token)` fetches the owner's site and matches `<meta name="storemap-verify" content="TOKEN">`; `verifyDns` matches a TXT record. The URL is hostile input: `normalizeWebsite` allows http(s) only (no credentials, no other scheme, no private/IPv6 literal), `safeGet` resolves the host and refuses any private, loopback, link-local or unresolvable address — **and re-checks literal IPs on every hop**, so a redirect to `https://10.0.0.1/` is caught. Redirects are followed by hand (≤3), the body is capped at 512 KB, and every failure is a plain `{verified: false, detail}`. `setVerifyNet` is the test seam for fetch + DNS.
+
+## `src/lib/sealed.js` + `src/lib/shopify.js` (Shopify)
+
+`createSecretBox({getSetting, setSetting, envKey})` → `seal`/`open`, AES-256-GCM; the key is `CREDENTIALS_KEY` or generated once into `app_settings`; a sealed value is `v1:<iv>:<ct>`. `syncStore(storeId)` pages the GraphQL Admin API (`products(first:250)`, pinned `2026-10`) and maps each **variant** through `upsertProduct` by SKU (then barcode), sets stock absolutely from `inventoryQuantity`, stores the variant gid in `products.external_id`, and records item→product ids in the integration's config for the inventory webhooks. Idempotent; Shopify is the source of truth. `webhookHmacValid(rawBody, header, secret)` compares the canonical base64 **strings** timing-safely — decoded bytes would forgive a character appended to a valid signature. The webhook route is mounted with `express.raw()` *ahead of* the JSON parser for exactly this reason. `handleWebhook` dedupes on `X-Shopify-Webhook-Id` (`webhook_events`), adjusts stock on `orders/create` (by SKU, barcode, variant gid or bare variant id) and sets it on `inventory_levels/update`.
+
 ## `src/lib/validate.js`
 
 `str` / `num` — trims/bounds/coerces or returns `undefined` (routes treat
@@ -208,7 +224,7 @@ CRUD; products CRUD (`PATCH` fills only provided fields); pins
 is the same call as placing it) and `DELETE /locations/:id`. All nested paths
 walk ownership through their parent row.
 
-**`routes/public.js`** — no auth. `GET /stores?q=` directory (LIKE across
+**`routes/public.js`** — no auth. `GET /stores` is the directory: by name (`?q=`), or by location (`?lat=&lng=&radius=`, haversine in SQL, verified stores only, nearest first; the radius is capped at 500 km). Also `GET /geocode?q=` (the typed-place lookup, so the browser never calls the geocoder itself), the analytics beacon, and `POST /stores/:slug/reports` (signed in). The name search — `?q=` — is a LIKE across
 name/address/description, public only, ≤ 30). `GET /stores/:slug` →
 `publicStorePayload` (store minus owner fields; floors; elements; categories;
 products with category color; pin coordinates) with `edgeCache(res, store.id)`.

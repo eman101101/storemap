@@ -17,6 +17,8 @@ import stockRoutes from './routes/stock.js';
 import integrationRoutes from './routes/integrations.js';
 import v1Routes from './routes/v1.js';
 import memberRoutes from './routes/members.js';
+import storeFeatureRoutes, { reportStatusRouter } from './routes/storeFeatures.js';
+import webhookRoutes from './routes/webhooks.js';
 
 export function createApp() {
   migrate();
@@ -30,15 +32,23 @@ export function createApp() {
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'strict-origin-when-cross-origin',
       'X-Frame-Options': 'DENY',
-      'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+      // geolocation=(self): "maps in your area" asks the shopper where they are
+      'Permissions-Policy': 'camera=(), microphone=(), geolocation=(self)',
       'Content-Security-Policy': [
         "default-src 'self'",
         "img-src 'self' data: blob:",
         "style-src 'self' 'unsafe-inline'",
-        "script-src 'self'",
+        // the Turnstile bot-check widget loads its script and runs in an iframe
+        // from Cloudflare — allowed only when a site key is configured
+        config.turnstile.siteKey ? "script-src 'self' https://challenges.cloudflare.com" : "script-src 'self'",
         // the sign-in widget talks to the Hanko tenant from the browser — allow
         // exactly that origin, and only when one is configured
-        config.hanko.apiUrl ? `connect-src 'self' ${config.hanko.apiUrl}` : "connect-src 'self'",
+        [
+          "'self'",
+          config.hanko.apiUrl || '',
+          config.turnstile.siteKey ? 'https://challenges.cloudflare.com' : '',
+        ].filter(Boolean).map((o, i) => (i === 0 ? `connect-src ${o}` : o)).join(' '),
+        config.turnstile.siteKey ? "frame-src https://challenges.cloudflare.com" : "frame-src 'none'",
         "font-src 'self' data:",
         "object-src 'none'",
         "base-uri 'self'",
@@ -56,6 +66,10 @@ export function createApp() {
   // so it must be mounted BEFORE the /api-wide json parser below.
   app.use('/api/stores/import', express.json({ limit: '64mb' }));
 
+  // Shopify webhooks are signed over the RAW body. express.raw() here — ahead
+  // of the json parser below — hands the route the untouched bytes.
+  app.use('/api/webhooks/shopify', express.raw({ type: 'application/json', limit: '1mb' }));
+
   app.use('/api', express.json({ limit: '2mb' }), attachUser);
 
   app.get('/api/health', (_req, res) => {
@@ -66,11 +80,14 @@ export function createApp() {
   app.use('/api/stores', storeRoutes);
   app.use('/api/stores', stockRoutes);
   app.use('/api/stores', integrationRoutes);
+  app.use('/api/stores', storeFeatureRoutes);
+  app.use('/api', reportStatusRouter); // PATCH /api/reports/:id
 app.use('/api', memberRoutes); // members + invitations (organizes /api/stores/:id/members & /api/invitations)
   app.use('/api/floors', floorRoutes);
   // public before the catch-all catalog router (which is mounted at /api with auth)
   app.use('/api/public', publicRoutes);
   app.use('/api/v1', v1Routes);
+  app.use('/api/webhooks/shopify', webhookRoutes);
   app.use('/api', catalogRoutes);
   // uploads take the raw image bytes as the body
   app.use('/api/uploads', express.raw({ type: () => true, limit: '10mb' }), uploadRoutes);

@@ -6,6 +6,20 @@ import { newId } from '../util';
 import { json, badRequest, slugify } from '../http';
 import { str, num } from '../validate';
 import { ownedStore, touchStore } from '../ownership';
+import { maybeGeocode } from '../geocode';
+/** The kinds of place a map can be — mirrored in the backend and frontend/src/lib/vocab.ts. */
+const STORE_KINDS = new Set(['store', 'warehouse', 'library', 'office', 'pharmacy', 'facility']);
+
+/** Run a side-effect after the response without holding the response up
+ *  (Workers cut a request's work at the response unless it is kept alive). */
+function background(c: any, p: Promise<unknown>): void {
+  try {
+    c.executionCtx?.waitUntil(p);
+  } catch {
+    /* no execution context (tests) — the promise runs on its own */
+  }
+  if (!c.executionCtx) void p.catch(() => {});
+}
 import { entitlementsFor } from '../entitlements';
 import { buildExportBundle, importBundle, TransferError } from '../transfer';
 import { storesForUser, roleForStore } from '../members';
@@ -35,10 +49,16 @@ const EDITABLE_FIELDS = ['name', 'address', 'description', 'phone', 'website', '
 
 function storeJson(c: any, row: Record<string, unknown>) {
   const cfg = c.get('config');
+  // verify_token is the owner's proof-of-ownership challenge — it never travels
+  // back in a payload (the token route shows it once)
+  const { verify_token: _omit, ...rest } = row;
   return {
-    ...row,
+    ...rest,
     is_public: Boolean(row.is_public),
     plan: row.plan || 'free',
+    directory: Boolean(row.directory),
+    verified_at: row.verified_at ?? null,
+    kind: row.kind || 'store',
     entitlements: entitlementsFor(cfg, row as { plan?: string }),
     // canonical public link — QR codes must encode THIS url, not window.origin
     shareUrl: `${cfg.publicBaseUrl}/s/${row.slug}`,
@@ -93,15 +113,18 @@ app.post('/', async (c) => {
   const id = newId();
   await run(
     env,
-    `INSERT INTO stores (id, owner_id, name, slug, address, description, phone, website, hours)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO stores (id, owner_id, name, slug, address, description, phone, website, hours, kind)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id, c.get('user').id, name, await uniqueSlug(env, name),
     str(body?.address, { max: 300 }), str(body?.description, { max: 1000 }),
-    str(body?.phone, { max: 40 }), str(body?.website, { max: 300 }), str(body?.hours, { max: 300 })
+    str(body?.phone, { max: 40 }), str(body?.website, { max: 300 }), str(body?.hours, { max: 300 }),
+    // what kind of place — drives the vocabulary; unknown kinds are the store
+    STORE_KINDS.has(String(body?.kind)) ? String(body.kind) : 'store'
   );
   // Every store starts with one floor so the editor opens ready to draw.
   await run(env, 'INSERT INTO floors (id, store_id, name, level) VALUES (?, ?, ?, ?)', newId(), id, 'Main floor', 1);
   const store = await first(env, 'SELECT * FROM stores WHERE id = ?', id);
+  background(c, maybeGeocode(env, id, String(str(body?.address, { max: 300 }) ?? '')));
   return json(c, 201, { store: storeJson(c, store!) });
 });
 
@@ -168,6 +191,12 @@ app.patch('/:id', async (c) => {
     }
   }
   if (body?.is_public !== undefined) updates.is_public = body.is_public ? 1 : 0;
+  // what kind of place this is — drives the vocabulary; only known kinds
+  if (body?.kind !== undefined) {
+    const kind = String(body.kind);
+    if (!STORE_KINDS.has(kind)) return badRequest(c, 'Invalid kind');
+    updates.kind = kind;
+  }
   // Plan changes are self-serve in local mode; hosted instances get them from billing.
   if (body?.plan !== undefined) {
     if ((await roleForStore(env, c.get('user').id, String(store.id))) !== 'owner')
@@ -184,6 +213,7 @@ app.patch('/:id', async (c) => {
     // cache miss re-serve the stale payload for the full TTL.
     await run(env, `UPDATE stores SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...keys.map((k) => updates[k]), store.id);
     await touchStore(c, env, store.id);
+    if (updates.address !== undefined) background(c, maybeGeocode(env, String(store.id), String(updates.address)));
     if (updates.logo_url !== undefined && updates.logo_url !== store.logo_url) {
       await deleteImage(env, store.logo_url); // orphaned R2 object otherwise
     }

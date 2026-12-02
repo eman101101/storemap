@@ -17,13 +17,23 @@ const hankoLimiter = rateLimit({ windowMs: 60_000, max: 60 });
 
 /* ---------------- Hanko ---------------- */
 
+/** Hostname of a URL, tolerating scheme-less input. */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return url.replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  }
+}
+
 /**
  * The <hanko-auth> widget writes its session JWT to a JavaScript-readable
  * `hanko` cookie (its default). The browser then POSTs here with that cookie
  * attached; the token is verified against the tenant's JWKS (RS256, aud = the
- * App URL, email nested as { address, is_verified }) and exchanged for an app
- * session. The token may also travel in the body, for widgets configured to
- * keep it in sessionStorage instead.
+ * App URL or its bare host — Hanko's WebAuthn RP ID — iss optional, email
+ * nested as { address, is_verified }) and exchanged for an app session. The
+ * token may also travel in the body, for widgets configured to keep it in
+ * sessionStorage instead.
  */
 app.post('/hanko', hankoLimiter, async (c) => {
   const env = c.env as Env;
@@ -35,8 +45,12 @@ app.post('/hanko', hankoLimiter, async (c) => {
   try {
     const claims = await verifyOidcToken(token, {
       jwksUrl: `${cfg.hanko.apiUrl}/.well-known/jwks.json`,
-      issuer: cfg.hanko.apiUrl,
-      audience: cfg.hanko.appUrl,
+      // aud is the bare WebAuthn RP ID (e.g. "item.place") unless the tenant
+      // configures Session.Audience, and iss is omitted without a configured
+      // session issuer — accept both forms; the JWKS signature is the real gate
+      issuer: [cfg.hanko.apiUrl, hostOf(cfg.hanko.apiUrl)],
+      audience: [cfg.hanko.appUrl, hostOf(cfg.hanko.appUrl)],
+      issuerOptional: true,
     });
     const email = String(claims.email?.address || '').toLowerCase();
     if (!claims.sub || !email || !claims.email.is_verified) throw new Error('no verified email');

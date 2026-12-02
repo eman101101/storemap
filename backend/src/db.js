@@ -427,6 +427,75 @@ const MIGRATIONS = [
       ALTER TABLE users_rebuild RENAME TO users;
     `,
   },
+
+  // ---- the 017–021 block: one feature each. All plain CREATE/ALTER, no
+  // rebuilds, so none needs the FK pragma. ----
+  {
+    // Search analytics: one row per settled search (and one per result click).
+    // No IP, no user — just what was looked for and whether it was found.
+    name: '017-search-events',
+    sql: `
+      CREATE TABLE IF NOT EXISTS search_events (
+        id TEXT PRIMARY KEY,
+        store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+        q TEXT NOT NULL,
+        hits INTEGER NOT NULL DEFAULT 0,
+        clicked_product_id TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_search_store_day ON search_events(store_id, created_at);
+    `,
+  },
+  {
+    // "This item is not where the map says": signed-in shoppers file these,
+    // the owner resolves or dismisses them from the editor.
+    name: '018-item-reports',
+    sql: `
+      CREATE TABLE IF NOT EXISTS item_reports (
+        id TEXT PRIMARY KEY,
+        store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+        product_id TEXT NOT NULL,
+        reporter_user_id TEXT NOT NULL,
+        note TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','resolved','dismissed')),
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        resolved_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_reports_store_status ON item_reports(store_id, status);
+      CREATE INDEX IF NOT EXISTS idx_reports_reporter_day ON item_reports(reporter_user_id, created_at);
+    `,
+  },
+  {
+    // The public directory ("maps in your area"): a store opts in and proves
+    // it is who it says — a token on its own website or in its DNS — before
+    // it is listed. directory=1 means verified + listed.
+    name: '019-store-directory',
+    sql: `
+      ALTER TABLE stores ADD COLUMN directory INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE stores ADD COLUMN verify_token TEXT NOT NULL DEFAULT '';
+      ALTER TABLE stores ADD COLUMN verified_at TEXT;
+    `,
+  },
+  {
+    // What kind of place a map is — drives the vocabulary (Shelf/Rack/Stack).
+    name: '020-store-kind',
+    sql: `
+      ALTER TABLE stores ADD COLUMN kind TEXT NOT NULL DEFAULT 'store';
+    `,
+  },
+  {
+    // Shopify sync: the integration row (the table exists since 002 but was
+    // unused), each product's Shopify variant id, and webhook dedupe.
+    name: '021-shopify',
+    sql: `
+      ALTER TABLE products ADD COLUMN external_id TEXT NOT NULL DEFAULT '';
+      CREATE INDEX IF NOT EXISTS idx_products_store_external ON products(store_id, external_id);
+      CREATE TABLE IF NOT EXISTS webhook_events (
+        id TEXT PRIMARY KEY,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+    `,
+  },
 ];
 
 export function migrate() {

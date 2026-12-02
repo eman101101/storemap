@@ -31,6 +31,17 @@ export const config = {
     apiUrl: (env.HANKO_API_URL || '').replace(/\/+$/, ''),
     appUrl: (env.HANKO_APP_URL || publicOrigin).replace(/\/+$/, ''),
   },
+  // The key that seals integration credentials (Shopify tokens) at rest.
+  // Unset → generated once and kept in app_settings. Set it (32 bytes,
+  // base64) to share one key across several nodes.
+  credentialsKey: env.CREDENTIALS_KEY || '',
+  // Cloudflare Turnstile: the bot check on shopper-filed item reports. The
+  // site key is public (the browser widget needs it); the secret is not.
+  // Unset → reports need a signed-in account only (fine for a private self-host).
+  turnstile: {
+    siteKey: env.TURNSTILE_SITE_KEY || '',
+    secretKey: env.TURNSTILE_SECRET_KEY || '',
+  },
   // Local/demo login without OAuth credentials. Never available in production
   // unless explicitly enabled.
   devLogin: env.ENABLE_DEV_LOGIN === 'true' || (!isProd && env.ENABLE_DEV_LOGIN !== 'false'),
@@ -72,6 +83,8 @@ export function providersConfigured() {
     // (the browser widget talks to it directly), so it travels to the client
     hanko: Boolean(config.hanko.apiUrl),
     hankoApiUrl: config.hanko.apiUrl,
+    // the public half of the Turnstile pair — an empty string means "no widget"
+    turnstileSiteKey: config.turnstile.siteKey,
     dev: config.devLogin,
   };
 }

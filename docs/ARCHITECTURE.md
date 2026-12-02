@@ -100,6 +100,10 @@ SQLite tables (see `db.js` migrations; ids are UUID strings):
 
 | table | purpose | notable columns |
 |---|---|---|
+| `search_events` | search analytics | `store_id`, `q`, `hits`, `clicked_product_id` — no IP, no user |
+| `item_reports` | misplaced-item reports | `status ('open'\|'resolved'\|'dismissed')`, `reporter_user_id`, the per-reporter daily cap is counted from this table |
+| `integrations` | per-store connections (Shopify) | `credentials` sealed AES-256-GCM, `config` (shop domain, item→product ids), `last_sync_at`, `last_error` |
+| `webhook_events` | Shopify webhook dedupe | `id` = `X-Shopify-Webhook-Id`, `INSERT OR IGNORE` |
 | `users` | sign-in identities | `email UNIQUE`, `provider ('google'\|'apple'\|'dev'\|'email'\|'facebook'\|'hanko')`, `provider_sub` — only `hanko` and `dev` are live sign-ins; the rest are legacy rows |
 | `stores` | one row per store | `owner_id → users`, `slug UNIQUE`, `is_public 0\|1`, profile fields (address/hours/phone/website/logo_url) |
 | `floors` | one per store level | `width_m`, `height_m` (the floor slab size), `level`, `background_url` (tracing image) |
@@ -180,8 +184,9 @@ no-ops without Cloudflare credentials.
 - **Hanko** (`auth/hanko.js`): the SPA embeds the `<hanko-auth>` widget (passkeys,
   email passcodes, social providers — all handled by Hanko). It writes an RS256
   session JWT to a JavaScript-readable `hanko` cookie; the client POSTs
-  `/api/auth/hanko`, which verifies the token against the tenant's JWKS (issuer =
-  tenant URL, audience = App URL, expiry) and requires a verified email, then
+  `/api/auth/hanko`, which verifies the token against the tenant's JWKS
+  (signature, audience = App URL or its bare host — Hanko's WebAuthn RP ID,
+  issuer optional, expiry) and requires a verified email, then
   exchanges it for the app's own `st_session`. User upsert keyed on
   `(provider, provider_sub)`.
 - **Dev login** (`POST /api/auth/dev-login`): only registered when

@@ -7,6 +7,7 @@ import { BlockText } from './components/GridHero';
 import Landing from './components/Landing';
 import LoginModal from './components/Login';
 import SelfHost from './components/SelfHost';
+import StoreDirectory from './components/StoreDirectory';
 import InviteAcceptPage from './components/Team';
 import Dashboard from './components/Dashboard';
 import EditorPage from './components/EditorPage';
@@ -96,6 +97,7 @@ export default function App() {
             <Route path="/login" element={<LoginEntry />} />
             <Route path="/self-host" element={<SelfHost />} />
             <Route path="/invite/:token" element={<InviteAcceptPage />} />
+            <Route path="/stores" element={<StoreDirectory />} />
             <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/try/:slug" element={<TryEditor />} />
             <Route path="/dashboard/stores/:storeId" element={<EditorPage />} />
@@ -125,6 +127,7 @@ function TopNav() {
         <BlockText text="item.place" cell={2.4} />
       </Link>
       <div className="spacer" />
+      <Link to="/stores" className="topnav-link">Find a store</Link>
       <AccountMenu />
     </nav>
   );
@@ -150,7 +153,7 @@ function NotFound() {
         <h2 style={{ margin: '0 0 6px' }}>You're off the map</h2>
         <p style={{ margin: '0 0 16px' }}>The page you're after doesn't exist — but every store is one tap away.</p>
         <div className="hero-actions" style={{ justifyContent: 'center' }}>
-          <Link to="/" className="btn primary">Browse stores</Link>
+          <Link to="/stores" className="btn primary">Browse stores</Link>
           <Link to="/s/walmart-example" className="btn">See the demo</Link>
         </div>
       </div>

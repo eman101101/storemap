@@ -83,7 +83,20 @@
 		// ≈5× a heavy store day — past it, images/upload pause until tomorrow and
 		// the rest of the site keeps working. Set "0" to disable the breaker.
 		"R2_DAILY_BUDGET": "25000"
-	}
+	},
+	// Optional Cloudflare Turnstile — the bot check on shopper-filed item
+	// reports (without it, reports need a signed-in account only):
+	//   npx wrangler secret put TURNSTILE_SECRET_KEY
+	//   and set TURNSTILE_SITE_KEY as a plain var (it is public).
+	// Shopify: stores connect in the editor; the hourly cron below re-syncs
+	// them. Seals stored tokens with CREDENTIALS_KEY (unset → generated once
+	// and kept in D1):
+	//   npx wrangler secret put CREDENTIALS_KEY     32 random bytes, base64
+	// Hourly Shopify re-sync of every connected store (see scheduled() in
+	// worker/src/index.ts). Nothing runs when no store is connected.
+	"triggers": {
+		"crons": ["0 * * * *"]
+	},
 	// SESSION_SECRET is intentionally NOT set here: on first boot the worker
 	// generates one and stores it in D1 (app_settings), so sessions survive
 	// across isolates without any setup. Override with a secret for strict control:

@@ -2,7 +2,10 @@
 import { Hono } from 'hono';
 import type { AppEnv, Env } from '../config';
 import { all, first, run } from '../db';
-import { json, badRequest } from '../http';
+import { json, badRequest, rateLimit } from '../http';
+import { recordSearch } from '../analytics';
+import { fileReport } from '../reports';
+import { geocode } from '../geocode';
 import { cachedJson } from '../cache';
 import { waitForBuild } from '../seed';
 import { ftsExpression } from '../search';
@@ -34,26 +37,49 @@ async function catalogMarker(env: Env, slug: string): Promise<CatalogMarker | nu
   }
 }
 
-/** Public store directory search. */
+/**
+ * Public store directory. By name (`?q=`), or by location (`?lat=&lng=&radius=`):
+ * verified stores within the radius, nearest first, each with its distance
+ * (haversine in SQL — the same formula as the Node route). Location search
+ * lists only stores that opted in and proved ownership (directory = 1).
+ */
+const R_KM = 6371;
+const DIST_KM = `(2 * ${R_KM} * asin(min(1.0, sqrt(
+   pow(sin(radians(s.lat - ?) / 2), 2)
+   + cos(radians(?)) * cos(radians(s.lat)) * pow(sin(radians(s.lng - ?) / 2), 2)))))`;
+
 app.get('/stores', async (c) => {
   const env = c.env as Env;
   const q = String(c.req.query('q') || '').trim().slice(0, 100);
-  const SELECT = `SELECT s.id, s.name, s.slug, s.address, s.description, s.logo_url,
+  const lat = Number(c.req.query('lat'));
+  const lng = Number(c.req.query('lng'));
+  const byLocation = Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+  const radius = Math.min(500, Math.max(1, Number(c.req.query('radius')) || 50));
+  const cols = `s.id, s.name, s.slug, s.address, s.description, s.logo_url, s.lat, s.lng, s.kind, s.verified_at,
      (SELECT COUNT(*) FROM floors f WHERE f.store_id = s.id) AS floor_count,
      COALESCE((SELECT json_extract(value, '$.products') FROM app_settings WHERE key = 'seed:catalog:' || s.slug),
-              (SELECT COUNT(*) FROM products p WHERE p.store_id = s.id)) AS product_count
-   FROM stores s`;
+              (SELECT COUNT(*) FROM products p WHERE p.store_id = s.id)) AS product_count`;
   let rows;
-  if (q) {
+  if (byLocation) {
+    rows = await all(
+      env,
+      `SELECT ${cols}, ${DIST_KM} AS distance_km FROM stores s
+       WHERE s.is_public = 1 AND s.directory = 1 AND s.lat IS NOT NULL AND s.lng IS NOT NULL
+       ORDER BY distance_km LIMIT 100`,
+      lat, lat, lng // the formula reads: centre lat, centre lat, centre lng
+    );
+    rows = rows.filter((r) => Number(r.distance_km) <= radius);
+  } else if (q) {
     const like = `%${q}%`;
     rows = await all(
       env,
-      `${SELECT} WHERE s.is_public = 1 AND (s.name LIKE ? OR s.address LIKE ? OR s.description LIKE ?)
+      `SELECT ${cols} FROM stores s
+       WHERE s.is_public = 1 AND (s.name LIKE ? OR s.address LIKE ? OR s.description LIKE ?)
        ORDER BY s.name COLLATE NOCASE LIMIT 30`,
       like, like, like
     );
   } else {
-    rows = await all(env, `${SELECT} WHERE s.is_public = 1 ORDER BY s.name COLLATE NOCASE LIMIT 30`);
+    rows = await all(env, `SELECT ${cols} FROM stores s WHERE s.is_public = 1 ORDER BY s.name COLLATE NOCASE LIMIT 30`);
   }
   return json(c, 200, { stores: rows });
 });
@@ -181,7 +207,25 @@ app.get('/stores/:slug/search', async (c) => {
       store.id, like, like, like, like, `%${q}%`
     );
   }
+  await recordSearch(env, String(store.id), { q, hits: results.length });
   return json(c, 200, { results });
+});
+
+// ---- search analytics beacon ----
+// Most stores search entirely in the browser, so the server never sees those
+// queries; the viewer reports each settled search and result click here.
+const beaconLimiter = rateLimit({ windowMs: 60_000, max: 120 });
+app.post('/stores/:slug/search/events', beaconLimiter, async (c) => {
+  const env = c.env as Env;
+  const slug = String(c.req.param('slug')).slice(0, 120);
+  const store = await publicStore(c, env, slug);
+  if (store instanceof Response) return store;
+  const b = await c.req.json().catch(() => null);
+  if (!b || typeof b !== 'object') return badRequest(c, 'JSON body required');
+  const clicked = typeof b.clicked === 'string' ? b.clicked.slice(0, 80) : null;
+  const id = await recordSearch(env, store.id, { q: b.q, hits: b.hits, clicked });
+  // 204 (no body) for sendBeacon; an empty query is a no-op 200
+  return id ? c.body(null, 204) : json(c, 200, { ok: false });
 });
 
 /** The public store a request is about, or the 404 to return in its place. */
@@ -271,3 +315,36 @@ app.get('/stores/:slug/products/:id', async (c) => {
 });
 
 export default app;
+
+// ---- misplaced-item report (shopper side) ----
+// A signed-in shopper says an item is not where the map says. attachUser
+// (mounted for all /api) has resolved the session; the abuse layers live in
+// fileReport (daily cap, one open report per item, Turnstile).
+const reportLimiter = rateLimit({ windowMs: 60_000, max: 20 });
+app.post('/stores/:slug/reports', reportLimiter, async (c) => {
+  const env = c.env as Env;
+  const user = c.get('user');
+  if (!user) return json(c, 401, { error: 'Authentication required' });
+  const store = await publicStore(c, env, String(c.req.param('slug')).slice(0, 120));
+  if (store instanceof Response) return store;
+  const body = await c.req.json().catch(() => null);
+  if (!body?.productId) return badRequest(c, 'productId is required');
+  const r = await fileReport(env, { id: String(store.id) }, { id: String(user.id) }, {
+    productId: body.productId,
+    note: body.note,
+    turnstileToken: body.turnstileToken,
+    remoteIp: c.req.header('cf-connecting-ip') || undefined,
+  });
+  if (r.error) return json(c, (r.status ?? 400) as 400, { error: r.error });
+  return json(c, r.report?.repeated ? 200 : 201, { report: r.report });
+});
+
+// ---- the directory's place lookup (the browser never calls the geocoder itself) ----
+const geocodeLimiter = rateLimit({ windowMs: 60_000, max: 30 });
+app.get('/geocode', geocodeLimiter, async (c) => {
+  const q = String(c.req.query('q') || '').trim().slice(0, 120);
+  if (q.length < 2) return badRequest(c, 'Enter a place to search');
+  const hit = await geocode(q);
+  if (!hit) return json(c, 404, { error: 'Could not find that place' });
+  return json(c, 200, hit);
+});

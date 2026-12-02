@@ -1,38 +1,62 @@
 import { Router } from 'express';
 import { db } from '../db.js';
-import { handler, sendJson, badRequest } from '../lib/http.js';
+import { handler, sendJson, badRequest, rateLimit } from '../lib/http.js';
+import { recordSearch } from '../lib/analytics.js';
+import { fileReport } from '../lib/reports.js';
+import { requireAuth } from '../auth/session.js';
+import { geocode } from '../lib/geocode.js';
 import { edgeCache } from '../lib/cdn.js';
 import { ftsExpression } from '../lib/search.js';
 import { locationJson } from './catalog.js';
 
 const router = Router();
 
-/** Public store directory search. */
+/**
+ * Public store directory. By name (`?q=`), or by location (`?lat=&lng=&radius=`):
+ * verified stores within the radius, nearest first, each with its distance.
+ * Location search lists only stores that opted in and proved ownership
+ * (directory = 1); a name search keeps listing every public store.
+ */
+const R_KM = 6371;
+/** Haversine distance in km from the store to (?, ?) — the three bound
+ *  parameters are: the centre's latitude, its longitude, its latitude again. */
+const DIST_KM = `(2 * ${R_KM} * asin(min(1.0, sqrt(
+   pow(sin(radians(s.lat - ?) / 2), 2)
+   + cos(radians(?)) * cos(radians(s.lat)) * pow(sin(radians(s.lng - ?) / 2), 2)))))`;
+
 router.get('/stores', handler(async (req, res) => {
   const q = String(req.query.q || '').trim().slice(0, 100);
+  const lat = Number(req.query.lat);
+  const lng = Number(req.query.lng);
+  const byLocation = Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+  const radius = Math.min(500, Math.max(1, Number(req.query.radius) || 50));
+  const cols = `s.id, s.name, s.slug, s.address, s.description, s.logo_url, s.lat, s.lng, s.kind, s.verified_at,
+     (SELECT COUNT(*) FROM floors f WHERE f.store_id = s.id) AS floor_count,
+     COALESCE((SELECT json_extract(value, '$.products') FROM app_settings WHERE key = 'seed:catalog:' || s.slug),
+              (SELECT COUNT(*) FROM products p WHERE p.store_id = s.id)) AS product_count`;
   let rows;
-  if (q) {
+  if (byLocation) {
+    rows = db
+      .prepare(
+        `SELECT ${cols}, ${DIST_KM} AS distance_km
+         FROM stores s
+         WHERE s.is_public = 1 AND s.directory = 1 AND s.lat IS NOT NULL AND s.lng IS NOT NULL
+         ORDER BY distance_km LIMIT 100`
+      )
+      .all(lat, lat, lng); // the formula reads: centre lat, centre lat, centre lng
+    rows = rows.filter((r) => r.distance_km <= radius);
+  } else if (q) {
     const like = `%${q}%`;
     rows = db
       .prepare(
-        `SELECT s.id, s.name, s.slug, s.address, s.description, s.logo_url,
-           (SELECT COUNT(*) FROM floors f WHERE f.store_id = s.id) AS floor_count,
-           COALESCE((SELECT json_extract(value, '$.products') FROM app_settings WHERE key = 'seed:catalog:' || s.slug),
-                    (SELECT COUNT(*) FROM products p WHERE p.store_id = s.id)) AS product_count
-         FROM stores s
+        `SELECT ${cols} FROM stores s
          WHERE s.is_public = 1 AND (s.name LIKE ? OR s.address LIKE ? OR s.description LIKE ?)
          ORDER BY s.name COLLATE NOCASE LIMIT 30`
       )
       .all(like, like, like);
   } else {
     rows = db
-      .prepare(
-        `SELECT s.id, s.name, s.slug, s.address, s.description, s.logo_url,
-           (SELECT COUNT(*) FROM floors f WHERE f.store_id = s.id) AS floor_count,
-           COALESCE((SELECT json_extract(value, '$.products') FROM app_settings WHERE key = 'seed:catalog:' || s.slug),
-                    (SELECT COUNT(*) FROM products p WHERE p.store_id = s.id)) AS product_count
-         FROM stores s WHERE s.is_public = 1 ORDER BY s.name COLLATE NOCASE LIMIT 30`
-      )
+      .prepare(`SELECT ${cols} FROM stores s WHERE s.is_public = 1 ORDER BY s.name COLLATE NOCASE LIMIT 30`)
       .all();
   }
   sendJson(res, 200, { stores: rows });
@@ -162,6 +186,7 @@ router.get('/stores/:slug/search', handler(async (req, res) => {
       )
       .all(store.id, like, like, like, like, `%${q}%`);
   }
+  recordSearch(store.id, { q, hits: results.length });
   sendJson(res, 200, { results });
 }));
 
@@ -244,3 +269,56 @@ router.get('/stores/:slug/products/:id', handler(async (req, res) => {
 }));
 
 export default router;
+
+// ---- search analytics beacon ----
+// Most stores search entirely in the browser (the payload holds their items),
+// so the server never sees those queries. The viewer reports each settled
+// search and each result click here; sendBeacon keeps it alive on unload.
+const beaconLimiter = rateLimit({ windowMs: 60_000, max: 120 });
+router.post('/stores/:slug/search/events', beaconLimiter, handler(async (req, res) => {
+  const slug = String(req.params.slug).slice(0, 120);
+  const store = db.prepare('SELECT id FROM stores WHERE slug = ? AND is_public = 1').get(slug);
+  if (!store) return sendJson(res, 404, { error: 'Store not found' });
+  const b = req.body;
+  if (!b || typeof b !== 'object') return badRequest(res, 'JSON body required');
+  const clicked = typeof b.clicked === 'string' ? b.clicked.slice(0, 80) : null;
+  const id = recordSearch(store.id, { q: b.q, hits: b.hits, clicked });
+  // 204 (no body) for sendBeacon; an empty query is a no-op 200
+  if (id) return res.status(204).end();
+  sendJson(res, 200, { ok: false });
+}));
+
+
+// ---- misplaced-item report (shopper side) ----
+// A signed-in shopper says an item is not where the map says. The abuse
+// layers live in fileReport (daily cap, one open report per item, Turnstile).
+// the per-IP flood guard; the per-user DAILY cap lives in fileReport. Tests
+// drive dozens of reports from one IP and need to exercise the daily cap
+// without hitting this one first
+const reportLimiter = rateLimit({ windowMs: 60_000, max: process.env.NODE_ENV === 'test' ? 1000 : 20 });
+router.post('/stores/:slug/reports', reportLimiter, requireAuth, handler(async (req, res) => {
+  const slug = String(req.params.slug).slice(0, 120);
+  const store = db.prepare('SELECT id FROM stores WHERE slug = ? AND is_public = 1').get(slug);
+  if (!store) return sendJson(res, 404, { error: 'Store not found' });
+  if (!req.body?.productId) return badRequest(res, 'productId is required');
+  const r = await fileReport(store, req.user, {
+    productId: req.body.productId,
+    note: req.body.note,
+    turnstileToken: req.body.turnstileToken,
+    remoteIp: req.ip,
+  });
+  if (r.error) return sendJson(res, r.status, { error: r.error });
+  sendJson(res, r.report.repeated ? 200 : 201, { report: r.report });
+}));
+
+// ---- the directory's place lookup ----
+// The browser types a place; the server asks the geocoder, so a self-host's
+// CSP never has to let the shopper's browser talk to a third party.
+const geocodeLimiter = rateLimit({ windowMs: 60_000, max: 30 });
+router.get('/geocode', geocodeLimiter, handler(async (req, res) => {
+  const q = String(req.query.q || '').trim().slice(0, 120);
+  if (q.length < 2) return badRequest(res, 'Enter a place to search');
+  const hit = await geocode(q);
+  if (!hit) return sendJson(res, 404, { error: 'Could not find that place' });
+  sendJson(res, 200, hit);
+}));

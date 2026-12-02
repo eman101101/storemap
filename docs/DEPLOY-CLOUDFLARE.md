@@ -152,6 +152,32 @@ need no login. Set vars `ACCESS_TEAM_DOMAIN` = `yourteam.cloudflareaccess.com`
 and `ACCESS_AUD` = the app's AUD tag. Full walkthrough in
 [worker/README.md](../worker/README.md).
 
+## 4a · Optional extras
+
+**Cloudflare Turnstile** — the bot check on shopper-filed item reports. Without
+it reports need a signed-in account only (fine for a private instance). To
+turn it on: dashboard → Turnstile → Add site (your domain) → copy the **site
+key** and the **secret key**, then `npx wrangler secret put TURNSTILE_SECRET_KEY`
+and add `TURNSTILE_SITE_KEY` as a plain var (it is public — the browser widget
+needs it).
+
+**Shopify sync** — each store connects itself in the editor (**Store →
+Shopify**): shop domain, a custom app's Admin API access token and its client
+secret. Nothing to set here except, optionally, `npx wrangler secret put
+CREDENTIALS_KEY` (32 random bytes, base64) — the key that seals stored tokens.
+When unset the Worker generates one and keeps it in D1, which is all a single
+deployment needs. The hourly re-sync is already in `wrangler.jsonc`
+(`triggers.crons`) and runs only for stores that are connected.
+
+In Shopify admin, the webhook subscription for a connected store should point
+at `https://<your-host>/api/webhooks/shopify` for the topics `orders/create`
+and `inventory_levels/update`.
+
+**Store directory** — owners list a store themselves: **Store → Appear in the
+directory** issues a token they publish on their own website (a meta tag or a
+DNS TXT record); the Worker fetches the site and verifies it. No operator
+action.
+
 ## 5 · Custom domain + free rate limiting (recommended at launch)
 
 1. Add the domain's DNS zone to Cloudflare (free plan is fine).
@@ -200,6 +226,10 @@ dashboard **👥 Team** button; export a QR from a store card.
   have their own usage tabs. Set a billing notification as an alarm bell.
 - **Updates**: pushes to `main` redeploy automatically if the button set up
   Workers Builds; otherwise `npx wrangler deploy`.
+- **Cron**: one trigger, `0 * * * *` — re-syncs Shopify-connected stores. It
+  costs nothing when none are connected (one D1 read). Migrations 019–023
+  (analytics, item reports, directory, store kind, Shopify) apply on the first
+  request after a deploy.
 
 ## 8 · Prod vs testing — one site is enough
 

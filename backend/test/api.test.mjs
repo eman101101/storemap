@@ -916,20 +916,24 @@ const hankoTest = await (async () => {
   }).listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
+  const host = new URL(origin).hostname;
   test.after(() => new Promise((resolve) => server.close(resolve)));
-  const mint = ({ sub = 'hanko-user-1', emailAddr = 'hanko@example.com', verified = true, audience, issuer = origin, exp, username = 'hank' } = {}) => {
+  // mints tokens in the shape real Hanko Cloud tokens have: aud is the bare
+  // WebAuthn RP ID (the hostname) and there is no iss unless one is passed
+  const mint = ({ sub = 'hanko-user-1', emailAddr = 'hanko@example.com', verified = true, audience, issuer, exp, username = 'hank' } = {}) => {
     const now = Math.floor(Date.now() / 1000);
     const header = b64(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: 'test-kid-1' }));
-    const payload = b64(JSON.stringify({
-      iss: issuer,
-      aud: audience || [origin],
+    const payloadObj = {
+      aud: audience || [host],
       sub,
       email: { address: emailAddr, is_primary: true, is_verified: verified },
       username,
       session_id: 'sess-1',
       iat: now,
       exp: exp ?? now + 3600,
-    }));
+    };
+    if (issuer !== undefined) payloadObj.iss = issuer;
+    const payload = b64(JSON.stringify(payloadObj));
     const sig = crypto.sign('RSA-SHA256', Buffer.from(`${header}.${payload}`), privateKey);
     return `${header}.${payload}.${b64(sig)}`;
   };
@@ -973,6 +977,13 @@ test('Hanko sign-in: verified token → app session', async () => {
   const again = await call('/api/auth/hanko', { method: 'POST', headers: { Cookie: `hanko=${mint()}` } });
   assert.equal(again.status, 200);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM users WHERE email = ?').get('hanko@example.com').n, 1);
+
+  // a tenant with a session issuer configured puts iss in the token — accepted
+  const withIss = await call('/api/auth/hanko', { method: 'POST', body: { token: mint({ sub: 'hanko-user-3', emailAddr: 'withiss@example.com', issuer: origin }) } });
+  assert.equal(withIss.status, 200);
+  // a tenant with Session.Audience configured gets the full App URL in aud — accepted
+  const fullAud = await call('/api/auth/hanko', { method: 'POST', body: { token: mint({ sub: 'hanko-user-4', emailAddr: 'fullaud@example.com', audience: [origin] }) } });
+  assert.equal(fullAud.status, 200);
 
   // a token may also travel in the body (widget configured for sessionStorage)
   const bodyToken = await call('/api/auth/hanko', { method: 'POST', body: { token: mint({ sub: 'hanko-user-2', emailAddr: 'body@example.com' }) } });

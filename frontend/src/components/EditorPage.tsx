@@ -1,6 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import QRCode from 'qrcode';
+import { ListBuilder } from './ListBuilder';
+import { t as tv, vocabFor, STORE_KINDS, type Vocab, type StoreKind } from '../lib/vocab';
+import { AnalyticsPanel } from './AnalyticsPanel';
+import { ReportsPanel } from './ReportsPanel';
+import { DirectorySection } from './DirectorySection';
+import { ShopifyPanel } from './ShopifyPanel';
 import { api } from '../api';
 import { LocalSession, type EditorApi } from '../localStore';
 import MapCanvas, { TOOL_DEF, TYPE_COLOR, type EditorTool } from './MapCanvas';
@@ -45,6 +51,27 @@ const TOOLS: { id: EditorTool; label: string; icon: string; group?: string }[] =
   { id: 'product', label: 'Add item group', icon: '🧺', group: 'point' },
 ];
 
+/** The tool rail in this store's words: a warehouse draws racks in rows, a
+ *  library stacks. The tool ids never change — only the labels do. */
+function toolsFor(store: { kind?: string } | null): typeof TOOLS {
+  const v: Vocab = vocabFor(store?.kind);
+  return TOOLS.map((tool) => {
+    if (tool.id === 'shelf') return { ...tool, label: v.shelf };
+    if (tool.id === 'aisle') return { ...tool, label: `${v.aisle} / Zone` };
+    if (tool.id === 'product') return { ...tool, label: `Add ${v.item} group` };
+    return tool;
+  });
+}
+function toolHintsFor(store: { kind?: string } | null): typeof TOOL_HINTS {
+  const v: Vocab = vocabFor(store?.kind);
+  return {
+    ...TOOL_HINTS,
+    shelf: `Drag to draw a ${v.shelf.toLowerCase()} rectangle (or click for a default size)`,
+    aisle: `Drag to draw a ${v.aisle.toLowerCase()} / zone rectangle (click for a default size) · label it in the panel`,
+    product: `Click a ${v.shelf.toLowerCase()} to add a ${v.item} group to it · switch to Single for one item · Esc cancels`,
+  };
+}
+
 const TOOL_HINTS: Partial<Record<EditorTool, string>> = {
   select: 'Drag to move · drag handles to resize/rotate · arrow keys nudge · drag empty space to pan',
   shelf: 'Drag to draw a shelf rectangle (or click for a default size)',
@@ -86,7 +113,7 @@ export function blankShelfTemplate(floorId: string, W: number, H: number, zBase:
   return els;
 }
 
-type SideTab = 'map' | 'products' | 'store' | 'history';
+type SideTab = 'map' | 'products' | 'store' | 'history' | 'analytics' | 'reports';
 type SaveState = 'saved' | 'saving' | 'dirty' | 'error';
 /** Undo/redo stacks are capped — an editing session can't grow them forever. */
 const HISTORY_CAP = 100;
@@ -118,6 +145,9 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
   const [fitSignal, setFitSignal] = useState(0);
   const [zoomCmd, setZoomCmd] = useState({ k: 1, seq: 0 });
   const [sideTab, setSideTab] = useState<SideTab>('map');
+  // "Add as item" from the Analytics tab hands a name to the product form; the
+  // counter makes a repeated click on the same query re-open the form
+  const [newProductName, setNewProductName] = useState<{ name: string; n: number } | null>(null);
   const [pickFilter, setPickFilter] = useState<'all' | 'products'>('all');
   // the side panel is a pull-out drawer over the map (desktop); remembered per device
   const [sideOpen, setSideOpen] = useState(() => {
@@ -1653,13 +1683,13 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
           {/* editing tools as a left icon rail: add-tools, delete, pick filter.
               In 3D only selection works — placement tools are 2D and hide. */}
           <div className="tool-rail" role="toolbar" aria-label="Map editing tools">
-            {TOOLS.filter((t) => (!view3d || t.id === 'select') && (canMap || t.id === 'select')).map((t) => (
+            {toolsFor(store).filter((t) => (!view3d || t.id === 'select') && (canMap || t.id === 'select')).map((t) => (
               <button
                 key={t.id}
                 className={`tool-btn ${tool === t.id ? 'active' : ''}`}
                 onClick={() => { setTool(t.id); setSelectedId(t.id === 'select' ? selectedId : null); }}
-                aria-label={t.id === 'product' ? 'Add item group — click a shelf to add it, or switch to Single for one item' : t.label}
-                data-tip={t.id === 'product' ? 'Add item group (toggle Group/Single next to 2D/3D)' : t.label}
+                aria-label={t.id === 'product' ? `Add ${tv(store, 'item')} group — click a ${tv(store, 'shelf').toLowerCase()} to add it, or switch to Single for one item` : t.label}
+                data-tip={t.id === 'product' ? `Add ${tv(store, 'item')} group (toggle Group/Single next to 2D/3D)` : t.label}
               >
                 <RailIcon id={t.id} />
               </button>
@@ -2069,6 +2099,8 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
             <button className={`side-tab ${sideTab === 'map' ? 'active' : ''}`} onClick={() => setSideTab('map')}>Map</button>
             {canCatalog && <button className={`side-tab ${sideTab === 'products' ? 'active' : ''}`} onClick={() => setSideTab('products')}>Items</button>}
             {canSettings && <button className={`side-tab ${sideTab === 'store' ? 'active' : ''}`} onClick={() => setSideTab('store')}>Store</button>}
+            {canSettings && <button className={`side-tab ${sideTab === 'analytics' ? 'active' : ''}`} onClick={() => setSideTab('analytics')}>Analytics</button>}
+            {canSettings && <button className={`side-tab ${sideTab === 'reports' ? 'active' : ''}`} onClick={() => setSideTab('reports')}>Reports</button>}
             <button className={`side-tab ${sideTab === 'history' ? 'active' : ''}`} onClick={() => setSideTab('history')}>History</button>
           </div>
           <div className="side-content">
@@ -2187,6 +2219,7 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
             {sideTab === 'products' && (
               <ProductsPanel
                 storeId={store.id}
+                newProductName={newProductName}
                 entitlements={store.entitlements ?? { productImages: false }}
                 products={products}
                 categories={categories}
@@ -2231,10 +2264,20 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
                 }}
               />
             ))}
+            {sideTab === 'reports' && (
+              <ReportsPanel storeId={store.id} onShowProduct={(id) => { setSideTab('map'); selectPin(id); }} />
+            )}
+            {sideTab === 'analytics' && (
+              <AnalyticsPanel
+                storeId={store.id}
+                onAddProduct={(name) => { setNewProductName((prev) => ({ name, n: (prev?.n ?? 0) + 1 })); setSideTab('products'); }}
+              />
+            )}
             {sideTab === 'store' && (
               <StorePanel
                 store={store}
                 productCount={products.length}
+                products={products}
                 tryMode={tryMode}
                 onUpdated={(s) => setStore(s)}
                 onDeleted={() => navigate('/dashboard')}
@@ -3341,9 +3384,11 @@ function ElementOutline({
 
 function ProductsPanel({
   storeId, entitlements, products, categories, locations, onData, placingId, onStartPlacing, flashId, onQueueMany, groupFilter, onClearGroup,
-  groupOfProduct, onSelectProduct,
+  groupOfProduct, onSelectProduct, newProductName,
 }: {
   storeId: string;
+  /** when set (from the Analytics tab), the add form opens with this name */
+  newProductName?: { name: string; n: number } | null;
   entitlements: { productImages: boolean };
   products: Product[];
   categories: Category[];
@@ -3365,6 +3410,14 @@ function ProductsPanel({
   const api = useEditorApi();
   const [q, setQ] = useState('');
   const [editing, setEditing] = useState<Product | 'new' | null>(null);
+  // a name handed over from "Add as item" opens the form once, pre-filled
+  const initialNameRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (newProductName) {
+      initialNameRef.current = newProductName.name;
+      setEditing('new');
+    }
+  }, [newProductName]); // the counter re-fires the effect for a repeated name
   const [newCat, setNewCat] = useState('');
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const flashRef = useRef<HTMLDivElement | null>(null);
@@ -3605,8 +3658,10 @@ function ProductsPanel({
           entitlements={entitlements}
           categories={categories}
           product={editing === 'new' ? null : editing}
-          onClose={() => setEditing(null)}
+          initialName={editing === 'new' ? initialNameRef.current : undefined}
+          onClose={() => { initialNameRef.current = undefined; setEditing(null); }}
           onSaved={(p) => {
+            initialNameRef.current = undefined;
             onData({
               products: editing === 'new' ? [...products, p] : products.map((x) => (x.id === p.id ? p : x)),
             });
@@ -3619,11 +3674,13 @@ function ProductsPanel({
 }
 
 function ProductModal({
-  storeId, categories, product, onClose, onSaved, entitlements, autoPlace, onCategoryAdded,
+  storeId, categories, product, onClose, onSaved, entitlements, autoPlace, onCategoryAdded, initialName,
 }: {
   storeId: string;
   categories: Category[];
   product: Product | null;
+  /** a name to start the form with — e.g. a search that found nothing */
+  initialName?: string;
   onClose: () => void;
   onSaved: (p: Product, placed?: ProductLocation) => void;
   entitlements?: { productImages: boolean };
@@ -3633,7 +3690,7 @@ function ProductModal({
   onCategoryAdded?: (c: Category) => void;
 }) {
   const api = useEditorApi();
-  const [name, setName] = useState(product?.name ?? '');
+  const [name, setName] = useState(product?.name ?? initialName ?? '');
   const [brand, setBrand] = useState(product?.brand ?? '');
   const [sku, setSku] = useState(product?.sku ?? '');
   const [price, setPrice] = useState(product?.price != null ? String(product.price) : '');
@@ -3931,12 +3988,13 @@ function ProductModal({
 /* ---------------- Store panel ---------------- */
 
 function StorePanel({
-  store, productCount, onUpdated, onDeleted, tryMode = false,
-}: { store: Store; productCount: number; onUpdated: (s: Store) => void; onDeleted: () => void; tryMode?: boolean }) {
+  store, productCount, products, onUpdated, onDeleted, tryMode = false,
+}: { store: Store; productCount: number; products: Product[]; onUpdated: (s: Store) => void; onDeleted: () => void; tryMode?: boolean }) {
   const api = useEditorApi();
   const [form, setForm] = useState({
     name: store.name, address: store.address, description: store.description,
     phone: store.phone, website: store.website, hours: store.hours,
+    kind: (store.kind || 'store') as StoreKind,
   });
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -3944,7 +4002,7 @@ function StorePanel({
   // QR encodes the server-canonical public url — never window.location,
   // so an embedding host can't hijack the code to its own domain.
   const publicUrl = store.shareUrl || `${window.location.origin}/s/${store.slug}`;
-  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
     setForm({ ...form, [k]: e.target.value });
 
   useEffect(() => {
@@ -3985,6 +4043,13 @@ function StorePanel({
         <Field label="Website"><input className="input" value={form.website} onChange={set('website')} /></Field>
         <Field label="Description">
           <textarea className="textarea" rows={3} value={form.description} onChange={set('description')} />
+        </Field>
+        <Field label="What kind of place?">
+          <select className="select" value={form.kind} onChange={set('kind')} aria-label="Kind of place">
+            {STORE_KINDS.map((k) => (
+              <option key={k.id} value={k.id}>{k.label} — {k.blurb}</option>
+            ))}
+          </select>
         </Field>
         <div className="stack">
           <label className="btn">
@@ -4040,6 +4105,12 @@ function StorePanel({
           </button>
         </div>
       )}
+
+      {!tryMode && <DirectorySection store={store} onUpdated={onUpdated} />}
+
+      {!tryMode && <ShopifyPanel storeId={store.id} />}
+
+      <ListBuilder store={store} products={products} tryMode={tryMode} />
     </div>
   );
 }

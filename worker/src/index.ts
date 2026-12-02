@@ -19,6 +19,10 @@ import publicRoutes from './routes/public';
 import uploadRoutes from './routes/uploads';
 import stockRoutes from './routes/stock';
 import { csv, v1 } from './routes/data';
+import { features, reportStatus } from './routes/features';
+import { webhooks } from './routes/webhooks';
+import { connectedStoreIds, syncStore } from './shopify';
+import { run } from './db';
 import memberRoutes from './routes/members';
 import { sitemap, robots, serveSpa } from './seo';
 
@@ -61,7 +65,8 @@ app.use('*', async (c, next) => {
   c.header('X-Content-Type-Options', 'nosniff');
   c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
   c.header('X-Frame-Options', 'DENY');
-  c.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  // geolocation=(self): "maps in your area" asks the shopper where they are
+  c.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=(self)');
   // API responses are dynamic — but keep a handler's own Cache-Control
   // (edge-cached public payloads set `public, s-maxage`), only defaulting
   // to no-store when none was set.
@@ -80,9 +85,12 @@ app.route('/api/auth', authRoutes);
 app.route('/api/stores', storeRoutes);
 app.route('/api/stores', stockRoutes);
 app.route('/api/stores', csv);
+app.route('/api/stores', features);
+app.route('/api', reportStatus); // PATCH /api/reports/:id
 app.route('/api/floors', floorRoutes);
 app.route('/api/public', publicRoutes);
 app.route('/api/v1', v1);
+app.route('/api/webhooks', webhooks);
 app.route('/api', catalogRoutes);
 app.route('/api', memberRoutes); // members + invitations
 app.route('/api/uploads', uploadRoutes);
@@ -116,7 +124,28 @@ app.get('/s/*', (c) => serveSpa(c));
 /* ---- Login provider availability for the SPA shell (cheap, cached per isolate) ---- */
 app.get('/api/boot/providers', (c) => json(c, 200, providersConfigured(c.get('config'))));
 
+/** Hourly: re-sync every store connected to Shopify. One store failing
+ *  must not stop the others; each failure lands on that store's row. */
+async function syncAllConnected(env: Env): Promise<void> {
+  const ids = await connectedStoreIds(env);
+  for (const id of ids) {
+    try {
+      await syncStore(env, id);
+    } catch (err) {
+      await run(env, "UPDATE integrations SET last_error = ? WHERE store_id = ? AND provider = 'shopify'", String((err as Error).message).slice(0, 500), id).catch(() => {});
+    }
+  }
+}
+
 export default {
+  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    // the same first-boot bootstrap a request gets (migrations, secret)
+    const origin = env.PUBLIC_BASE_URL || 'https://cron.internal';
+    const cfg = makeConfig(env, origin);
+    cfg.sessionSecret = await bootstrap(env, cfg.selfHosted, () => {});
+    if (controller.cron === '0 * * * *' || controller.cron === '* * * * *') await syncAllConnected(env);
+  },
+
   async fetch(request: Request, env: Env, ctx: unknown): Promise<Response> {
     // /s/:slug pages and SEO paths run through the worker (run_worker_first in
     // wrangler.jsonc); everything else is served straight from the asset CDN.

@@ -8,6 +8,7 @@ import { toB64Url, utf8 } from '../src/util';
  */
 const TENANT = 'https://12345678-abcd.hanko.io';
 const APP_URL = 'https://storemap.example.com';
+const APP_HOST = new URL(APP_URL).hostname;
 
 async function makeHankoFixture() {
   const pair = (await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, [
@@ -27,13 +28,14 @@ async function makeHankoFixture() {
   return { jwks, mint, pair };
 }
 
+// the shape real Hanko Cloud tokens have: aud is the bare WebAuthn RP ID and
+// there is no iss (unless the tenant configures a session issuer)
 const baseClaims = {
   amr: ['passkey'],
-  aud: [APP_URL],
+  aud: [APP_HOST],
   email: { address: 'Owner@Example.com', is_primary: true, is_verified: true },
   exp: Math.floor(Date.now() / 1000) + 3600,
   iat: Math.floor(Date.now() / 1000),
-  iss: TENANT,
   session_id: '140f3967-ab87-4caa-80bd-603ac59c545f',
   sub: '9930ac89-1584-488c-bd63-1607f03ab1e8',
   username: 'johndoe',
@@ -59,7 +61,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const opts = { jwksUrl: `${TENANT}/.well-known/jwks.json`, issuer: TENANT, audience: APP_URL };
+// the options the /api/auth/hanko route passes: audience accepts the App URL
+// or its bare host (Hanko's default aud is the WebAuthn RP ID) and iss is
+// optional — Hanko Cloud omits it unless the tenant configures one
+const opts = {
+  jwksUrl: `${TENANT}/.well-known/jwks.json`,
+  issuer: [TENANT, new URL(TENANT).hostname],
+  audience: [APP_URL, APP_HOST],
+  issuerOptional: true,
+};
 
 describe('Hanko session token verification (RS256, array aud, nested email)', () => {
   it('verifies a well-formed Hanko token and returns its claims', async () => {
@@ -70,7 +80,7 @@ describe('Hanko session token verification (RS256, array aud, nested email)', ()
     expect(claims.sub).toBe(baseClaims.sub);
     expect(claims.email.address).toBe('Owner@Example.com');
     expect(claims.email.is_verified).toBe(true);
-    expect(claims.aud).toEqual([APP_URL]);
+    expect(claims.aud).toEqual([APP_HOST]);
   });
 
   it('rejects a token signed by a key the JWKS never published', async () => {
@@ -91,6 +101,9 @@ describe('Hanko session token verification (RS256, array aud, nested email)', ()
     // OIDC allows aud as a string or an array — a matching string is accepted too
     const asString = await verifyOidcToken(await mint({ ...baseClaims, aud: APP_URL }), opts);
     expect(asString.sub).toBe(baseClaims.sub);
+    // a tenant with a session issuer configured gets iss in the token — accepted
+    const withIss = await verifyOidcToken(await mint({ ...baseClaims, iss: TENANT }), opts);
+    expect(withIss.sub).toBe(baseClaims.sub);
   });
 
   it('rejects an expired token and an unexpected alg', async () => {

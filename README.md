@@ -25,6 +25,15 @@ with **Hanko** (passkeys, email passcodes, or social sign-in).
 
 **For shoppers** — no account needed
 - Public map page per store: `/s/<slug>` (link or printed QR code)
+- **Shop a list** — `/s/<slug>?list=<item>,<item>,…` opens the map with a whole
+  list routed as one trip (nearest-first, numbered stops). Paste a list in the
+  trip panel, or the owner builds a link + QR from picked items. Bring a list
+  from anywhere — an order confirmation, a receipt, a note.
+- **Find a store near you** — `/stores` lists verified stores within a radius of
+  your location or a typed place. A store only appears once it has proved it
+  owns its website (a meta tag or DNS record on its own domain).
+- **Report an item out of place** — signed-in shoppers can flag an item that is
+  not where the map says; the store's team sees it and resolves it.
 - **Full-screen immersive 3D** — the map fills the browser window behind a single
   floating search box (no menus, no panels); drag to orbit, scroll/pinch to zoom.
 - Instant product search (name, brand, SKU, barcode, category) in the floating
@@ -58,6 +67,17 @@ with **Hanko** (passkeys, email passcodes, or social sign-in).
   camera sideways; fully responsive
 
 **For store owners & their teams** — Hanko sign-in
+- **Search analytics** — what shoppers looked for, what they found, and the
+  "searched for, not in the store" list (one click adds the item). A day-by-day
+  chart and a click-through rate, per store.
+- **Item reports** — shoppers' out-of-place reports, with the item, the
+  shopper's note, and Resolve / Dismiss / Show on map.
+- **Any kind of building** — a map can be a store, warehouse, library, office,
+  pharmacy or general facility. The words follow (racks in rows, stacks in
+  aisles), and each kind starts from a template of its typical fixtures.
+- **Shopify sync** — pull a Shopify catalogue in by SKU and keep stock in step:
+  an order on Shopify takes the item off the count. Hourly re-sync, and
+  webhook events as they happen. Credentials are sealed at rest.
 - **Store organization** — invite employees by email with scoped roles:
   *Editor* (everything but billing/deletion), *Layout* (draw the map; catalog
   read-only), *Stock* (adjust stock, edit products — maps stay read-only),
@@ -252,6 +272,12 @@ Copy [.env.example](.env.example) and set at minimum:
 Passkeys and email passcodes work with no further setup. To offer Google / GitHub /
 Microsoft sign-in too, add them as providers *inside* the Hanko console — no change here.
 
+Optional, instance-wide (see `.env.example`): `TURNSTILE_SITE_KEY` /
+`TURNSTILE_SECRET_KEY` (the bot check on item reports — without them reports
+need a signed-in account only), `CREDENTIALS_KEY` (seals stored Shopify tokens;
+generated for you when unset) and `SHOPIFY_SYNC_CRON=true` (hourly Shopify
+re-sync on a Node self-host).
+
 ### 3. Run it
 
 **Docker (recommended):**
@@ -303,6 +329,15 @@ Railway specifics: [docs/HOSTING-RAILWAY.md](docs/HOSTING-RAILWAY.md).
 - Hanko sign-in: the widget's session JWT is verified server-side against the tenant's
   JWKS — RS256 signature, issuer (the tenant URL), audience (the App URL) and expiry —
   and only then exchanged for an app session. Unverified-email tokens are refused
+- Item reports need a signed-in account, are capped per reporter per day,
+  one open report per item per reporter, and — when Cloudflare Turnstile is
+  configured — a bot-check token verified server-side
+- Store-directory verification fetches an owner-supplied URL: http(s) only, the
+  host resolved first and refused if it is private/loopback/link-local, every
+  redirect hop re-checked, the body size-capped
+- Shopify webhooks are verified by an HMAC over the raw request body
+  (timing-safe); a re-serialised body can never verify. Access tokens are
+  sealed with AES-256-GCM before they are stored
 - Every nested resource is ownership-checked server-side
 - Parameterized SQL only; JSON body limit 2 MB; uploads limited to PNG/JPEG/WebP ≤ 10 MB
   with magic-byte validation; login endpoints rate-limited; standard hardening headers
@@ -345,7 +380,12 @@ docs/IMPROVEMENTS.md  the prioritized improvement backlog — review of every pa
 | Stores | `GET /api/stores/mine` · `POST /api/stores` · `PATCH/DELETE /api/stores/:id` · `GET /api/stores/:id/full` |
 | Floors & map | `POST /api/stores/:id/floors` · `PATCH/DELETE /api/floors/:id` · `PUT /api/floors/:id/elements` (bulk autosave) · `GET /api/floors/:id/snapshots[/:id]` (autosave history) |
 | Catalog | `POST /api/stores/:id/{categories,products}` · `PATCH/DELETE /api/{categories,products}/:id` · `POST /api/products/:id/locations` · `DELETE /api/locations/:id` |
-| Public | `GET /api/public/stores?q=` · `GET /api/public/stores/:slug` · `GET /api/public/stores/:slug/search?q=` |
+| Public | `GET /api/public/stores?q=` or `?lat=&lng=&radius=` · `GET /api/public/geocode?q=` · `GET /api/public/stores/:slug` · `GET /api/public/stores/:slug/search?q=` · `POST /api/public/stores/:slug/search/events` (analytics beacon) · `POST /api/public/stores/:slug/reports` (signed in) |
+| Analytics (owner) | `GET /api/stores/:id/analytics/search?days=` |
+| Item reports (owner) | `GET /api/stores/:id/reports` · `PATCH /api/reports/:id` |
+| Directory (owner) | `POST /api/stores/:id/verify/token` · `POST /api/stores/:id/verify` · `DELETE /api/stores/:id/directory` |
+| Shopify (owner) | `GET/POST/DELETE /api/stores/:id/integrations/shopify` · `POST /api/stores/:id/integrations/shopify/sync` |
+| Shopify (webhook) | `POST /api/webhooks/shopify` — HMAC-verified |
 | Media | `POST /api/uploads` (raw image bytes) · served at `/uploads/*` |
 | Demo photos | `GET /media/<file>` — the example maps' product photos, kept in the database |
 | Stock (owner) | `GET /api/stores/:id/stock` · `POST /api/stores/:id/stock/{adjust,set}` · `GET/POST /api/stores/:id/keys` · `DELETE /api/stores/keys/:keyId` |

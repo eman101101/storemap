@@ -12,6 +12,9 @@ export interface Env {
   DEMO_LOGIN_EMAIL?: string;
   HANKO_API_URL?: string;
   HANKO_APP_URL?: string;
+  TURNSTILE_SITE_KEY?: string;
+  TURNSTILE_SECRET_KEY?: string;
+  CREDENTIALS_KEY?: string;
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;
   R2_DAILY_BUDGET?: string;
@@ -31,6 +34,8 @@ export interface Config {
   // widget. apiUrl is the tenant URL from the Hanko console; appUrl is the
   // "App URL" registered there — it is the token's audience.
   hanko: { apiUrl: string; appUrl: string };
+  // the public half of Cloudflare Turnstile (the secret stays in env only)
+  turnstileSiteKey: string;
 }
 
 /** Shared Hono generics: every sub-app sees the same bindings + variables. */
@@ -58,6 +63,7 @@ export function makeConfig(env: Env, origin: string): Config {
       apiUrl: (env.HANKO_API_URL || '').replace(/\/+$/, ''),
       appUrl: (env.HANKO_APP_URL || env.PUBLIC_BASE_URL || origin).replace(/\/+$/, ''),
     },
+    turnstileSiteKey: env.TURNSTILE_SITE_KEY || '',
   };
 }
 
@@ -67,6 +73,8 @@ export function providersConfigured(config: Config) {
     // (the browser widget talks to it directly), so it travels to the client
     hanko: Boolean(config.hanko.apiUrl),
     hankoApiUrl: config.hanko.apiUrl,
+    // the public half of the Turnstile pair — an empty string means "no widget"
+    turnstileSiteKey: config.turnstileSiteKey,
     dev: config.devLogin,
   };
 }
