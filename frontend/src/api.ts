@@ -38,11 +38,35 @@ const json = (body: unknown) => JSON.stringify(body);
 
 export const api = {
   me: () => request<AuthInfo>('/api/auth/me'),
-  /** Pay-as-you-go photo storage — fill up by MB (like a fuel pump). */
-  addStorage: (mb: number) =>
-    request<{ photo_bytes_used: number; photo_bytes_quota: number; added: number }>('/api/auth/storage', {
+  /** Pay-as-you-go photo storage — fill up by MB (200 MB default pack).
+   *  When Stripe is configured this returns `{ checkout: true, url }` to
+   *  redirect to Stripe Checkout; self-hosts credit immediately. */
+  addStorage: (mb: number, returnPath?: string) =>
+    request<{
+      checkout?: boolean;
+      url?: string;
+      sessionId?: string;
+      mb?: number;
+      amount_cents?: number;
+      photo_bytes_used?: number;
+      photo_bytes_quota?: number;
+      added?: number;
+    }>('/api/auth/storage', {
       method: 'POST',
-      body: json({ mb }),
+      body: json({ mb, returnPath }),
+    }),
+  /** Confirm a completed Stripe Checkout Session on return to the app. */
+  confirmStorage: (sessionId: string) =>
+    request<{
+      ok: boolean;
+      alreadyCredited?: boolean;
+      mb: number;
+      added: number;
+      photo_bytes_used: number;
+      photo_bytes_quota: number;
+    }>('/api/auth/storage/confirm', {
+      method: 'POST',
+      body: json({ sessionId }),
     }),
   devLogin: (email: string, name?: string) =>
     request<{ user: unknown }>('/api/auth/dev-login', {
@@ -207,7 +231,9 @@ export const api = {
     request<{ ok: true }>(`/api/products/${id}`, { method: 'DELETE' }),
 
   // Locations
-  setProductLocation: (productId: string, body: { floor_id: string; x: number; y: number; locationId?: string; shelfId?: string; shelfLevel?: number; facingW?: number; pinW?: number; pinH?: number; groupOnly?: boolean; groupPin?: boolean }) =>
+  /** `imgRot` is the facing photo's quarter-turn on its planogram (0/90/180/270) —
+   *  not the pin's own `rot` on the map. */
+  setProductLocation: (productId: string, body: { floor_id: string; x: number; y: number; locationId?: string; shelfId?: string; shelfLevel?: number; facingW?: number; pinW?: number; pinH?: number; imgRot?: number; groupOnly?: boolean; groupPin?: boolean }) =>
     request<{ location: ProductLocation }>(`/api/products/${productId}/locations`, {
       method: 'POST',
       body: json(body),

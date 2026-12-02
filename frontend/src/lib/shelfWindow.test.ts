@@ -31,11 +31,14 @@ const win = (from: number, to: number, slots: ShelfWindowSlot[], u = (from + to)
 });
 
 describe('where on the shelf, in words', () => {
-  it('reads the level and place a facing records', () => {
-    expect(facingPlace(slot('a', 'p', 2, 0.25).location)).toEqual({ shelfId: 'shelf-1', level: 2, u: 0.25 });
-    expect(facingPlace({ meta: '{}' })).toEqual({ shelfId: null, level: null, u: null });
-    expect(facingPlace({ meta: 'not json' })).toEqual({ shelfId: null, level: null, u: null });
-    expect(facingPlace({})).toEqual({ shelfId: null, level: null, u: null });
+  it('reads the level, place and photo turn a facing records', () => {
+    expect(facingPlace(slot('a', 'p', 2, 0.25).location)).toEqual({ shelfId: 'shelf-1', level: 2, u: 0.25, rot: 0 });
+    expect(facingPlace({ meta: '{}' })).toEqual({ shelfId: null, level: null, u: null, rot: 0 });
+    expect(facingPlace({ meta: 'not json' })).toEqual({ shelfId: null, level: null, u: null, rot: 0 });
+    expect(facingPlace({})).toEqual({ shelfId: null, level: null, u: null, rot: 0 });
+    // a facing whose photo is turned a quarter (or an untidily stored angle)
+    expect(facingPlace({ meta: '{"imgRot": 90}' }).rot).toBe(90);
+    expect(facingPlace({ meta: '{"imgRot": 275}' }).rot).toBe(270);
   });
 
   it('names the three stretches of a shelf', () => {

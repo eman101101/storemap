@@ -4,13 +4,14 @@ import { groupDisplayName, locationFlags } from '../types';
 import {
   buildSceneBSP, buildSceneFaces, camFromEyeLook, fitCamera, pathSampler,
   renderScene, screenToWorldFloor, pickFixture, scaleColor, routeFaces, stockFaces as buildStockFaces, MODERN_THEME,
-  DIST_MIN, distMaxFor, shelfDetailForDist,
+  DIST_MIN, distMaxFor, shelfDetailForDist, pinchCameraDistance,
   type Camera3D, type Face, type MapTheme, type Pin3D, type PinHit, type AisleHit, type StockItem, type ShelfDetail,
 } from '../lib/render3d';
 import { snap, elementPoints, shelfAnchor, translateElement, type WorldPt } from '../lib/geometry';
 import { productPhoto } from '../lib/productPhoto';
 import { aisleContents, aisleIcon, shelfContents, AISLE_REACH_M, SHELF_TOL_M } from '../lib/aisleInfo';
 import { shelfBoardZs, shelfItemSize, shelfSideOf, shelfRunLength } from '../lib/shelfLayout';
+import { appPoint, elPoint, localRect, ROTATE_EVENT } from '../lib/screenRotation';
 
 export interface Pin {
   location: { id: string; x: number; y: number; product_id: string; meta?: string };
@@ -299,14 +300,18 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
   useEffect(() => {
     const el = canvasRef.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => {
-      const r = el.getBoundingClientRect();
+    const measure = () => {
+      const r = localRect(el);
       if (r.width && r.height) setSize({ w: r.width, h: r.height });
-    });
+    };
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
-    const r = el.getBoundingClientRect();
-    if (r.width && r.height) setSize({ w: r.width, h: r.height });
-    return () => ro.disconnect();
+    window.addEventListener(ROTATE_EVENT, measure);
+    measure();
+    return () => {
+      ro.disconnect();
+      window.removeEventListener(ROTATE_EVENT, measure);
+    };
   }, []);
 
   // A5: floor changes keep the shopper's angle and zoom — only re-aim the
@@ -625,10 +630,7 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
   /** Ray-pick the fixture under a screen pixel (nearest hit wins). */
   const fixtureAt = (px: number, py: number) => pickFixture(camRef.current, size.w, size.h, px, py, elements);
 
-  const screenPx = (e: { clientX: number; clientY: number }) => {
-    const rect = canvasRef.current!.getBoundingClientRect();
-    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
-  };
+  const screenPx = (e: { clientX: number; clientY: number }) => elPoint(canvasRef.current!, e);
 
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     try {
@@ -636,15 +638,16 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
     } catch {
       // synthetic/untracked pointer — capture is best-effort
     }
+    const pt = appPoint(e);
     // middle mouse: pan the camera target (preventDefault stops autoscroll via the matching mousedown guard)
     if (e.button === 1) {
       e.preventDefault();
-      midPan.current = { sx: e.clientX, sy: e.clientY, tx: cam.tx, ty: cam.ty, yaw: cam.yaw };
+      midPan.current = { sx: pt.x, sy: pt.y, tx: cam.tx, ty: cam.ty, yaw: cam.yaw };
       stopFlySignal();
       tweenSignal.current.cancelled = true;
       return;
     }
-    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    pointers.current.set(e.pointerId, { x: pt.x, y: pt.y });
     stopFlySignal();
     tweenSignal.current.cancelled = true;
     setHoverAisle(null);
@@ -669,7 +672,7 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
       // orbits. Select: Items hands clicks to the pins instead — fixtures
       // stop being grabbable/selectable.
       if (pickFilter === 'products') {
-        drag.current = { x: e.clientX, y: e.clientY, yaw: cam.yaw, pitch: cam.pitch, moved: false };
+        drag.current = { x: pt.x, y: pt.y, yaw: cam.yaw, pitch: cam.pitch, moved: false };
         return;
       }
       const px = screenPx(e);
@@ -698,18 +701,19 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
         }
       }
       if (onSelectElement && selectedId) onSelectElement(null);
-      drag.current = { x: e.clientX, y: e.clientY, yaw: cam.yaw, pitch: cam.pitch, moved: false };
+      drag.current = { x: pt.x, y: pt.y, yaw: cam.yaw, pitch: cam.pitch, moved: false };
       return;
     }
-    drag.current = { x: e.clientX, y: e.clientY, yaw: cam.yaw, pitch: cam.pitch, moved: false };
+    drag.current = { x: pt.x, y: pt.y, yaw: cam.yaw, pitch: cam.pitch, moved: false };
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const pt = appPoint(e);
     // middle-mouse pan runs regardless of pointer bookkeeping
     const mp = midPan.current;
     if (mp) {
-      const dxs = e.clientX - mp.sx;
-      const dys = e.clientY - mp.sy;
+      const dxs = pt.x - mp.sx;
+      const dys = pt.y - mp.sy;
       const k = camRef.current.dist * 0.0016;
       const rx = Math.cos(mp.yaw);
       const ry = -Math.sin(mp.yaw);
@@ -721,10 +725,9 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
     if (!pointers.current.has(e.pointerId)) {
       // hover (no buttons): aisle symbol tooltip in viewer, move-cursor in edit
       if (pointers.current.size === 0 && !drag.current && !elDrag.current && !flying) {
-        const rect = canvasRef.current?.getBoundingClientRect();
-        if (rect) {
-          const px = e.clientX - rect.left;
-          const py = e.clientY - rect.top;
+        const canvas = canvasRef.current;
+        if (canvas) {
+          const { x: px, y: py } = elPoint(canvas, e);
           let best: AisleHit | null = null;
           let bestD = 16;
           for (const hit of hitsRef.current.aisles) {
@@ -781,7 +784,7 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
       }
       return;
     }
-    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    pointers.current.set(e.pointerId, { x: pt.x, y: pt.y });
     if (pinch.current && pointers.current.size === 2) {
       // two fingers: pinch zooms, and the fingers' centroid pans the camera
       // target sideways/forwards (screen right → world right per yaw)
@@ -791,9 +794,7 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
       const cx = (pts[0].x + pts[1].x) / 2;
       const cy = (pts[0].y + pts[1].y) / 2;
       let next = { ...camRef.current };
-      if (p.dist > 0) {
-        next.dist = Math.min(distMax, Math.max(DIST_MIN, (p.startDist * d) / p.dist));
-      }
+      next.dist = pinchCameraDistance(p.startDist, p.dist, d, distMax);
       const dx = cx - p.cx;
       const dy = cy - p.cy;
       const k = next.dist * 0.0016; // metres per screen pixel, scales with zoom
@@ -832,8 +833,8 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
       }
       return;
     }
-    const dx = e.clientX - d.x;
-    const dy = e.clientY - d.y;
+    const dx = pt.x - d.x;
+    const dy = pt.y - d.y;
     if (Math.abs(dx) + Math.abs(dy) > 4) d.moved = true;
     setCam({
       ...camRef.current,
@@ -869,9 +870,7 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
     drag.current = null;
     if (!d || d.moved) return;
     // tap → nearest pin within 18 px, else a fixture (viewer: shelf layout)
-    const rect = canvasRef.current!.getBoundingClientRect();
-    const px = e.clientX - rect.left;
-    const py = e.clientY - rect.top;
+    const { x: px, y: py } = screenPx(e);
     let best: PinHit | null = null;
     let bestD = 18;
     for (const hit of hitsRef.current.pins) {

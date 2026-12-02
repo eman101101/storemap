@@ -7,6 +7,7 @@ import { first } from '../db';
 import { issueSession, clearSession, upsertUser, currentUser } from '../session';
 import { parseCookies } from '../cookies';
 import { json, rateLimit } from '../http';
+import { createStorageCheckout, creditStorageSession, fetchCheckoutSession, MB_BYTES } from '../stripe';
 
 const app = new Hono<AppEnv>();
 
@@ -115,22 +116,68 @@ app.get('/me', async (c) => {
   });
 });
 
-/** Pay-as-you-go photo storage — like filling up a car: pick an amount, it
- *  lands on the account. Charged by the SIZE of the images stored (MB used),
- *  tracked against the free quota (≈ 1000 photos at ~200 KB = 200 MB) at the
- *  underlying Cloudflare R2 cost ($0.015/GB·mo + ops). Billing itself is not
- *  wired (self-host reality); hosted installs hook their PSP here. */
-const MB = 1048576;
-
+/** Pay-as-you-go photo storage — like filling up a car: pick an amount (200 MB
+ *  packs by default), it lands on the account. Charged by the SIZE of the
+ *  images stored (MB used), tracked against the free quota (≈ 1000 photos at
+ *  ~200 KB = 200 MB) at a rate anchored near Cloudflare R2 ($0.015/GB·mo) and
+ *  Stripe's $0.50 minimum charge. When STRIPE_SECRET_KEY is configured this
+ *  opens a Stripe Checkout Session; self-hosts without Stripe keys top up free. */
 app.post('/storage', rateLimit({ windowMs: 60_000, max: 20 }), async (c) => {
   const u = await currentUser(c, c.env);
   if (!u) return json(c, 401, { error: 'Authentication required' });
-  const body = await c.req.json<{ mb?: number }>().catch(() => ({}) as { mb?: number });
+  const body = await c.req.json<{ mb?: number; returnPath?: string }>().catch(() => ({}) as { mb?: number; returnPath?: string });
   const mb = Math.round(Number(body?.mb ?? 0));
   if (!Number.isFinite(mb) || mb < 10 || mb > 10240) return json(c, 400, { error: 'Amount must be 10–10240 MB' });
-  await c.env.DB.prepare('UPDATE users SET photo_bytes_quota = photo_bytes_quota + ? WHERE id = ?').bind(mb * MB, u.id).run();
+  const cfg = c.get('config');
+  if (cfg.stripe.enabled) {
+    try {
+      const session = await createStorageCheckout(c.env, cfg, { user: u, mb, returnPath: body?.returnPath });
+      return json(c, 200, {
+        checkout: true,
+        url: session.url,
+        sessionId: session.id,
+        mb,
+        amount_cents: session.amount_cents,
+      });
+    } catch (err) {
+      return json(c, 502, { error: (err as Error).message || 'Stripe Checkout failed' });
+    }
+  }
+  await c.env.DB.prepare('UPDATE users SET photo_bytes_quota = photo_bytes_quota + ? WHERE id = ?').bind(mb * MB_BYTES, u.id).run();
   const row = await first(c.env, 'SELECT photo_bytes_used, photo_bytes_quota FROM users WHERE id = ?', u.id) as { photo_bytes_used?: number; photo_bytes_quota?: number } | null;
-  return json(c, 200, { photo_bytes_used: row?.photo_bytes_used ?? 0, photo_bytes_quota: row?.photo_bytes_quota ?? 0, added: mb * MB });
+  return json(c, 200, { photo_bytes_used: row?.photo_bytes_used ?? 0, photo_bytes_quota: row?.photo_bytes_quota ?? 0, added: mb * MB_BYTES });
+});
+
+app.post('/storage/confirm', rateLimit({ windowMs: 60_000, max: 20 }), async (c) => {
+  const u = await currentUser(c, c.env);
+  if (!u) return json(c, 401, { error: 'Authentication required' });
+  const cfg = c.get('config');
+  if (!cfg.stripe.enabled) return json(c, 400, { error: 'Stripe is not configured on this server' });
+  const body = await c.req.json<{ sessionId?: string }>().catch(() => ({}) as { sessionId?: string });
+  const sessionId = String(body?.sessionId || '').trim();
+  if (!sessionId) return json(c, 400, { error: 'sessionId is required' });
+  let session: Record<string, any>;
+  try {
+    session = await fetchCheckoutSession(c.env, sessionId);
+  } catch (err) {
+    return json(c, 400, { error: (err as Error).message || 'Could not verify Stripe session' });
+  }
+  const ownerId = String(session?.metadata?.user_id || session?.client_reference_id || '');
+  if (ownerId !== String(u.id)) {
+    return json(c, 403, { error: 'Checkout session belongs to another account' });
+  }
+  const result = await creditStorageSession(c.env, session);
+  if (!result.credited && !result.alreadyCredited) {
+    return json(c, 400, { error: result.reason === 'unpaid' ? 'Payment has not completed yet' : 'Could not apply storage top-up' });
+  }
+  return json(c, 200, {
+    ok: true,
+    alreadyCredited: Boolean(result.alreadyCredited),
+    mb: result.mb,
+    added: result.added,
+    photo_bytes_used: result.photo_bytes_used,
+    photo_bytes_quota: result.photo_bytes_quota,
+  });
 });
 
 app.post('/logout', (c) => {

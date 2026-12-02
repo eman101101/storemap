@@ -271,7 +271,7 @@ export class LocalSession implements EditorApi {
     return { elements };
   }
 
-  async setProductLocation(productId: string, body: { floor_id: string; x: number; y: number; locationId?: string; shelfId?: string; shelfLevel?: number; facingW?: number; pinW?: number; pinH?: number; groupOnly?: boolean; groupPin?: boolean }) {
+  async setProductLocation(productId: string, body: { floor_id: string; x: number; y: number; locationId?: string; shelfId?: string; shelfLevel?: number; facingW?: number; pinW?: number; pinH?: number; imgRot?: number; groupOnly?: boolean; groupPin?: boolean }) {
     // `locationId` MOVES that pin in place (meta merges, so planogram edits
     // survive plain re-pins). WITHOUT one a brand-new facing is inserted — a
     // product can hold several pins per floor, matching the server contract.
@@ -287,6 +287,9 @@ export class LocalSession implements EditorApi {
     if (body.facingW !== undefined) meta.w = body.facingW || undefined;
     if (body.pinW !== undefined) meta.pinW = body.pinW || undefined;
     if (body.pinH !== undefined) meta.pinH = body.pinH || undefined;
+    // the facing photo's quarter-turn — 0 is a real value (undo the turn), so
+    // it is written whenever it is sent
+    if (body.imgRot !== undefined) meta.imgRot = (((Math.round(body.imgRot / 90) * 90) % 360) + 360) % 360;
     // group-model flags: `true` stamps them, `false` clears them (undefined
     // drops the key when the meta is stringified)
     if (body.groupOnly !== undefined) meta.groupOnly = body.groupOnly || undefined;

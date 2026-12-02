@@ -15,6 +15,8 @@ import TryEditor from './components/TryEditor';
 import StockPage from './components/StockPage';
 import ViewerPage from './components/ViewerPage';
 import AccountMenu from './components/AccountMenu';
+import PricingModal from './components/PricingModal';
+import { RotateScreenButton } from './components/ui';
 
 export interface AuthCtx extends AuthInfo {
   loading: boolean;
@@ -82,6 +84,47 @@ export default function App() {
     }
     hadUser.current = signedIn;
   }, [auth.user, navigate]);
+
+  // Stripe Checkout return (?storage=success&session_id=... or ?storage=cancel):
+  // confirm the paid session idempotently, refresh the quota, strip the query
+  // params, and open PricingModal with the outcome.
+  const [storageModal, setStorageModal] = useState<{ open: boolean; notice?: string; error?: string }>({ open: false });
+  const confirmedRef = useRef<string | null>(null);
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const status = params.get('storage');
+    if (status !== 'success' && status !== 'cancel') return;
+    const sessionId = params.get('session_id') || '';
+    const cleanUrl = () => {
+      params.delete('storage');
+      params.delete('session_id');
+      const qs = params.toString();
+      navigate(location.pathname + (qs ? `?${qs}` : ''), { replace: true });
+    };
+    if (status === 'cancel') {
+      cleanUrl();
+      setStorageModal({ open: true, notice: 'Checkout cancelled — no charge was made.' });
+      return;
+    }
+    if (loading || !auth.user || !sessionId) return;
+    if (confirmedRef.current === sessionId) return;
+    confirmedRef.current = sessionId;
+    api
+      .confirmStorage(sessionId)
+      .then(async (r) => {
+        await refresh();
+        cleanUrl();
+        setStorageModal({ open: true, notice: `Added ${r.mb} MB of photo storage.` });
+      })
+      .catch((e) => {
+        cleanUrl();
+        setStorageModal({
+          open: true,
+          error: e instanceof Error ? e.message : 'Could not verify Stripe payment',
+        });
+      });
+  }, [location.pathname, location.search, loading, auth.user, navigate, refresh]);
+
   // the context value must be referentially stable, or every useAuth consumer
   // re-renders on each navigation
   const authValue = useMemo(() => ({ ...auth, loading, refresh }), [auth, loading, refresh]);
@@ -112,6 +155,13 @@ export default function App() {
           next={login.next}
           error={login.error}
         />
+        {storageModal.open && (
+          <PricingModal
+            onClose={() => setStorageModal({ open: false })}
+            initialNotice={storageModal.notice}
+            initialError={storageModal.error}
+          />
+        )}
       </ThemeProvider>
       </LoginModalContext.Provider>
     </AuthContext.Provider>
@@ -128,6 +178,7 @@ function TopNav() {
       </Link>
       <div className="spacer" />
       <Link to="/stores" className="topnav-link">Find a store</Link>
+      <RotateScreenButton className="topnav-rotate" />
       <AccountMenu />
     </nav>
   );

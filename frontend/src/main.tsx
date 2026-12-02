@@ -8,6 +8,9 @@ import App from './App';
 import 'allo-font';
 import '@fontsource-variable/inter';
 import './styles.css';
+import { initScreenRotation } from './lib/screenRotation';
+
+initScreenRotation();
 
 // PWA (INFRASTRUCTURE §11.1): offline shell + cached map payloads
 if ('serviceWorker' in navigator && import.meta.env.PROD) {

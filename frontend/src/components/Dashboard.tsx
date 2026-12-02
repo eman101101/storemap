@@ -194,7 +194,6 @@ function StoreCard({ store, onChanged, onQR, onTeam }: { store: StoreSummary; on
             ✎ Edit map
           </Link>
           <Link className="btn sm" to={`/dashboard/stores/${store.id}/stock`} title="Stock tracking">📦</Link>
-          <Link className="btn sm" to={`/s/${store.slug}`} target="_blank" title="Open the shopper view">↗</Link>
           <button
             className="btn sm ghost"
             title="Duplicate this store (as a draft)"
@@ -214,13 +213,6 @@ function StoreCard({ store, onChanged, onQR, onTeam }: { store: StoreSummary; on
             {copying ? '…' : '⧉'}
           </button>
           <button className="btn sm ghost" title="Team — employees & roles" onClick={onTeam}>👥</button>
-          <button
-            className="btn sm ghost"
-            title="Export a transfer file (map, catalog, images) — import it on another StoreMap instance"
-            onClick={() => api.exportStore(store.id, store.slug).catch((e) => window.alert(e instanceof Error ? e.message : 'Export failed'))}
-          >
-            ⬇
-          </button>
           <button className="btn sm ghost" onClick={() => setConfirming(true)} title="Delete this store">🗑</button>
         </div>
       </div>

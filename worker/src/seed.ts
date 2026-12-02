@@ -1694,24 +1694,26 @@ async function seedExample(env: Env, spec: Spec, ownerEmail: string, ownerName: 
   // not part of the layout, and go with it when it is rebuilt.
   const locRow = floorId ? await first(env, `SELECT COUNT(*) AS n FROM product_locations WHERE floor_id = ? AND ${OWNED_FACINGS}`, floorId) : null;
   const demoOwned = String(prior?.owner_id ?? '') === String(ownerId);
+  // From here on the slug is the demo's own: free, or held by its account. A
+  // store another account holds is theirs — its dimensions are not a "size
+  // change" to rebuild on, and an empty one is not the demo's to fill.
+  if (prior && !demoOwned) return;
   const laidOut = await first(env, 'SELECT value FROM app_settings WHERE key = ?', layoutKey(spec.slug));
   const layoutChanged = laidOut?.value !== String(layoutVersionOf(spec));
   const locDrift = Number(locRow?.n ?? 0) !== spec.locations.length;
   const sizeChanged = !!prior && (Math.abs(Number(prior.w) - spec.w) > 0.01 || Math.abs(Number(prior.h) - spec.h) > 0.01);
-  const stale = sizeChanged || (demoOwned && (locDrift || layoutChanged));
+  const stale = sizeChanged || locDrift || layoutChanged;
   if (shelves > 0 && !stale) {
     // present: keep it, but bring its photos up to date in place. Changed
     // photos used to trigger a rebuild — which threw away every product id
     // (and deep link to them) for the sake of a new url
-    if (demoOwned) {
-      const synced = await first(env, 'SELECT value FROM app_settings WHERE key = ?', photoSyncKey(spec.slug));
-      if (synced?.value !== (await photoFingerprint(spec))) {
-        const n = await repointPhotos(env, spec, storeId!, synced?.value === undefined);
-        if (n) console.log(`[boot] ${spec.name}: ${n} product photos updated in place`);
-      }
-      // …and its listing: a store seeded under an earlier name or description takes its spec's
-      await syncStoreListing(env, storeId!, spec);
+    const synced = await first(env, 'SELECT value FROM app_settings WHERE key = ?', photoSyncKey(spec.slug));
+    if (synced?.value !== (await photoFingerprint(spec))) {
+      const n = await repointPhotos(env, spec, storeId!, synced?.value === undefined);
+      if (n) console.log(`[boot] ${spec.name}: ${n} product photos updated in place`);
     }
+    // …and its listing: a store seeded under an earlier name or description takes its spec's
+    await syncStoreListing(env, storeId!, spec);
     return; // already present — idempotent
   }
   if (shelves > 0) {
@@ -1732,7 +1734,7 @@ async function seedExample(env: Env, spec: Spec, ownerEmail: string, ownerName: 
   const newStoreId = built.id;
   const newFloorId = built.floorId;
   // a rebuilt store keeps its row: its listing follows its spec (a first seed's was written whole)
-  if (prior && demoOwned) await syncStoreListing(env, newStoreId, spec);
+  if (prior) await syncStoreListing(env, newStoreId, spec);
 
   const elements: ElemRow[] = spec.elements.map((e, z) => [
     newId(), newFloorId, e.type, e.shape, JSON.stringify(e.geometry), e.label, e.color ?? '', e.meta ?? '{}', z + 1,
@@ -1795,8 +1797,9 @@ async function seedExample(env: Env, spec: Spec, ownerEmail: string, ownerName: 
 
 /** Seed the example stores (Walmart Example, Home Depot Example, Convenience Store
  *  Example). Retires demo maps from databases that already seeded older
- *  examples — slug deletions cascade; per-store idempotency keeps the boot
- *  check cheap. Safe to race. */
+ *  examples — slug deletions cascade, and only while a demo account still
+ *  owns the store; per-store idempotency keeps the boot check cheap. Safe to
+ *  race. */
 export async function seedDemoMaps(env: Env): Promise<void> {
   await ensureDemoOwner(env);
   for (const slug of [
@@ -1813,7 +1816,8 @@ export async function seedDemoMaps(env: Env): Promise<void> {
   await seedExample(env, walmartSpec(), 'walmart@storemap.demo', 'Walmart Demo');
   await seedExample(env, homeDepotSpec(), 'homedepot@storemap.demo', 'Home Depot Demo');
   await seedExample(env, cornerStoreSpec(), 'corner@storemap.demo', 'Corner Store Demo');
-  console.log('[boot] demo maps seeded (Walmart, Home Depot, Convenience Store examples)');
+  // nothing further to announce: each seed, rebuild and retirement has logged
+  // its own line, and a boot that found all three in place logs nothing
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
@@ -1828,10 +1832,17 @@ import photoMap from '../../backend/scripts/demo-photos.json';
 
 const PHOTOS = photoMap as Record<string, string>;
 
-/** Remove a demo store wholesale (slug-based) — used to retire old examples
- *  from databases that already seeded them. */
+/** Remove a demo store wholesale — used to retire old examples from databases
+ *  that already seeded them. Matched on the slug *and* a demo account as the
+ *  owner: a slug this seeder dropped may since have been taken by a customer's
+ *  own store (their "Harbor Warehouse"), which must survive the boot. */
 async function deleteDemoStore(env: Env, slug: string): Promise<void> {
-  const st = await first(env, 'SELECT id FROM stores WHERE slug = ?', slug);
+  const st = await first(
+    env,
+    `SELECT s.id AS id FROM stores s JOIN users u ON u.id = s.owner_id
+     WHERE s.slug = ? AND u.provider = 'dev' AND u.email LIKE '%@storemap.demo'`,
+    slug
+  );
   if (!st) return;
   await env.DB.batch([
     env.DB.prepare('DELETE FROM product_locations WHERE floor_id IN (SELECT id FROM floors WHERE store_id = ?)').bind(st.id),

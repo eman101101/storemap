@@ -59,6 +59,7 @@ Everything has a working default; no setup is required to try it:
 | `SESSION_SECRET` | *(unset → generated + stored in D1)* | auto-generated on first boot so sessions survive across isolates; override with `npx wrangler secret put SESSION_SECRET` for strict control |
 | `HANKO_API_URL` | *(unset)* | Hanko sign-in (passkeys, email passcodes, social) — the tenant URL from the Hanko console; the token audience is the App URL (= `PUBLIC_BASE_URL` or the request origin), override with `HANKO_APP_URL` |
 | `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` | *(unset)* | Cloudflare Turnstile on shopper-filed item reports; unset → reports need a signed-in account only (the secret as a secret, the site key as a plain var) |
+| `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` | *(unset)* | Stripe Checkout for pay-as-you-go 200 MB photo storage packs (`npx wrangler secret put`); unset → direct free top-ups. Optional plain var `STRIPE_STORAGE_CENTS_PER_200MB` (default `50` = $0.50, Stripe's minimum charge). Point webhook to `/api/webhooks/stripe`. |
 | `CREDENTIALS_KEY` | *(unset → generated in D1)* | seals Shopify access tokens at rest (32 bytes, base64); set it to share one key across deployments |
 | `ACCESS_TEAM_DOMAIN` | *(unset)* | Cloudflare Access sign-in — see below |
 | `ACCESS_AUD` | *(unset)* | the Access application's AUD tag (recommended) |

@@ -414,6 +414,30 @@ test('pin shelfId persists in meta and round-trips through every payload', async
   assert.equal(afterClear.body.locations[0].shelfId, null);
 });
 
+test('a pin can be as long as a shelf run (40 m) and carry a photo quarter-turn', async () => {
+  const cookie = await loginAs('price@example.com');
+  const { body } = await call('/api/stores', { method: 'POST', cookie, body: { name: 'Long Pin' } });
+  const storeId = body.store.id;
+  const floorId = (await call(`/api/stores/${storeId}/full`, { cookie })).body.floors[0].id;
+  const productId = (await call(`/api/stores/${storeId}/products`, { method: 'POST', cookie, body: { name: 'Long Thing' } })).body.product.id;
+  const loc = await call(`/api/products/${productId}/locations`, {
+    method: 'POST', cookie, body: { floor_id: floorId, x: 3, y: 4, pinW: 99, pinH: 0.3, imgRot: 95 },
+  });
+  assert.equal(loc.status, 201);
+  const meta = JSON.parse(loc.body.location.meta);
+  assert.equal(meta.pinW, 40, 'pin length caps at a shelf run');
+  assert.equal(meta.imgRot, 90, 'the quarter-turn snaps to 90°');
+  // a move without the turn keeps it; an explicit 0 undoes it
+  const moved = await call(`/api/products/${productId}/locations`, {
+    method: 'POST', cookie, body: { floor_id: floorId, locationId: loc.body.location.id, x: 5, y: 6 },
+  });
+  assert.equal(JSON.parse(moved.body.location.meta).imgRot, 90, 'the turn survives a plain drag');
+  const undone = await call(`/api/products/${productId}/locations`, {
+    method: 'POST', cookie, body: { floor_id: floorId, locationId: loc.body.location.id, x: 5, y: 6, imgRot: 0 },
+  });
+  assert.equal(JSON.parse(undone.body.location.meta).imgRot, 0, 'an explicit 0 undoes the turn');
+});
+
 test('price validation rejects negative values', async () => {
   const cookie = await loginAs('price@example.com');
   const { body } = await call('/api/stores', { method: 'POST', cookie, body: { name: 'Price Check' } });

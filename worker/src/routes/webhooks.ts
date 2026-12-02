@@ -5,6 +5,7 @@ import { Hono } from 'hono';
 import type { AppEnv, Env } from '../config';
 import { json } from '../http';
 import { webhookHmacValid, handleWebhook, storeIdForShop, credentialsFor } from '../shopify';
+import { verifyStripeSignature, handleStripeWebhookEvent } from '../stripe';
 
 export const webhooks = new Hono<AppEnv>();
 
@@ -37,5 +38,31 @@ webhooks.post('/shopify', async (c) => {
   } catch (err) {
     console.error('Shopify webhook failed:', (err as Error).message);
     return json(c, 200, { ok: false, error: 'Webhook could not be processed' });
+  }
+});
+
+/** Stripe webhooks: POST /api/webhooks/stripe. Authenticated by Stripe-Signature
+ *  HMAC-SHA256 over the raw body bytes. */
+webhooks.post('/stripe', async (c) => {
+  const env = c.env as Env;
+  const secret = env.STRIPE_WEBHOOK_SECRET || '';
+  if (!secret) return json(c, 503, { error: 'Stripe webhook secret is not configured' });
+
+  const raw = await c.req.arrayBuffer();
+  if (!(await verifyStripeSignature(raw, c.req.header('stripe-signature'), secret))) {
+    return json(c, 401, { error: 'Invalid Stripe signature' });
+  }
+  let event: Record<string, any>;
+  try {
+    event = JSON.parse(new TextDecoder().decode(raw)) as Record<string, any>;
+  } catch {
+    return json(c, 400, { error: 'Malformed body' });
+  }
+  try {
+    const result = await handleStripeWebhookEvent(env, event);
+    return json(c, 200, { ok: true, result });
+  } catch (err) {
+    console.error('Stripe webhook failed:', (err as Error).message);
+    return json(c, 500, { ok: false, error: 'Webhook could not be processed' });
   }
 });

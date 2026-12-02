@@ -178,6 +178,19 @@ directory** issues a token they publish on their own website (a meta tag or a
 DNS TXT record); the Worker fetches the site and verifies it. No operator
 action.
 
+**Stripe pay-as-you-go storage** — optional. Without `STRIPE_SECRET_KEY`,
+storage top-ups in **Plan & storage** add quota directly for free (self-host
+mode). To charge via Stripe Checkout for 200 MB packs:
+
+1. `npx wrangler secret put STRIPE_SECRET_KEY` (your `sk_live_...` or `sk_test_...` key).
+2. In Stripe Dashboard → Developers → Webhooks, add an endpoint pointing at
+   `https://<your-host>/api/webhooks/stripe` for the events
+   `checkout.session.completed` and `checkout.session.async_payment_succeeded`,
+   then `npx wrangler secret put STRIPE_WEBHOOK_SECRET` with its `whsec_...` signing secret.
+3. Optionally set plain var `STRIPE_STORAGE_CENTS_PER_200MB` (default `50` =
+   $0.50 per 200 MB, Stripe's minimum card charge; Cloudflare R2 storage itself
+   is $0.015/GB-month ≈ $0.003/month for 200 MB).
+
 ## 5 · Custom domain + free rate limiting (recommended at launch)
 
 1. Add the domain's DNS zone to Cloudflare (free plan is fine).

@@ -6,12 +6,19 @@
  * it: a flag that goes up before anything is deleted and comes down only once
  * the store is whole, one build at a time, and an API that waits on the flag
  * instead of reading.
+ *
+ * And the seeder must only ever touch its own stores: a slug it retires, or
+ * one it seeds, may by now be held by a customer's store, which must come
+ * through a boot exactly as its owner left it — not deleted, not rebuilt
+ * over, not filled in.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { Hono } from 'hono';
 import { seedDemoMaps, storeIsBuilding, waitForBuild, walmartSpec } from '../src/seed';
 import publicRoutes from '../src/routes/public';
 import type { Env } from '../src/config';
+// @ts-expect-error — Node's sqlite types are not in the worker's tsconfig; the test runs under Node
+import { DatabaseSync } from 'node:sqlite';
 
 const WM = 'walmart-example';
 const BUILDING = `seed:building:${WM}`;
@@ -33,12 +40,20 @@ const laidOut = (version: string, since?: number) => ({
   owned: walmartSpec().locations.length,
 });
 
+/** The retirement lookup is real SQL, so it answers from real SQLite: an
+ *  in-memory database holding just the two tables it joins. */
+const real = new DatabaseSync(':memory:');
+real.exec(`
+  CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT NOT NULL, provider TEXT NOT NULL);
+  CREATE TABLE stores (id TEXT PRIMARY KEY, slug TEXT NOT NULL, owner_id TEXT NOT NULL);
+`);
+
 /**
  * A D1 that keeps `app_settings`, stores and floors as real tables, answers the
  * seeder's counts from `state`, and records every statement with the batch it
  * ran in. The Walmart store is already there when `state` says it has shelves
- * (as the live one is); the other two examples are seeded for the first time
- * during the run.
+ * (as the live one is) or names its owner; the other two examples are seeded
+ * for the first time during the run.
  */
 function fakeD1(state: {
   settings: Record<string, string>;
@@ -48,14 +63,31 @@ function fakeD1(state: {
   listing?: Record<string, { name: string; address: string; description: string; hours: string }>;
   /** who owns the store (the demo's own account unless said) */
   ownerId?: string;
+  /** the floor's size as the store has it (the spec's own unless said) */
+  size?: [number, number];
+  /** a store an earlier seed left under a slug this seeder no longer carries, and who owns it now */
+  old?: { slug: string; owner: { id: string; email: string; provider: string } };
 }) {
   const settings = { ...state.settings };
   const listing = { ...(state.listing ?? {}) };
-  const slugOfStore: Record<string, string> = state.shelves > 0 ? { 'store-w': WM } : {};
-  const slugOfFloor: Record<string, string> = state.shelves > 0 ? { 'floor-w': WM } : {};
+  // the Walmart store is already there while it has shelves (as the live one
+  // has), or whenever its owner is named — a claimed store may stand empty
+  const present = state.shelves > 0 || state.ownerId !== undefined;
+  const slugOfStore: Record<string, string> = present ? { 'store-w': WM } : {};
+  const slugOfFloor: Record<string, string> = present ? { 'floor-w': WM } : {};
   const shelves: Record<string, number> = { [WM]: state.shelves };
   const calls: Call[] = [];
+  /** the store rows removed, as the DELETEs name them */
+  const deleted: string[] = [];
   let batch = 0;
+
+  // the retirement lookup reads real tables: just the two it joins, holding
+  // the one store `state` says was left over
+  real.exec('DELETE FROM users; DELETE FROM stores;');
+  if (state.old) {
+    real.prepare('INSERT INTO users VALUES (?, ?, ?)').run(state.old.owner.id, state.old.owner.email, state.old.owner.provider);
+    real.prepare('INSERT INTO stores VALUES (?, ?, ?)').run('store-old', state.old.slug, state.old.owner.id);
+  }
 
   const exec = async ({ sql, params }: Call): Promise<Result> => {
     const ok = (results: unknown[] = [], changes = 1): Result => ({ success: true, meta: { changes }, results });
@@ -63,12 +95,19 @@ function fakeD1(state: {
     if (sql.startsWith('SELECT id FROM users WHERE email')) return ok([{ id: 'owner' }], 0);
     if (sql.startsWith('SELECT id FROM stores WHERE slug')) {
       const hit = Object.entries(slugOfStore).find(([, slug]) => slug === params[0]);
+      // a store left over from an earlier seed is as findable by slug as any other
+      if (!hit && state.old?.slug === params[0]) return ok([{ id: 'store-old' }], 0);
       return ok(hit ? [{ id: hit[0] }] : [], 0);
+    }
+    // the retirement lookup is real SQL, so it answers from real SQLite
+    if (sql.startsWith('SELECT s.id AS id FROM stores s JOIN users')) {
+      return ok(real.prepare(sql).all(...(params as string[])) as unknown[], 0);
     }
     // the rows, floor and owner a store already has (none for a store not seeded yet)
     if (sql.startsWith('SELECT s.id AS store_id')) {
       const known = Object.values(slugOfFloor).includes(String(params[0]));
-      return ok(known ? [{ store_id: 'store-w', floor_id: 'floor-w', owner_id: state.ownerId ?? 'owner', w: 96, h: 62 }] : [], 0);
+      const [w, h] = state.size ?? [96, 62];
+      return ok(known ? [{ store_id: 'store-w', floor_id: 'floor-w', owner_id: state.ownerId ?? 'owner', w, h }] : [], 0);
     }
     if (sql.startsWith('SELECT id FROM floors WHERE store_id')) {
       const slug = slugOfStore[String(params[0])];
@@ -121,6 +160,10 @@ function fakeD1(state: {
       shelves[floor] = 0;
       return ok();
     }
+    if (sql.startsWith('DELETE FROM stores WHERE id')) {
+      deleted.push(String(params[0]));
+      return ok();
+    }
     if (sql.startsWith('INSERT INTO map_elements')) {
       if (params[2] === 'shelf') shelves[floor] = (shelves[floor] ?? 0) + 1;
       return ok();
@@ -162,7 +205,7 @@ function fakeD1(state: {
       return out;
     },
   };
-  return { env: { DB } as unknown as Env, calls, settings, listing };
+  return { env: { DB } as unknown as Env, calls, settings, listing, deleted };
 }
 
 const firstIndex = (calls: Call[], pred: (c: Call) => boolean) => calls.findIndex(pred);
@@ -247,6 +290,53 @@ describe("a store's listing following its spec", () => {
     const { env, listing } = fakeD1({ ...laidOut('3'), listing: { 'store-w': OLD }, ownerId: 'someone-else' });
     await seedDemoMaps(env);
     expect(listing['store-w']).toEqual(OLD);
+  });
+});
+
+describe('a slug this seeder no longer carries', () => {
+  const demo = { id: 'u-demo', email: 'annex@storemap.demo', provider: 'dev' };
+
+  it('is retired while a demo account still owns the store', async () => {
+    const { env, deleted } = fakeD1({ ...laidOut('3'), old: { slug: 'harbor-warehouse', owner: demo } });
+    await seedDemoMaps(env);
+    expect(deleted).toContain('store-old');
+  });
+
+  it("is left to whoever has since taken it for a store of their own", async () => {
+    const customers = [
+      { id: 'u-1', email: 'evan@example.com', provider: 'hanko' },
+      { id: 'u-2', email: 'evan@example.com', provider: 'dev' }, // signed in by the dev login on a self-host
+      { id: 'u-3', email: 'annex@storemap.demo', provider: 'hanko' }, // that address, but not a demo account
+    ];
+    for (const owner of customers) {
+      const { env, deleted } = fakeD1({ ...laidOut('3'), old: { slug: 'maple-corner', owner } });
+      await seedDemoMaps(env);
+      expect(deleted, `${owner.provider} / ${owner.email}`).not.toContain('store-old');
+    }
+  });
+});
+
+describe('a slug that belongs to an example, held by another account', () => {
+  /** every write the seeder made to the Walmart store's own rows */
+  const writes = (calls: Call[]) => calls.filter((c) => walmart(c) && /^(DELETE|INSERT|UPDATE)/.test(c.sql)).map((c) => c.sql);
+
+  it('is not rebuilt over when its floor is another size', async () => {
+    const { env, calls } = fakeD1({ ...laidOut('3'), ownerId: 'someone-else', size: [40, 30] });
+    await seedDemoMaps(env);
+    expect(writes(calls)).toEqual([]);
+  });
+
+  it('is not filled in with the demo layout while it stands empty', async () => {
+    const { env, calls } = fakeD1({ settings: {}, shelves: 0, owned: 0, ownerId: 'someone-else' });
+    await seedDemoMaps(env);
+    expect(writes(calls)).toEqual([]);
+  });
+
+  it('is rebuilt on a size change while the demo still owns it', async () => {
+    const { env, calls } = fakeD1({ ...laidOut('3'), size: [40, 30] });
+    await seedDemoMaps(env);
+    expect(writes(calls).some((sql) => sql.startsWith('DELETE FROM map_elements'))).toBe(true);
+    expect(writes(calls).some((sql) => sql.startsWith('INSERT INTO map_elements'))).toBe(true);
   });
 });
 

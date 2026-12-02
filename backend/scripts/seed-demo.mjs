@@ -19,7 +19,9 @@
  * Every catalogue item faces on a shelf: a shopper's search lists an item
  * with no facing as "out of stock", so nothing may be left unstocked.
  * Former examples (Freshmart Downtown, Annex Market, Harbor Warehouse,
- * Megamart Central, Maple Corner Store, Grand Mart) are retired.
+ * Megamart Central, Maple Corner Store, Grand Mart) are retired — only while
+ * a demo account still owns them. A slug another account holds is theirs:
+ * never retired, never rebuilt over (not even by --reset), never filled in.
  *
  *   node scripts/seed-demo.mjs              # idempotent — skips if present
  *   node scripts/seed-demo.mjs --reset      # wipe the example store and rebuild
@@ -63,10 +65,14 @@ console.log(`Demo photos in the database: ${mediaCount} images.`);
 const reset = process.argv.includes('--reset');
 
 /* ══════════════════════════════════════════════════════════════════════════
-   Retire replaced examples (mirrors the worker seeder's slug list).
+   Retire replaced examples (mirrors the worker seeder's slug list) — but only
+   the seeder's own: matched on the slug *and* a demo account as the owner, so
+   a slug a customer has since taken for their own store survives.
    ══════════════════════════════════════════════════════════════════════════ */
 function deleteDemoStore(slug) {
-  const st = db.prepare('SELECT id FROM stores WHERE slug = ?').get(slug);
+  const st = db
+    .prepare("SELECT s.id FROM stores s JOIN users u ON u.id = s.owner_id WHERE s.slug = ? AND u.provider = 'dev' AND u.email LIKE '%@storemap.demo'")
+    .get(slug);
   if (!st) return;
   const floorIds = db.prepare('SELECT id FROM floors WHERE store_id = ?').all(st.id).map((r) => r.id);
   db.exec('BEGIN');
@@ -231,6 +237,13 @@ function seedExample(spec, ownerEmail, ownerName) {
   // claimed is left exactly as its owner made it
   const demoOwner = db.prepare('SELECT id FROM users WHERE email = ?').get(ownerEmail)?.id;
   const demoOwned = st.owner_id === demoOwner;
+  // From here on the slug is the demo's own. A store another account holds is
+  // theirs — not rebuilt over, not even by --reset, and not filled in with the
+  // demo layout while it stands empty.
+  if (!demoOwned) {
+    console.log(`${spec.name}: its slug is held by another account — left as its owner made it.`);
+    return;
+  }
   let fl = db.prepare('SELECT id, width_m, height_m FROM floors WHERE store_id = ? ORDER BY level LIMIT 1').get(st.id);
   // a spec whose floor grew rebuilds the demo store, so an existing database
   // picks up the new layout instead of keeping the stale one forever
@@ -244,19 +257,17 @@ function seedExample(spec, ownerEmail, ownerName) {
   const locDrift = locCount !== spec.locations.length;
   const laidOut = db.prepare('SELECT value FROM app_settings WHERE key = ?').get(layoutKey(spec.slug))?.value;
   const layoutChanged = laidOut !== String(spec.layoutVersion ?? LAYOUT_VERSION);
-  const rebuild = shelves > 0 && (resetThis || (demoOwned && (sizeChanged || locDrift || layoutChanged)));
+  const rebuild = shelves > 0 && (resetThis || sizeChanged || locDrift || layoutChanged);
   if (rebuild) {
     console.log(`Reset ${spec.name} — rebuilding (${resetThis ? 'asked for' : sizeChanged ? 'spec changed' : locDrift ? 'pin count changed' : 'layout version changed'}).`);
   }
   if (shelves > 0 && !rebuild) {
-    if (demoOwned) {
-      const photos = repointPhotos(spec, st.id);
-      if (photos) console.log(`  ${photos} product photos updated in place.`);
-    }
+    const photos = repointPhotos(spec, st.id);
+    if (photos) console.log(`  ${photos} product photos updated in place.`);
     console.log(`${spec.name} layout already present — skipping (use --reset-${spec.slug} to rebuild).`);
     // the catalogue follows the same rule as everything else on this path
-    if (demoOwned && isBulkStore(spec.slug)) loadBulkCatalog(spec, st.id, fl.id);
-    if (demoOwned && syncListing(spec, st.id)) console.log(`  ${spec.name}: the store's listing brought up to its spec's.`);
+    if (isBulkStore(spec.slug)) loadBulkCatalog(spec, st.id, fl.id);
+    if (syncListing(spec, st.id)) console.log(`  ${spec.name}: the store's listing brought up to its spec's.`);
     reportUnstocked(spec.slug);
     return;
   }

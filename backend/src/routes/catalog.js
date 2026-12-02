@@ -360,12 +360,20 @@ router.post('/products/:id/locations', requireAuth, handler(async (req, res) => 
   // facings carry groupOnly (parity with the worker's pinMetaJson).
   const pinW = num(req.body?.pinW);
   const pinH = num(req.body?.pinH);
+  // the facing photo's quarter-turn on the planogram (0/90/180/270 — a photo
+  // saved sideways stands upright). Not `rot`: that is the pin's own rotation
+  // on the map. Sent explicitly, 0 included, so a turn can be undone (a move
+  // merges the sent fields over the stored meta).
+  const imgRotNum = num(req.body?.imgRot);
+  const imgRot = imgRotNum === undefined ? undefined : (((Math.round(imgRotNum / 90) * 90) % 360) + 360) % 360;
   const metaFields = {
     ...(shelfId ? { shelfId } : {}),
     ...(shelfLevel !== undefined ? { shelf_level: shelfLevel } : {}),
     ...(facingW !== undefined ? { w: facingW } : {}),
-    ...(pinW !== undefined ? { pinW: Math.min(3, Math.max(0.05, pinW)) } : {}),
+    // a group pin can stand for a whole shelf run, so its length reaches 40 m
+    ...(pinW !== undefined ? { pinW: Math.min(40, Math.max(0.05, pinW)) } : {}),
     ...(pinH !== undefined ? { pinH: Math.min(3, Math.max(0.05, pinH)) } : {}),
+    ...(imgRot !== undefined ? { imgRot } : {}),
     ...(req.body?.groupOnly === true ? { groupOnly: 1 } : {}),
     ...(req.body?.groupPin === true ? { groupPin: 1 } : {}),
   };

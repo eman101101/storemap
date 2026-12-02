@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useScreenRotation } from '../lib/screenRotation';
 
 export function Modal({
   title, onClose, children, wide, xwide, style,
@@ -288,10 +289,45 @@ export function CameraPad({
   );
 }
 
+/** Phone-rotate glyph: a device frame with a curved turn arrow. */
+export const ROTATE_SCREEN_ICON = (
+  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2"
+    strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <rect x="6" y="4" width="12" height="16" rx="2" />
+    <path d="M12 17h.01" />
+    <path d="M21 12a9 9 0 0 0-3-6.7L16 7" />
+    <path d="M21 7v5h-5" />
+  </svg>
+);
+
+/**
+ * Mobile rotate-screen button: turns the app 90° clockwise for landscape
+ * viewing/editing even when device orientation lock is on. Hidden on desktop
+ * via CSS (`.rotate-screen-btn`), unless rotation is currently active so the
+ * user can always turn it back.
+ */
+export function RotateScreenButton({ className = '' }: { className?: string }) {
+  const [rotated, toggle] = useScreenRotation();
+  const label = rotated ? 'Return screen upright' : 'Rotate screen';
+  return (
+    <button
+      type="button"
+      className={`rotate-screen-btn${rotated ? ' active' : ''}${className ? ` ${className}` : ''}`}
+      title={label}
+      aria-label={label}
+      aria-pressed={rotated}
+      onClick={toggle}
+    >
+      {ROTATE_SCREEN_ICON}
+    </button>
+  );
+}
+
 /**
  * The zoom pad: a ＋/− column pinned to the bottom-right in BOTH the 2D and
  * 3D views. One call per tap — the glide animation lives in the consumer
- * (2D: MapCanvas's zoom command; 3D: Map3D's zoomCommand tween).
+ * (2D: MapCanvas's zoom command; 3D: Map3D's zoomCommand tween). On mobile it
+ * also carries the Rotate screen toggle right beneath the zoom buttons.
  */
 export function ZoomPad({
   onZoom, className = '',
@@ -304,6 +340,7 @@ export function ZoomPad({
     <div className={`zoom-column ${className}`} role="toolbar" aria-label="Zoom controls">
       <button type="button" title="Zoom in" aria-label="Zoom in" onClick={() => onZoom(1)}>+</button>
       <button type="button" title="Zoom out" aria-label="Zoom out" onClick={() => onZoom(-1)}>&minus;</button>
+      <RotateScreenButton />
     </div>
   );
 }

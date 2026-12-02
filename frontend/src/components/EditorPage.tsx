@@ -30,7 +30,7 @@ import { removeBackground } from '../lib/imageBg';
 import { defaultWeek, parseStoreHours, serializeWeek, WEEK_DAYS, type DayHours, type WeekDay, type WeekHours } from '../lib/storeHours';
 import { useLoginModal } from '../App';
 import { EditorTour, GlossaryModal, type TourStep } from './EditorHelp';
-import { findFreeFacingU, shelfLocalToWorld, shelfLevels, worldToShelfLocal } from '../lib/shelfLayout';
+import { findFreeFacingU, MAX_PIN_LENGTH, shelfLocalToWorld, shelfLevels, worldToShelfLocal } from '../lib/shelfLayout';
 import { GROUP_FACING_W, groupPrice } from '../lib/itemGroups';
 
 /**
@@ -52,13 +52,13 @@ const TOOLS: { id: EditorTool; label: string; icon: string; group?: string }[] =
 ];
 
 /** The tool rail in this store's words: a warehouse draws racks in rows, a
- *  library stacks. The tool ids never change — only the labels do. */
+ *  library stacks. The tool ids never change — only the labels do. (The
+ *  group tool keeps one name for every kind of place: "Add item group".) */
 function toolsFor(store: { kind?: string } | null): typeof TOOLS {
   const v: Vocab = vocabFor(store?.kind);
   return TOOLS.map((tool) => {
     if (tool.id === 'shelf') return { ...tool, label: v.shelf };
     if (tool.id === 'aisle') return { ...tool, label: `${v.aisle} / Zone` };
-    if (tool.id === 'product') return { ...tool, label: `Add ${v.item} group` };
     return tool;
   });
 }
@@ -68,12 +68,12 @@ function toolHintsFor(store: { kind?: string } | null): typeof TOOL_HINTS {
     ...TOOL_HINTS,
     shelf: `Drag to draw a ${v.shelf.toLowerCase()} rectangle (or click for a default size)`,
     aisle: `Drag to draw a ${v.aisle.toLowerCase()} / zone rectangle (click for a default size) · label it in the panel`,
-    product: `Click a ${v.shelf.toLowerCase()} to add a ${v.item} group to it · switch to Single for one item · Esc cancels`,
+    product: `Click a ${v.shelf.toLowerCase()} to add an item group to it · switch to Single for one item · Esc cancels`,
   };
 }
 
 const TOOL_HINTS: Partial<Record<EditorTool, string>> = {
-  select: 'Drag to move · drag handles to resize/rotate · arrow keys nudge · drag empty space to pan',
+  select: 'Drag to move · drag handles to resize/rotate · lock items or drag empty space to pan',
   shelf: 'Drag to draw a shelf rectangle (or click for a default size)',
   wall: 'Drag to draw a wall segment',
   'wall-line': 'Click to add wall vertices · hold Shift for straight runs · Enter to finish',
@@ -113,7 +113,8 @@ export function blankShelfTemplate(floorId: string, W: number, H: number, zBase:
   return els;
 }
 
-type SideTab = 'map' | 'products' | 'store' | 'history' | 'analytics' | 'reports';
+/** Analytics and reports live inside the Store tab, as sections of it. */
+type SideTab = 'map' | 'products' | 'store' | 'history';
 type SaveState = 'saved' | 'saving' | 'dirty' | 'error';
 /** Undo/redo stacks are capped — an editing session can't grow them forever. */
 const HISTORY_CAP = 100;
@@ -145,8 +146,8 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
   const [fitSignal, setFitSignal] = useState(0);
   const [zoomCmd, setZoomCmd] = useState({ k: 1, seq: 0 });
   const [sideTab, setSideTab] = useState<SideTab>('map');
-  // "Add as item" from the Analytics tab hands a name to the product form; the
-  // counter makes a repeated click on the same query re-open the form
+  // "Add as item" from the Store tab's analytics hands a name to the product
+  // form; the counter makes a repeated click on the same query re-open the form
   const [newProductName, setNewProductName] = useState<{ name: string; n: number } | null>(null);
   const [pickFilter, setPickFilter] = useState<'all' | 'products'>('all');
   // the side panel is a pull-out drawer over the map (desktop); remembered per device
@@ -170,6 +171,11 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
       localStorage.setItem('storemap.side', open ? 'open' : 'closed');
     } catch { /* private mode */ }
   };
+  const sideOpenRef = useRef(sideOpen);
+  sideOpenRef.current = sideOpen;
+  /** the tour's panel step pulled the drawer out itself (it was shut) — so
+   *  putting the editor back means shutting it again */
+  const tourOpenedPanel = useRef(false);
   /** map interactions that need details pull the drawer out automatically */
   const showTab = (t: SideTab) => {
     setSideTab(t);
@@ -214,7 +220,7 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
   // shelves can't Hoover up their products
   const pinGestureBase = useRef<MapElement[] | null>(null);
   const pinSaveTimer = useRef<number | null>(null);
-  const pendingPinSaves = useRef<{ productId: string; locationId?: string; x: number; y: number; floorId: string; shelfId?: string; shelfLevel?: number; facingW?: number; pinW?: number; pinH?: number }[]>([]);
+  const pendingPinSaves = useRef<{ productId: string; locationId?: string; x: number; y: number; floorId: string; shelfId?: string; shelfLevel?: number; facingW?: number; pinW?: number; pinH?: number; imgRot?: number }[]>([]);
   const { resolved } = useTheme();
   const sceneTheme = resolved === 'dark' ? DARK_THEME : MODERN_THEME;
   const [shelfPreviewId, setShelfPreviewId] = useState<string | null>(null);
@@ -466,16 +472,16 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
 
   /** Queue pin-position saves (debounced, mirroring the elements autosave). */
   const schedulePinSaves = useCallback(
-    (saves: { productId: string; locationId?: string; x: number; y: number; floorId: string; shelfId?: string; shelfLevel?: number; facingW?: number; pinW?: number; pinH?: number }[]) => {
+    (saves: { productId: string; locationId?: string; x: number; y: number; floorId: string; shelfId?: string; shelfLevel?: number; facingW?: number; pinW?: number; pinH?: number; imgRot?: number }[]) => {
       if (!saves.length) return;
       pendingPinSaves.current = [
-        ...pendingPinSaves.current.filter((s) => !saves.some((n) => (n.locationId ?? n.productId) === (s.locationId ?? s.productId))),
+        ...pendingPinSaves.current.filter((s) => !saves.some((n) => (n.locationId ?? n.productId) === (s.locationId ?? n.productId))),
         ...saves,
       ];
       if (pinSaveTimer.current) window.clearTimeout(pinSaveTimer.current);
       pinSaveTimer.current = window.setTimeout(() => {
         for (const s of pendingPinSaves.current) {
-          apix.setProductLocation(s.productId, { floor_id: s.floorId, locationId: s.locationId, x: s.x, y: s.y, shelfId: s.shelfId, shelfLevel: s.shelfLevel, facingW: s.facingW, pinW: s.pinW, pinH: s.pinH })
+          apix.setProductLocation(s.productId, { floor_id: s.floorId, locationId: s.locationId, x: s.x, y: s.y, shelfId: s.shelfId, shelfLevel: s.shelfLevel, facingW: s.facingW, pinW: s.pinW, pinH: s.pinH, imgRot: s.imgRot })
             .catch(() => { /* keep the optimistic position */ });
         }
         pendingPinSaves.current = [];
@@ -649,22 +655,34 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
   const tourSteps = useMemo<TourStep[]>(() => [
     {
       title: 'Building a map, step by step',
-      body: 'Draw the room in 2D, stock it with products, then walk it in 3D. Arrow keys work too — Skip tour ends it anytime.',
+      body: 'Draw the room in 2D, stock it with products, then walk it in 3D. Skip tour ends it anytime.',
     },
     {
       selector: '.tool-rail',
       title: 'Pick a tool — things are placed in 2D',
-      body: 'Choose a tool (Shelf, Wall, Zone, Label, Entrance, Interest points, Product pin), then drag on the map to place it — or click once for a default-sized object.',
+      body: 'Choose a tool (Shelf, Wall, Aisle / Zone, Entrance, Interest points, Add item group), then drag on the map to place it — or click once for a default-sized object.',
     },
     {
       selector: '.tool-hint',
       title: 'The hint line explains the active tool',
-      body: 'Drag objects to move them, the round handles to resize or rotate, arrow keys to nudge. Delete removes whatever is selected.',
+      body: 'Drag objects to move them, the round handles to resize or rotate. Lock items or drag empty space to pan. Delete removes whatever is selected.',
     },
     {
-      selector: '.side-tabs',
+      // the panel button is spotlighted with the panel pulled out beside it —
+      // on a phone the panel is a drawer that is shut until this runs
+      selector: '.side-handle',
       title: 'Products live in the Products tab',
-      body: 'Add categories and products, pick one, then use the 📍 Product pin tool and click a spot on a shelf — the exact spot decides where the item sits in the shelf layout.',
+      body: 'This button pulls the side panel out. Its Items tab is where categories and products live: add one, pick it, then use the 📍 Add item group tool and click a spot on a shelf — the exact spot decides where the item sits in the shelf layout.',
+      action: () => {
+        tourOpenedPanel.current = !sideOpenRef.current;
+        setSideOpen(true);
+        setSideTab('products');
+      },
+      undo: () => {
+        if (tourOpenedPanel.current) setSideOpen(false);
+        tourOpenedPanel.current = false;
+      },
+      settleMs: 450,
     },
     {
       selector: '.view-toggle',
@@ -1222,7 +1240,7 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
   };
 
   /** One-shot pin save: optimistic state, then the API (moves this exact pin). */
-  const persistPinUpdate = (loc: ProductLocation, patch: { x?: number; y?: number; shelfLevel?: number; facingW?: number; pinW?: number; pinH?: number }) => {
+  const persistPinUpdate = (loc: ProductLocation, patch: { x?: number; y?: number; shelfLevel?: number; facingW?: number; pinW?: number; pinH?: number; imgRot?: number }) => {
     let meta: Record<string, unknown> = {};
     try { meta = JSON.parse(loc.meta || '{}'); } catch { /* fresh */ }
     const shelfLevel = patch.shelfLevel ?? (typeof meta.shelf_level === 'number' ? meta.shelf_level : undefined);
@@ -1236,6 +1254,8 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
         if (patch.facingW !== undefined) meta.w = patch.facingW;
         if (patch.pinW !== undefined) meta.pinW = patch.pinW;
         if (patch.pinH !== undefined) meta.pinH = patch.pinH;
+        // sent only with its own edit (0 is a real turn): the server merges
+        if (patch.imgRot !== undefined) meta.imgRot = patch.imgRot;
         return { ...l, x: patch.x ?? l.x, y: patch.y ?? l.y, meta: JSON.stringify(meta) };
       })
     );
@@ -1246,6 +1266,7 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
       ...(facingW !== undefined ? { facingW } : {}),
       ...(pinW !== undefined ? { pinW } : {}),
       ...(pinH !== undefined ? { pinH } : {}),
+      ...(patch.imgRot !== undefined ? { imgRot: patch.imgRot } : {}),
     }).catch(() => { /* keep the optimistic state */ });
   };
 
@@ -1588,7 +1609,7 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
                 setCtxMenu(null);
               }}
             >
-              {locked ? '🔓 Unlock items' : '🔒 Lock items'}
+              {locked ? '🔓 Unlock' : '🔒 Lock'}
             </button>
           </div>
         </>
@@ -1688,8 +1709,8 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
                 key={t.id}
                 className={`tool-btn ${tool === t.id ? 'active' : ''}`}
                 onClick={() => { setTool(t.id); setSelectedId(t.id === 'select' ? selectedId : null); }}
-                aria-label={t.id === 'product' ? `Add ${tv(store, 'item')} group — click a ${tv(store, 'shelf').toLowerCase()} to add it, or switch to Single for one item` : t.label}
-                data-tip={t.id === 'product' ? `Add ${tv(store, 'item')} group (toggle Group/Single next to 2D/3D)` : t.label}
+                aria-label={t.id === 'product' ? `Add item group — click a ${tv(store, 'shelf').toLowerCase()} to add it, or switch to Single for one item` : t.label}
+                data-tip={t.id === 'product' ? 'Add item group (toggle Group/Single next to 2D/3D)' : t.label}
               >
                 <RailIcon id={t.id} />
               </button>
@@ -1732,8 +1753,8 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
             <button
               className={`tool-btn ${locked ? 'active' : ''}`}
               aria-pressed={locked}
-              aria-label={locked ? 'Unlock items' : 'Lock items'}
-              data-tip={locked ? 'Unlock items' : 'Lock items — pan only'}
+              aria-label={locked ? 'Unlock' : 'Lock'}
+              data-tip={locked ? 'Unlock' : 'Lock — pan only'}
               onClick={() => setLocked((v) => !v)}
             >
               <Icon name={locked ? 'lock' : 'unlock'} />
@@ -1950,6 +1971,7 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
                 if (!loc) return;
                 const patchLevel = patch.shelfLevel;
                 const patchW = patch.w;
+                const patchImgRot = patch.imgRot;
                 // optimistic local update, then persist through the pin queue
                 setLocations((prev) =>
                   prev.map((l) => {
@@ -1958,6 +1980,7 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
                     try { meta = JSON.parse(l.meta || '{}') as Record<string, unknown>; } catch { /* fresh */ }
                     if (patchLevel !== undefined) meta.shelf_level = patchLevel;
                     if (patchW !== undefined) meta.w = patchW;
+                    if (patchImgRot !== undefined) meta.imgRot = patchImgRot;
                     return { ...l, meta: JSON.stringify(meta) };
                   })
                 );
@@ -1971,6 +1994,7 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
                     shelfId: ownerOf(loc) ?? undefined,
                     ...(patchLevel !== undefined ? { shelfLevel: patchLevel } : {}),
                     ...(patchW !== undefined ? { facingW: patchW } : {}),
+                    ...(patchImgRot !== undefined ? { imgRot: patchImgRot } : {}),
                   },
                 ]);
                 dirtyRef.current = true;
@@ -2099,8 +2123,6 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
             <button className={`side-tab ${sideTab === 'map' ? 'active' : ''}`} onClick={() => setSideTab('map')}>Map</button>
             {canCatalog && <button className={`side-tab ${sideTab === 'products' ? 'active' : ''}`} onClick={() => setSideTab('products')}>Items</button>}
             {canSettings && <button className={`side-tab ${sideTab === 'store' ? 'active' : ''}`} onClick={() => setSideTab('store')}>Store</button>}
-            {canSettings && <button className={`side-tab ${sideTab === 'analytics' ? 'active' : ''}`} onClick={() => setSideTab('analytics')}>Analytics</button>}
-            {canSettings && <button className={`side-tab ${sideTab === 'reports' ? 'active' : ''}`} onClick={() => setSideTab('reports')}>Reports</button>}
             <button className={`side-tab ${sideTab === 'history' ? 'active' : ''}`} onClick={() => setSideTab('history')}>History</button>
           </div>
           <div className="side-content">
@@ -2264,15 +2286,6 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
                 }}
               />
             ))}
-            {sideTab === 'reports' && (
-              <ReportsPanel storeId={store.id} onShowProduct={(id) => { setSideTab('map'); selectPin(id); }} />
-            )}
-            {sideTab === 'analytics' && (
-              <AnalyticsPanel
-                storeId={store.id}
-                onAddProduct={(name) => { setNewProductName((prev) => ({ name, n: (prev?.n ?? 0) + 1 })); setSideTab('products'); }}
-              />
-            )}
             {sideTab === 'store' && (
               <StorePanel
                 store={store}
@@ -2281,6 +2294,8 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
                 tryMode={tryMode}
                 onUpdated={(s) => setStore(s)}
                 onDeleted={() => navigate('/dashboard')}
+                onAddProduct={(name) => { setNewProductName((prev) => ({ name, n: (prev?.n ?? 0) + 1 })); setSideTab('products'); }}
+                onShowProduct={(id) => { setSideTab('map'); selectPin(id); }}
               />
             )}
           </div>
@@ -3264,7 +3279,7 @@ function PinPanel({
       <div style={{ display: 'grid', gap: 6 }}>
         <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
           Length
-          <input type="range" min={0.05} max={3} step={0.05} value={w} style={{ flex: 1 }}
+          <input type="range" min={0.05} max={MAX_PIN_LENGTH} step={0.05} value={w} style={{ flex: 1 }}
             onChange={(e) => onSize(Number(e.target.value), h)} />
           <b style={{ minWidth: 48, textAlign: 'right' }}>{w.toFixed(2)} m</b>
         </label>
@@ -3988,8 +4003,19 @@ function ProductModal({
 /* ---------------- Store panel ---------------- */
 
 function StorePanel({
-  store, productCount, products, onUpdated, onDeleted, tryMode = false,
-}: { store: Store; productCount: number; products: Product[]; onUpdated: (s: Store) => void; onDeleted: () => void; tryMode?: boolean }) {
+  store, productCount, products, onUpdated, onDeleted, onAddProduct, onShowProduct, tryMode = false,
+}: {
+  store: Store;
+  productCount: number;
+  products: Product[];
+  onUpdated: (s: Store) => void;
+  onDeleted: () => void;
+  /** "Add as item" from the analytics section hands a name to the product form */
+  onAddProduct?: (name: string) => void;
+  /** "Show on map" from a handled item report selects the product on the map */
+  onShowProduct?: (productId: string) => void;
+  tryMode?: boolean;
+}) {
   const api = useEditorApi();
   const [form, setForm] = useState({
     name: store.name, address: store.address, description: store.description,
@@ -4109,6 +4135,11 @@ function StorePanel({
       {!tryMode && <DirectorySection store={store} onUpdated={onUpdated} />}
 
       {!tryMode && <ShopifyPanel storeId={store.id} />}
+
+      {/* what shoppers searched for and what they flagged — sections of this
+          tab rather than tabs of their own */}
+      {!tryMode && <AnalyticsPanel storeId={store.id} onAddProduct={onAddProduct} />}
+      {!tryMode && <ReportsPanel storeId={store.id} onShowProduct={onShowProduct} />}
 
       <ListBuilder store={store} products={products} tryMode={tryMode} />
     </div>

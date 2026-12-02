@@ -22,6 +22,7 @@ import { buildGroupPins } from '../lib/itemGroups';
 import { parseListParam, listUrl, linesToList, fuzzyMatch } from '../lib/shopList';
 import { formatStoreHours } from '../lib/storeHours';
 import { getViewPref, setViewPref } from '../lib/prefs';
+import { localRect, ROTATE_EVENT } from '../lib/screenRotation';
 import { fitCamera, MODERN_THEME, DARK_THEME, DIST_MIN, DIST_MAX, type Camera3D } from '../lib/render3d';
 import { useAuth } from '../App';
 import { useTheme } from '../theme';
@@ -414,23 +415,27 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
     const bar = topBarRef.current;
     if (!map || !bar) return;
     const measure = () => {
-      const m = map.getBoundingClientRect();
+      const m = localRect(map);
       if (!m.width || !m.height) return;
-      const top = Math.ceil(bar.getBoundingClientRect().bottom - m.top);
+      const top = Math.ceil(localRect(bar).bottom - m.top);
       map.style.setProperty('--viewer-top', `${top}px`);
       setChrome((c) => (c && c.w === m.width && c.h === m.height && c.top === top ? c : { w: m.width, h: m.height, top }));
     };
     const ro = new ResizeObserver(measure);
     ro.observe(map);
     ro.observe(bar);
+    window.addEventListener(ROTATE_EVENT, measure);
     measure();
-    return () => ro.disconnect();
+    return () => {
+      ro.disconnect();
+      window.removeEventListener(ROTATE_EVENT, measure);
+    };
   }, [!!data && !!floor]);
   /** Canvas width ÷ height — what the 3D camera is fitted to. */
   const aspect = chrome ? chrome.w / chrome.h : undefined;
-  /** The 2D fit on a phone: the full width, clear of the bar and the controls. */
+  /** The 2D fit on a phone (portrait or rotated landscape): clear of the bar and controls. */
   const mapFit = useMemo(
-    () => (chrome && chrome.w <= 760 ? { pad: 12, insets: { top: chrome.top + 8, bottom: 96 } } : undefined),
+    () => (chrome && (chrome.w <= 760 || chrome.h <= 500) ? { pad: 12, insets: { top: chrome.top + 8, bottom: chrome.h <= 500 ? 48 : 96 } } : undefined),
     [chrome]
   );
 
@@ -680,7 +685,8 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   const viewRef = (): { x: number; y: number } | null => {
     const camTarget = view3d && cam3d ? { x: cam3d.tx, y: cam3d.ty } : null;
     if (camTarget) return camTarget;
-    const mrect = document.querySelector('.viewer-map')?.getBoundingClientRect();
+    const mapEl = document.querySelector('.viewer-map');
+    const mrect = mapEl ? localRect(mapEl) : undefined;
     return mrect && viewport.scale
       ? { x: (mrect.width / 2 - viewport.tx) / viewport.scale, y: (mrect.height / 2 - viewport.ty) / viewport.scale }
       : null;

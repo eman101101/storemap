@@ -8,6 +8,7 @@
  */
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { Modal } from './ui';
+import { appViewport, localRect } from '../lib/screenRotation';
 
 export interface TourStep {
   /** CSS selector of the element to spotlight — missing targets centre the card */
@@ -16,6 +17,9 @@ export interface TourStep {
   body: string;
   /** runs when the step becomes active (e.g. flip the map to 3D) */
   action?: () => void;
+  /** runs when the step is left — undoes whatever its action set up (the side
+   *  panel it pulled out), so the tour leaves the editor as it found it */
+  undo?: () => void;
   /** ms to wait after `action` before looking for the target */
   settleMs?: number;
 }
@@ -45,7 +49,7 @@ export function EditorTour({ steps, onClose }: { steps: TourStep[]; onClose: () 
     const look = () => {
       const el = step.selector ? document.querySelector(step.selector) : null;
       if (el) {
-        const r = el.getBoundingClientRect();
+        const r = localRect(el);
         if (r.width > 0 && r.height > 0) {
           setRect({ left: r.left, top: r.top, width: r.width, height: r.height });
           return;
@@ -60,13 +64,29 @@ export function EditorTour({ steps, onClose }: { steps: TourStep[]; onClose: () 
     look();
   }, [idx, steps, tick]);
 
+  // leaving a step (for the next one, or by closing the tour) undoes what its
+  // action set up, so the tour never leaves the editor changed behind it.
+  // Keyed on the step alone: the steps array is rebuilt with the editor's
+  // state, and that must not undo the step the visitor is still on.
+  useEffect(() => {
+    const undo = steps[idx]?.undo;
+    return () => undo?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [idx]);
+
   useEffect(() => {
     const re = () => bumpTick((t) => t + 1);
     window.addEventListener('resize', re);
     window.addEventListener('scroll', re, true);
+    // a target still sliding into place is measured again once it lands. A
+    // step's action can keep the browser busy past its settle time (a big tab
+    // render), and the spotlight would otherwise catch the panel handle at
+    // the very start of its slide.
+    window.addEventListener('transitionend', re, true);
     return () => {
       window.removeEventListener('resize', re);
       window.removeEventListener('scroll', re, true);
+      window.removeEventListener('transitionend', re, true);
     };
   }, []);
 
@@ -87,14 +107,15 @@ export function EditorTour({ steps, onClose }: { steps: TourStep[]; onClose: () 
   // else clamped into the viewport
   const pop: React.CSSProperties = (() => {
     if (!rect) return { left: '50%', top: '38%', transform: 'translate(-50%, -50%)' };
+    const vp = appViewport();
     const below = rect.top + rect.height + POPOVER_MARGIN;
     const above = rect.top - POPOVER_MARGIN;
     const left = Math.min(
       Math.max(POPOVER_MARGIN, rect.left + rect.width / 2 - POPOVER_W / 2),
-      window.innerWidth - POPOVER_W - POPOVER_MARGIN
+      vp.width - POPOVER_W - POPOVER_MARGIN
     );
-    if (below + 210 < window.innerHeight) return { left, top: below };
-    if (above - 210 > 0) return { left, top: undefined, bottom: window.innerHeight - above };
+    if (below + 210 < vp.height) return { left, top: below };
+    if (above - 210 > 0) return { left, top: undefined, bottom: vp.height - above };
     return { left, top: Math.max(POPOVER_MARGIN, Math.min(POPOVER_MARGIN, rect.top)) };
   })();
 
@@ -142,7 +163,7 @@ export function GlossaryModal({ onClose }: { onClose: () => void }) {
       <h4>Placing things (2D mode)</h4>
       <dl className="glossary">
         <dt>Select ⬚</dt>
-        <dd>Click to pick a shelf, wall, zone or pin · drag to move it · drag the round handles to resize or rotate · arrow keys nudge · drag empty space to pan the map.</dd>
+        <dd>Click to pick a shelf, wall, zone or pin · drag to move it · drag the round handles to resize or rotate · lock items or drag empty space to pan the map.</dd>
         <dt>Shelf ▬</dt>
         <dd>Draw a shelf rectangle: press and drag on the map (or just click for a default-sized shelf). Shelves hold product pins.</dd>
         <dt>Wall ▥</dt>

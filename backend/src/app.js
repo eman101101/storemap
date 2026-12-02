@@ -18,7 +18,7 @@ import integrationRoutes from './routes/integrations.js';
 import v1Routes from './routes/v1.js';
 import memberRoutes from './routes/members.js';
 import storeFeatureRoutes, { reportStatusRouter } from './routes/storeFeatures.js';
-import webhookRoutes from './routes/webhooks.js';
+import webhookRoutes, { stripeWebhookRouter } from './routes/webhooks.js';
 
 export function createApp() {
   migrate();
@@ -66,9 +66,10 @@ export function createApp() {
   // so it must be mounted BEFORE the /api-wide json parser below.
   app.use('/api/stores/import', express.json({ limit: '64mb' }));
 
-  // Shopify webhooks are signed over the RAW body. express.raw() here — ahead
-  // of the json parser below — hands the route the untouched bytes.
+  // Shopify and Stripe webhooks are signed over the RAW body. express.raw()
+  // here — ahead of the json parser below — hands each route the untouched bytes.
   app.use('/api/webhooks/shopify', express.raw({ type: 'application/json', limit: '1mb' }));
+  app.use('/api/webhooks/stripe', express.raw({ type: 'application/json', limit: '1mb' }));
 
   app.use('/api', express.json({ limit: '2mb' }), attachUser);
 
@@ -88,6 +89,7 @@ app.use('/api', memberRoutes); // members + invitations (organizes /api/stores/:
   app.use('/api/public', publicRoutes);
   app.use('/api/v1', v1Routes);
   app.use('/api/webhooks/shopify', webhookRoutes);
+  app.use('/api/webhooks/stripe', stripeWebhookRouter);
   app.use('/api', catalogRoutes);
   // uploads take the raw image bytes as the body
   app.use('/api/uploads', express.raw({ type: () => true, limit: '10mb' }), uploadRoutes);

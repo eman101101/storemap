@@ -117,6 +117,18 @@ export function distMaxFor(floor: Floor, aspect?: number): number {
   return Math.max(DIST_MAX, fitCamera(floor, aspect).dist);
 }
 
+/**
+ * Camera distance after a pinch. The camera was `startDist` away when the
+ * fingers were `startSpread` px apart and are `spread` px apart now: fingers
+ * apart bring it closer (zoom in), together move it away — the same way round
+ * as the wheel and the zoom buttons, for which zooming in is a shorter
+ * distance.
+ */
+export function pinchCameraDistance(startDist: number, startSpread: number, spread: number, max = DIST_MAX): number {
+  if (!(startSpread > 0) || !(spread > 0)) return startDist;
+  return Math.min(max, Math.max(DIST_MIN, (startDist * startSpread) / spread));
+}
+
 export interface CamPt {
   x1: number;
   up: number;

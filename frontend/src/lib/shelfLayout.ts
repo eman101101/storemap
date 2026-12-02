@@ -22,6 +22,9 @@ export interface ShelfSlot {
   level: number;
   /** horizontal metres the facing occupies (for drawing) */
   facingWidth: number;
+  /** the facing photo's quarter-turn on the planogram, in degrees
+   *  (0/90/180/270) — a photo saved sideways stands upright */
+  rot: number;
 }
 
 export interface ShelfBay {
@@ -57,6 +60,9 @@ export const DEFAULT_SHELF_HEIGHT = 1.5; // m — typical grocery gondola (1.2�
 export const MIN_SHELF_HEIGHT = 0.3;
 export const MAX_SHELF_HEIGHT = 3;
 const DEFAULT_FACING = 1; // metres per product facing (planogram W)
+/** Longest a pin marker may be drawn along the map (m) — a group pin can
+ *  stand for a whole shelf run. Both servers clamp meta.pinW to this. */
+export const MAX_PIN_LENGTH = 40;
 /** Default drawn size of a product facing on a shelf face (m). */
 export const DEFAULT_ITEM_H = 0.24;
 export const DEFAULT_ITEM_W = 0.2;
@@ -208,8 +214,23 @@ export function computeShelfLayout(shelf: MapElement, pins: ShelfPin[]): ShelfLa
       // per-item width (meta.w, set in the planogram editor) wins over the
       // shelf-wide default
       facingWidth: clampNum(meta.w as number, 0.05, 3) ?? facing,
+      // meta.imgRot is the photo's quarter-turn (not `rot`, which is the
+      // pin's own bearing on the map)
+      rot: photoTurn(meta.imgRot),
     };
   });
+
+  // A row whose facings are wider than the shelf would pile up on top of one
+  // another — generated catalogue items are 1 m wide each, and a 2 m shelf can
+  // hold a dozen on a row. Fit the row by scaling its facings' widths down
+  // together (their proportions kept), so what is drawn can be read and
+  // clicked. A row that already fits is left exactly as its facings say.
+  const rowWidth = new Map<number, number>();
+  for (const s of slots) rowWidth.set(s.level, (rowWidth.get(s.level) ?? 0) + s.facingWidth);
+  for (const s of slots) {
+    const total = rowWidth.get(s.level) ?? 0;
+    if (total > width) s.facingWidth = (s.facingWidth * width) / total;
+  }
 
   const bays: ShelfBay[] = Array.from({ length: bayCount }, (_, i) => ({
     index: i,
@@ -251,6 +272,42 @@ export function shelfSideOf(shelf: MapElement, worldPt: WorldPt): 'front' | 'bac
   return local.y * 2 <= r.h ? 'front' : 'back';
 }
 
+/** A facing photo's quarter-turn as stored (meta.imgRot), snapped to 0/90/180/270.
+ *  Anything that is not a number — an old pin, a stray value — is no turn. */
+export function photoTurn(v: unknown): number {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  return ((Math.round(n / 90) * 90) % 360 + 360) % 360;
+}
+
+/** Where a facing photo is drawn inside its slot. The photo keeps its own
+ *  proportions and stands on the shelf board, centred in the slot — and the
+ *  frame drawn round it (tint + border) is this same rectangle, not the slot,
+ *  so a slim bottle gets a slim frame. `natural` is the photo's own pixel
+ *  size; a quarter-turn swaps which way those proportions run. `image` is the
+ *  <image> element's own box, before its `rotate(deg cx cy)`. Coordinates are
+ *  from the slot's top-left corner. */
+export function fitFacingImage(
+  box: { w: number; h: number },
+  natural: { w: number; h: number },
+  deg: number
+): { x: number; y: number; w: number; h: number; cx: number; cy: number; deg: number; image: { x: number; y: number; w: number; h: number } } {
+  const turn = photoTurn(deg);
+  const turned = turn % 180 !== 0;
+  const standW = turned ? natural.h : natural.w; // the photo as it stands
+  const standH = turned ? natural.w : natural.h;
+  const k = Math.min(box.w / standW, box.h / standH);
+  const w = standW * k;
+  const h = standH * k;
+  const x = (box.w - w) / 2;
+  const y = box.h - h; // on the board, not floating mid-slot
+  const cx = x + w / 2;
+  const cy = y + h / 2;
+  const iw = natural.w * k;
+  const ih = natural.h * k;
+  return { x, y, w, h, cx, cy, deg: turn, image: { x: cx - iw / 2, y: cy - ih / 2, w: iw, h: ih } };
+}
+
 /**
  * Re-grid a shelf's facings into a compact board that fits them — no rows of
  * empty bays. Levels stay within the shelf's real row count; the remaining
@@ -287,6 +344,66 @@ export function compactFilledLayout(src: ShelfLayout, slots: ShelfSlot[]): Shelf
   }
   for (const b of out.bays) b.slots.sort((a, b) => a.u - b.u);
   return out;
+}
+
+/**
+ * A shelf section stocked the way a real one is: every product of `board`
+ * repeated in a run of facings side by side, each row filled edge to edge at
+ * a realistic facing width. The homepage's example planograms — a display
+ * only: a copy is marked in its id ("#2"), so nothing here can be mistaken
+ * for a pin that exists. Run lengths vary a little (a shelf of equal blocks
+ * reads as a diagram); `perRow` facings fill the fullest row.
+ */
+export function stockedLayout(board: ShelfLayout, opts: { perRow?: number; facingM?: number } = {}): ShelfLayout {
+  const perRow = Math.max(4, Math.round(opts.perRow ?? 12));
+  const facingM = Math.max(0.03, opts.facingM ?? 0.14);
+  const rows = Array.from({ length: board.levels }, (_, i) =>
+    board.bays.flatMap((b) => b.slots).filter((s) => s.level === i + 1).sort((a, b) => a.u - b.u)
+  );
+  // the row's facings, shared out by weight and finished by largest remainder
+  const runsOf = (n: number): number[] => {
+    if (n === 0) return [];
+    const weight = Array.from({ length: n }, (_, i) => [0.75, 1, 1.25][i % 3]!);
+    const scale = perRow / weight.reduce((a, b) => a + b, 0);
+    const exact = weight.map((w) => w * scale);
+    const runs = exact.map((e) => Math.max(1, Math.floor(e)));
+    let spare = perRow - runs.reduce((a, b) => a + b, 0);
+    const order = exact.map((e, i) => [e - Math.floor(e), i] as const).sort((a, b) => b[0] - a[0]);
+    for (const [, i] of order) {
+      if (spare <= 0) break;
+      runs[i]! += 1;
+      spare -= 1;
+    }
+    return runs;
+  };
+  const rowRuns = rows.map((r) => runsOf(r.length));
+  const totals = rowRuns.map((r) => r.reduce((a, b) => a + b, 0));
+  const width = Math.max(1, ...totals) * facingM;
+
+  const slots: ShelfSlot[] = [];
+  rows.forEach((products, ri) => {
+    const total = totals[ri]!;
+    if (!total) return;
+    const facingWidth = width / total;
+    let k = 0;
+    products.forEach((p, pi) => {
+      const run = rowRuns[ri]![pi]!;
+      for (let c = 0; c < run; c++, k++) {
+        slots.push({ ...p, locationId: c === 0 ? p.locationId : `${p.locationId}#${c + 1}`, u: (k + 0.5) / total, facingWidth });
+      }
+    });
+  });
+
+  const bayCount = Math.max(1, Math.round(width / DEFAULT_BAY_WIDTH));
+  const bays: ShelfBay[] = Array.from({ length: bayCount }, (_, i) => ({
+    index: i,
+    from: (i * width) / bayCount,
+    to: ((i + 1) * width) / bayCount,
+    slots: [],
+  }));
+  for (const s of slots) bays[Math.min(bayCount - 1, Math.floor(s.u * bayCount))].slots.push(s);
+  for (const b of bays) b.slots.sort((a, b) => a.u - b.u);
+  return { ...board, width, bays, meta: { ...board.meta, bays: bayCount, planWidth: width } };
 }
 
 /**

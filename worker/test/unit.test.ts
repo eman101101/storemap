@@ -153,7 +153,18 @@ describe('pinMetaJson', () => {
   it('omits unset fields and clamps pin sizes', async () => {
     const { pinMetaJson } = await import('../src/routes/catalog');
     expect(pinMetaJson({})).toBe('{}');
-    expect(JSON.parse(pinMetaJson({ pinW: 99, pinH: 0.001 }))).toEqual({ pinW: 3, pinH: 0.05 });
+    // a group pin's length may span a shelf run (40 m); its height stays a marker
+    expect(JSON.parse(pinMetaJson({ pinW: 99, pinH: 0.001 }))).toEqual({ pinW: 40, pinH: 0.05 });
+    expect(JSON.parse(pinMetaJson({ pinW: 12.5, pinH: 0.3 }))).toEqual({ pinW: 12.5, pinH: 0.3 });
+  });
+  it("stores a facing photo's quarter-turn (imgRot) snapped to 90°, and 0 explicitly so a turn can be undone", async () => {
+    const { pinMetaJson } = await import('../src/routes/catalog');
+    expect(JSON.parse(pinMetaJson({ imgRot: 95 }))).toEqual({ imgRot: 90 });
+    expect(JSON.parse(pinMetaJson({ imgRot: -90 }))).toEqual({ imgRot: 270 });
+    expect(JSON.parse(pinMetaJson({ imgRot: 450 }))).toEqual({ imgRot: 90 });
+    expect(JSON.parse(pinMetaJson({ imgRot: 0 }))).toEqual({ imgRot: 0 });
+    // the pin's own rotation on the map (`rot`) is not this field
+    expect(pinMetaJson({})).toBe('{}');
   });
 });
 

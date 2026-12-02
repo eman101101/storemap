@@ -11,6 +11,7 @@ import { productPhoto } from '../lib/productPhoto';
 import { aisleContents, aisleIcon, shelfContents } from '../lib/aisleInfo';
 import { placeGlyph } from '../lib/placeSymbols';
 import { shelfDepartments } from '../lib/departments';
+import { appPoint, elPoint, localRect, ROTATE_EVENT } from '../lib/screenRotation';
 import { AisleTooltip } from './Map3D';
 
 export type EditorTool =
@@ -165,14 +166,18 @@ export default function MapCanvas(props: Props) {
   useEffect(() => {
     const el = svgRef.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => {
-      const r = el.getBoundingClientRect();
+    const measure = () => {
+      const r = localRect(el);
       if (r.width && r.height) setSize({ w: r.width, h: r.height });
-    });
+    };
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
-    const r = el.getBoundingClientRect();
-    if (r.width && r.height) setSize({ w: r.width, h: r.height });
-    return () => ro.disconnect();
+    window.addEventListener(ROTATE_EVENT, measure);
+    measure();
+    return () => {
+      ro.disconnect();
+      window.removeEventListener(ROTATE_EVENT, measure);
+    };
   }, []);
 
   const fit = useCallback(() => {
@@ -190,8 +195,7 @@ export default function MapCanvas(props: Props) {
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      const rect = el.getBoundingClientRect();
-      const p = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+      const p = elPoint(el, e);
       const k = Math.exp(-e.deltaY * 0.0016);
       zoomAt(p, k);
     };
@@ -315,10 +319,10 @@ export default function MapCanvas(props: Props) {
   }, [focus?.seq]);
 
   const toWorld = (e: { clientX: number; clientY: number }): WorldPt => {
-    const rect = svgRef.current!.getBoundingClientRect();
+    const p = elPoint(svgRef.current!, e);
     return {
-      x: (e.clientX - rect.left - viewport.tx) / viewport.scale,
-      y: (e.clientY - rect.top - viewport.ty) / viewport.scale,
+      x: (p.x - viewport.tx) / viewport.scale,
+      y: (p.y - viewport.ty) / viewport.scale,
     };
   };
   const toScreenPt = (p: WorldPt) => ({ x: p.x * viewport.scale + viewport.tx, y: p.y * viewport.scale + viewport.ty });
@@ -395,7 +399,8 @@ export default function MapCanvas(props: Props) {
     } catch {
       // synthetic/untracked pointer (e.g. automated events) — capture is best-effort
     }
-    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const pt = appPoint(e);
+    pointers.current.set(e.pointerId, pt);
     // a press starts a gesture — hide hover cards until the pointer settles again
     setHoverShelf(null);
     setHoverGroupShelfId(null);
@@ -404,7 +409,7 @@ export default function MapCanvas(props: Props) {
     // Two pointers → pinch zoom takes over (viewer and editor).
     if (pointers.current.size === 2) {
       const pts = [...pointers.current.values()];
-      const rect = svg.getBoundingClientRect();
+      const rect = localRect(svg);
       const mid = { x: (pts[0].x + pts[1].x) / 2 - rect.left, y: (pts[0].y + pts[1].y) / 2 - rect.top };
       pinch.current = {
         dist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y),
@@ -433,7 +438,7 @@ export default function MapCanvas(props: Props) {
     // unselectable and unmovable while the lock is on.
     if (!edit || locked) {
       onSelect?.(null);
-      interaction.current = { kind: 'pan', start: { x: e.clientX, y: e.clientY }, vp: viewport, moved: false };
+      interaction.current = { kind: 'pan', start: pt, vp: viewport, moved: false };
       return;
     }
 
@@ -461,7 +466,7 @@ export default function MapCanvas(props: Props) {
         interaction.current = { kind: 'move-pin', locationId: bestPin.location.id, productId: bestPin.product.id, moved: false, origX: bestPin.location.x, origY: bestPin.location.y };
         return;
       }
-      interaction.current = { kind: 'pan', start: { x: e.clientX, y: e.clientY }, vp: viewport, moved: false };
+      interaction.current = { kind: 'pan', start: pt, vp: viewport, moved: false };
       return;
     }
 
@@ -506,7 +511,7 @@ export default function MapCanvas(props: Props) {
         }
       }
       if (isPanButton) {
-        interaction.current = { kind: 'pan', start: { x: e.clientX, y: e.clientY }, vp: viewport, moved: false };
+        interaction.current = { kind: 'pan', start: pt, vp: viewport, moved: false };
         return;
       }
       // a click (no drag) straight on a product pin selects the product — even
@@ -553,7 +558,7 @@ export default function MapCanvas(props: Props) {
           interaction.current = { kind: 'move', id: hit.id, start: w, orig: hit, moved: false, began: false };
         }
       } else if (e.button === 0) {
-        interaction.current = { kind: 'pan', start: { x: e.clientX, y: e.clientY }, vp: viewport, moved: false };
+        interaction.current = { kind: 'pan', start: pt, vp: viewport, moved: false };
       }
       return;
     }
@@ -642,7 +647,8 @@ export default function MapCanvas(props: Props) {
       setHoverGroupShelfId(null);
     }
 
-    if (pointers.current.has(e.pointerId)) pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const pt = appPoint(e);
+    if (pointers.current.has(e.pointerId)) pointers.current.set(e.pointerId, pt);
     if (pinch.current && pointers.current.size === 2) {
       const pts = [...pointers.current.values()];
       const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
@@ -662,8 +668,8 @@ export default function MapCanvas(props: Props) {
     const it = interaction.current;
     if (!it) return;
     if (it.kind === 'pan') {
-      const dx = e.clientX - it.start.x;
-      const dy = e.clientY - it.start.y;
+      const dx = pt.x - it.start.x;
+      const dy = pt.y - it.start.y;
       if (Math.abs(dx) + Math.abs(dy) > 4) it.moved = true;
       onViewport({ ...it.vp, tx: it.vp.tx + dx, ty: it.vp.ty + dy });
       return;
@@ -1183,10 +1189,7 @@ export default function MapCanvas(props: Props) {
     () => (hoverShelfEl?.type === 'shelf' ? shelfContents(hoverShelfEl, stockPins) : null),
     [hoverShelfEl, stockPins]
   );
-  const svgPoint = (e: React.PointerEvent) => {
-    const rect = svgRef.current!.getBoundingClientRect();
-    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
-  };
+  const svgPoint = (e: React.PointerEvent) => elPoint(svgRef.current!, e);
 
   return (
     <>
@@ -1200,7 +1203,7 @@ export default function MapCanvas(props: Props) {
         onContextMenu={(e) => {
           e.preventDefault(); // the browser menu breaks gesture state here
           onMapContextMenu?.(
-            { x: e.clientX, y: e.clientY },
+            appPoint(e),
             toWorld(e as unknown as React.PointerEvent<SVGSVGElement>)
           );
         }}

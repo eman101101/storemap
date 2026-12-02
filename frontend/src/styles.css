@@ -26,6 +26,8 @@
   --el-wall-fill: #4b5147;
   --el-wall-stroke: #3b4038;
   --font: 'Allo', 'Inter Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --app-w: 100vw;
+  --app-h: 100dvh;
   color-scheme: light;
 }
 
@@ -200,7 +202,7 @@ label.field > span { display: block; font-size: 13px; font-weight: 600; color: v
      of the viewport left that bar below the fold on nearly every screen.
      --hero-above is this section's measured offset from the top of the page
      (Landing sets it); the 36px is the section's own top padding plus air. */
-  height: clamp(300px, calc(100dvh - var(--hero-above, 434px) - 36px), 660px);
+  height: clamp(300px, calc(var(--app-h) - var(--hero-above, 434px) - 36px), 660px);
   box-shadow: 0 18px 50px rgba(25, 35, 25, 0.14);
   /* same base colour as the page, with a cool wash: blue in light mode,
      dark purple in dark mode */
@@ -217,7 +219,7 @@ label.field > span { display: block; font-size: 13px; font-weight: 600; color: v
 @media (max-width: 860px) {
   .hero { padding-top: 20px; gap: 14px; }
   /* the same, leaving the CTA row (~110px) on the first screen too */
-  .hero-visual { height: clamp(260px, calc(100dvh - var(--hero-above, 236px) - 130px), 460px); }
+  .hero-visual { height: clamp(260px, calc(var(--app-h) - var(--hero-above, 236px) - 130px), 460px); }
 }
 /* an example still loading, or one that failed — never a silent blank slide */
 .hero-wait {
@@ -273,14 +275,14 @@ label.field > span { display: block; font-size: 13px; font-weight: 600; color: v
 
 /* ---------- Editor layout ---------- */
 .editor {
-  height: 100dvh; display: flex; flex-direction: column; min-height: 0;
+  height: var(--app-h); display: flex; flex-direction: column; min-height: 0;
   overflow: hidden; /* everything fits the viewport — no page scrollbars */
 }
 /* Editor routes keep the site nav above the workspace: the shell caps at the
    viewport and the editor flexes into the space below the nav. Without this
    the 100dvh editor stacks past the viewport by the nav's height, the page
    scrolls, and the map pokes out above the bars (2D). */
-.app-shell.has-editor { height: 100dvh; overflow: hidden; }
+.app-shell.has-editor { height: var(--app-h); overflow: hidden; }
 .app-shell.has-editor .editor { height: auto; flex: 1; min-height: 0; }
 .editor-top {
   display: flex; align-items: center; gap: 10px; padding: 8px 12px;
@@ -435,9 +437,9 @@ html[data-mode='dark'] .tool-rail .tool-btn.danger:not(:disabled):hover { backgr
 .qr-box img { width: 190px; height: 190px; image-rendering: pixelated; }
 
 /* ---------- Viewer (full-bleed immersive) ---------- */
-.viewer-full { height: 100dvh; display: flex; flex-direction: column; background: var(--map-bg); }
-.viewer-loading { height: 100dvh; display: grid; place-items: center; }
-.viewer-error { min-height: 100dvh; display: grid; place-items: center; padding: 20px; }
+.viewer-full { height: var(--app-h); display: flex; flex-direction: column; background: var(--map-bg); }
+.viewer-loading { height: var(--app-h); display: grid; place-items: center; }
+.viewer-error { min-height: var(--app-h); display: grid; place-items: center; padding: 20px; }
 .viewer-map { flex: 1; position: relative; min-height: 0; background: var(--map-bg); overflow: hidden; }
 .viewer-map > svg { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
 
@@ -735,7 +737,7 @@ html[data-mode='dark'] .tool-rail .tool-btn.danger:not(:disabled):hover { backgr
   /* photo · name · close on one row, the actions on their own row below —
      sharing a row, three buttons squeezed the name down to "Greek …" */
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px 10px;
-  width: max-content; max-width: min(460px, calc(100vw - 24px));
+  width: max-content; max-width: min(460px, calc(var(--app-w) - 24px));
   padding: 10px 12px; border-radius: 12px; box-shadow: 0 4px 18px rgba(0,0,0,0.12);
 }
 .product-sheet .sheet-info { min-width: 0; }
@@ -746,7 +748,7 @@ html[data-mode='dark'] .tool-rail .tool-btn.danger:not(:disabled):hover { backgr
 .sheet-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
 /* a section picked in the search: its shelf groups wrap under its name — two
    rows show at once, the rest scroll */
-.section-sheet { max-width: min(540px, calc(100vw - 24px)); }
+.section-sheet { max-width: min(540px, calc(var(--app-w) - 24px)); }
 .section-sheet .sheet-groups {
   grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px;
   max-height: 78px; overflow-y: auto;
@@ -776,7 +778,7 @@ html[data-mode='dark'] .tool-rail .tool-btn.danger:not(:disabled):hover { backgr
 /* the trip panel and its "not in this store" note stack in one column, so the
    note always sits exactly above the panel whatever the panel's height */
 .trip-stack {
-  position: absolute; bottom: 52px; left: 12px; z-index: 8; width: 300px; max-width: calc(100vw - 24px);
+  position: absolute; bottom: 52px; left: 12px; z-index: 8; width: 300px; max-width: calc(var(--app-w) - 24px);
   display: flex; flex-direction: column; gap: 6px; pointer-events: none;
 }
 .trip-stack > * { pointer-events: auto; }
@@ -885,7 +887,7 @@ html[data-mode='dark'] .tool-rail .tool-btn.danger:not(:disabled):hover { backgr
 }
 .modal {
   background: var(--surface); border-radius: 16px; box-shadow: 0 24px 60px rgba(0,0,0,0.25);
-  width: 100%; max-width: 460px; max-height: 86dvh; overflow-y: auto; padding: 22px;
+  width: 100%; max-width: 460px; max-height: calc(var(--app-h) * 0.86); overflow-y: auto; padding: 22px;
 }
 .modal.xwide { max-width: min(1240px, 100%); }
 .modal h3 { margin: 0 0 14px; font-size: 18px; }
@@ -1416,7 +1418,7 @@ html[data-mode='dark'] .gh-walker circle { stroke: #131518; }
   margin: 0 auto;
   width: 100%;
   height: auto;
-  max-height: 62dvh;
+  max-height: calc(var(--app-h) * 0.62);
   min-width: calc(var(--planogram-w) * 0.6);
   max-width: calc(var(--planogram-w) * 1.9);
 }
@@ -1689,7 +1691,7 @@ kbd {
   .floor-float { order: 2; max-width: 100%; overflow-x: auto; }
   .route-badge, .browse-badge { order: 3; }
   .dir-panel { order: 4; width: auto; max-width: 100%; }
-  .trip-panel { order: 5; width: auto; max-width: 100%; max-height: 34dvh; overflow-y: auto; }
+  .trip-panel { order: 5; width: auto; max-width: 100%; max-height: calc(var(--app-h) * 0.34); overflow-y: auto; }
   .map-hint { order: 6; max-width: 100%; text-align: center; }
   /* an opened pan pad is 138px wide: the stack steps aside for it */
   .viewer-map.pad-open .viewer-stack { padding-right: 154px; }
@@ -1718,3 +1720,54 @@ kbd {
 .el-label.isle { paint-order: stroke; stroke: #ffffff; }
 html[data-mode='dark'] .el-label { paint-order: stroke; stroke: rgba(8, 10, 9, 0.6); stroke-width: 0.09em; }
 html[data-mode='dark'] .el-label.isle { stroke: rgba(8, 10, 9, 0.85); stroke-width: 0.14em; }
+
+/* ---------- Mobile rotate-screen (90° clockwise software landscape) ---------- */
+.rotate-screen-btn, .zoom-column .rotate-screen-btn { display: none; }
+.topnav-rotate {
+  border: 1px solid var(--line); background: var(--surface); color: var(--ink-soft);
+  border-radius: 9px; width: 34px; height: 34px; padding: 0; cursor: pointer;
+  align-items: center; justify-content: center; flex-shrink: 0;
+}
+.topnav-rotate:hover { background: var(--hover); color: var(--ink); }
+.rotate-screen-btn.active, .zoom-column .rotate-screen-btn.active {
+  background: var(--green); border-color: var(--green); color: #ffffff;
+}
+.rotate-screen-btn.active:hover, .zoom-column .rotate-screen-btn.active:hover { background: var(--green-dark); color: #ffffff; }
+@media (max-width: 860px), (pointer: coarse) {
+  .rotate-screen-btn, .zoom-column .rotate-screen-btn { display: inline-flex; }
+  /* editor already shows the rotate button in its ZoomPad — avoid a duplicate in TopNav */
+  .app-shell.has-editor .topnav .topnav-rotate { display: none; }
+}
+html.rotate-90 {
+  --app-w: 100dvh;
+  --app-h: 100dvw;
+}
+html.rotate-90 body { overflow: hidden; }
+html.rotate-90 #root {
+  position: fixed;
+  top: 0;
+  left: 100vw;
+  width: 100vh;
+  width: 100dvh;
+  height: 100vw;
+  height: 100dvw;
+  transform: rotate(90deg);
+  transform-origin: 0 0;
+  overflow: auto;
+}
+/* keep the toggle reachable if the user resizes while rotated */
+html.rotate-90 .rotate-screen-btn, html.rotate-90 .zoom-column .rotate-screen-btn { display: inline-flex; }
+html.rotate-90 .app-shell.has-editor .topnav .topnav-rotate { display: none; }
+/* in rotated landscape, width is generous (~844px) and height is tight (~390px):
+   keep the viewer top bar on one row so the map keeps its vertical room */
+html.rotate-90 .viewer-top-break { display: none; }
+html.rotate-90 .viewer-ui-top { flex-wrap: nowrap; }
+html.rotate-90 .store-pill { flex: 0 1 auto; max-width: 240px; }
+html.rotate-90 .search-float { flex: 1 1 220px; }
+html.rotate-90 .fly-btn { flex: 0 0 auto; }
+html.rotate-90 .editor-top .store-name { flex-basis: auto; }
+html.rotate-90 .zoom-column button { width: 40px; height: 40px; font-size: 18px; }
+html.rotate-90 .editor-side { width: min(320px, calc(var(--app-w) * 0.45)); }
+html.rotate-90 .side-open .side-handle { right: min(320px, calc(var(--app-w) * 0.45)); }
+html.rotate-90 .side-open .pan-pad { right: calc(min(320px, calc(var(--app-w) * 0.45)) + 12px); }
+html.rotate-90 .side-open .zoom-column { right: calc(min(320px, calc(var(--app-w) * 0.45)) + 12px); }

@@ -184,8 +184,8 @@ test('editor: opens, outline lists elements, history snapshots', async ({ page }
   // Add-item from the map: the product tool now opens in Group mode by
   // default — switch to 📍 Single, then clicking empty space opens the
   // product form anchored at that spot (a free pin, no auto-created area)
-  // the tool rail is labelled in the store's own words (a store holds products)
-  await page.getByRole('button', { name: /Add product group/ }).click();
+  // the tool rail keeps "Add item group" across all store kinds
+  await page.getByRole('button', { name: /Add item group/ }).click();
   await page.getByRole('button', { name: '📍 Single' }).click();
   // mid-map empty space: clear of the shelves, the left tool rail and the
   // open side-panel drawer that overlays the right edge

@@ -6,20 +6,21 @@
  * viewer and the tests.
  */
 import type { MapElement, ProductLocation, ShelfWindow } from '../types';
-import { computeShelfLayout, type ShelfLayout, type ShelfSlot } from './shelfLayout';
+import { computeShelfLayout, photoTurn, type ShelfLayout, type ShelfSlot } from './shelfLayout';
 
 /** The shelf, level and place along it that a facing's meta records (a
- *  generated item carries all three). */
-export function facingPlace(location: { meta?: string | null }): { shelfId: string | null; level: number | null; u: number | null } {
+ *  generated item carries all three), and its photo's quarter-turn. */
+export function facingPlace(location: { meta?: string | null }): { shelfId: string | null; level: number | null; u: number | null; rot: number } {
   try {
     const m = JSON.parse(location.meta || '{}');
     return {
       shelfId: typeof m.shelfId === 'string' ? m.shelfId : null,
       level: Number.isFinite(Number(m.shelf_level)) ? Number(m.shelf_level) : null,
       u: typeof m.u === 'number' ? m.u : null,
+      rot: photoTurn(m.imgRot),
     };
   } catch {
-    return { shelfId: null, level: null, u: null };
+    return { shelfId: null, level: null, u: null, rot: 0 };
   }
 }
 
@@ -100,7 +101,7 @@ export function windowLayout(shelf: MapElement, win: ShelfWindow, inline: ShelfS
   for (const { location, product } of win.slots) {
     const place = facingPlace(location);
     const level = Math.min(8, Math.max(1, Math.round(place.level ?? 1)));
-    catalogue.push({ product, locationId: location.id, u: at(place.u ?? win.u), level, facingWidth: 1 });
+    catalogue.push({ product, locationId: location.id, u: at(place.u ?? win.u), level, facingWidth: 1, rot: place.rot });
   }
   const own = inline.filter((s) => s.u >= from && s.u <= win.to).map((s) => ({ ...s, u: at(s.u) }));
 

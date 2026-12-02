@@ -14,6 +14,9 @@ export interface Env {
   HANKO_APP_URL?: string;
   TURNSTILE_SITE_KEY?: string;
   TURNSTILE_SECRET_KEY?: string;
+  STRIPE_SECRET_KEY?: string;
+  STRIPE_WEBHOOK_SECRET?: string;
+  STRIPE_STORAGE_CENTS_PER_200MB?: string;
   CREDENTIALS_KEY?: string;
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;
@@ -36,6 +39,8 @@ export interface Config {
   hanko: { apiUrl: string; appUrl: string };
   // the public half of Cloudflare Turnstile (the secret stays in env only)
   turnstileSiteKey: string;
+  // Stripe Checkout for pay-as-you-go photo storage (200 MB packs; secrets stay in env)
+  stripe: { enabled: boolean; centsPer200Mb: number };
 }
 
 /** Shared Hono generics: every sub-app sees the same bindings + variables. */
@@ -64,6 +69,10 @@ export function makeConfig(env: Env, origin: string): Config {
       appUrl: (env.HANKO_APP_URL || env.PUBLIC_BASE_URL || origin).replace(/\/+$/, ''),
     },
     turnstileSiteKey: env.TURNSTILE_SITE_KEY || '',
+    stripe: {
+      enabled: Boolean(env.STRIPE_SECRET_KEY),
+      centsPer200Mb: Math.max(1, Math.round(Number(env.STRIPE_STORAGE_CENTS_PER_200MB || 50))),
+    },
   };
 }
 
@@ -75,6 +84,8 @@ export function providersConfigured(config: Config) {
     hankoApiUrl: config.hanko.apiUrl,
     // the public half of the Turnstile pair — an empty string means "no widget"
     turnstileSiteKey: config.turnstileSiteKey,
+    stripe: config.stripe.enabled,
+    stripeCentsPer200Mb: config.stripe.centsPer200Mb,
     dev: config.devLogin,
   };
 }

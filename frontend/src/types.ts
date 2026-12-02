@@ -16,7 +16,17 @@ export interface AuthInfo {
   user: User | null;
   /** Which sign-ins this instance offers. `hankoApiUrl` is the tenant URL the
    *  <hanko-auth> widget registers against (public — the browser calls it). */
-  providers: { hanko: boolean; hankoApiUrl?: string; /** Turnstile site key — empty string = no bot-check widget */ turnstileSiteKey?: string; dev: boolean };
+  providers: {
+    hanko: boolean;
+    hankoApiUrl?: string;
+    /** Turnstile site key — empty string = no bot-check widget */
+    turnstileSiteKey?: string;
+    /** Stripe Checkout enabled for pay-as-you-go photo storage */
+    stripe?: boolean;
+    /** Price in USD cents per 200 MB storage pack (default 50 = $0.50) */
+    stripeCentsPer200Mb?: number;
+    dev: boolean;
+  };
 }
 
 export interface Store {

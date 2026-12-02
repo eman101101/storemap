@@ -6,6 +6,7 @@
  */
 import { useRef, useState } from 'react';
 import { Modal } from './ui';
+import { elPoint, localRect } from '../lib/screenRotation';
 
 interface CropRect { x: number; y: number; w: number; h: number }
 
@@ -27,11 +28,13 @@ export default function CropModal({
 
   /** Pointer position clamped to the displayed image box. */
   const rel = (e: React.PointerEvent) => {
-    const box = imgRef.current?.getBoundingClientRect();
-    if (!box) return { x: 0, y: 0 };
+    const el = imgRef.current;
+    if (!el) return { x: 0, y: 0 };
+    const box = localRect(el);
+    const pt = elPoint(el, e);
     return {
-      x: Math.max(0, Math.min(box.width, e.clientX - box.left)),
-      y: Math.max(0, Math.min(box.height, e.clientY - box.top)),
+      x: Math.max(0, Math.min(box.width, pt.x)),
+      y: Math.max(0, Math.min(box.height, pt.y)),
     };
   };
 
@@ -60,7 +63,7 @@ export default function CropModal({
 
   const apply = () => {
     const img = imgRef.current;
-    const box = imgRef.current?.getBoundingClientRect();
+    const box = img ? localRect(img) : null;
     if (!img || !box || !rect || !nat || rect.w < MIN_SIZE || rect.h < MIN_SIZE) return;
     try {
       // display px → natural px, then crop onto a canvas (WebP, q0.85)

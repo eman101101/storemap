@@ -351,9 +351,11 @@ app.delete('/products/:id', requireAuth, async (c) => {
 /**
  * Location meta JSON, in one place so the Workers and Express engines persist
  * the same fields: the owning shelf, the planogram placement (row + facing
- * width), the pin's own marker size and the group-model flags (groupPin = the
- * group's one map pin, groupOnly = a planogram-only facing that never draws
- * as a pin). Undefined fields are omitted, pin sizes clamp to 0.05–3 m.
+ * width), the pin's own marker size, the facing photo's quarter-turn and the
+ * group-model flags (groupPin = the group's one map pin, groupOnly = a
+ * planogram-only facing that never draws as a pin). Undefined fields are
+ * omitted; pin length clamps to 0.05–40 m (a group pin can span a shelf run),
+ * height to 0.05–3 m.
  */
 export function pinMetaJson(fields: {
   shelfId?: string | null;
@@ -361,16 +363,22 @@ export function pinMetaJson(fields: {
   facingW?: number;
   pinW?: number;
   pinH?: number;
+  /** the facing photo's quarter-turn in degrees — snapped to 0/90/180/270;
+   *  sent explicitly (0 included) so a turn can be undone. Not `rot`: that is
+   *  the pin's own rotation on the map. */
+  imgRot?: number;
   groupOnly?: boolean;
   groupPin?: boolean;
 }): string {
   const { shelfId, shelfLevel, facingW, pinW, pinH, groupOnly, groupPin } = fields;
+  const imgRot = fields.imgRot === undefined ? undefined : (((Math.round(fields.imgRot / 90) * 90) % 360) + 360) % 360;
   return JSON.stringify({
     ...(shelfId ? { shelfId } : {}),
     ...(shelfLevel !== undefined ? { shelf_level: shelfLevel } : {}),
     ...(facingW !== undefined ? { w: facingW } : {}),
-    ...(pinW !== undefined ? { pinW: Math.min(3, Math.max(0.05, pinW)) } : {}),
+    ...(pinW !== undefined ? { pinW: Math.min(40, Math.max(0.05, pinW)) } : {}),
     ...(pinH !== undefined ? { pinH: Math.min(3, Math.max(0.05, pinH)) } : {}),
+    ...(imgRot !== undefined ? { imgRot } : {}),
     ...(groupOnly ? { groupOnly: 1 } : {}),
     ...(groupPin ? { groupPin: 1 } : {}),
   });
@@ -398,6 +406,7 @@ app.post('/products/:id/locations', requireAuth, async (c) => {
     facingW: num(body?.facingW),
     pinW: num(body?.pinW),
     pinH: num(body?.pinH),
+    imgRot: num(body?.imgRot),
     groupOnly: body?.groupOnly === true,
     groupPin: body?.groupPin === true,
   });

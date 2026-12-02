@@ -42,6 +42,15 @@ export const config = {
     siteKey: env.TURNSTILE_SITE_KEY || '',
     secretKey: env.TURNSTILE_SECRET_KEY || '',
   },
+  // Stripe Checkout for pay-as-you-go photo storage (200 MB packs). Unset →
+  // self-host mode (direct free quota top-ups, no payment required).
+  stripe: {
+    secretKey: env.STRIPE_SECRET_KEY || '',
+    webhookSecret: env.STRIPE_WEBHOOK_SECRET || '',
+    // USD cents per 200 MB pack. Cloudflare R2 is ~$0.003/mo per 200 MB;
+    // Stripe's minimum card charge is 50 cents ($0.50).
+    centsPer200Mb: Math.max(1, Math.round(Number(env.STRIPE_STORAGE_CENTS_PER_200MB || 50))),
+  },
   // Local/demo login without OAuth credentials. Never available in production
   // unless explicitly enabled.
   devLogin: env.ENABLE_DEV_LOGIN === 'true' || (!isProd && env.ENABLE_DEV_LOGIN !== 'false'),
@@ -85,6 +94,9 @@ export function providersConfigured() {
     hankoApiUrl: config.hanko.apiUrl,
     // the public half of the Turnstile pair — an empty string means "no widget"
     turnstileSiteKey: config.turnstile.siteKey,
+    // Stripe pay-as-you-go storage billing: when configured, top-ups redirect to Checkout
+    stripe: Boolean(config.stripe.secretKey),
+    stripeCentsPer200Mb: config.stripe.centsPer200Mb,
     dev: config.devLogin,
   };
 }

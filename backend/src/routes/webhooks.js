@@ -5,8 +5,10 @@
  * parser; this route reads req.body as the untouched Buffer.
  */
 import { Router } from 'express';
+import { config } from '../config.js';
 import { sendJson } from '../lib/http.js';
 import { webhookHmacValid, handleWebhook, storeIdForShop, credentialsFor } from '../lib/shopify.js';
+import { verifyStripeSignature, handleStripeWebhookEvent } from '../lib/stripe.js';
 
 const router = Router();
 
@@ -41,6 +43,33 @@ router.post('/', async (req, res) => {
   } catch (err) {
     console.error('Shopify webhook failed:', err.message);
     sendJson(res, 200, { ok: false, error: 'Webhook could not be processed' });
+  }
+});
+
+/** Stripe webhooks: POST /api/webhooks/stripe. Verified against the raw body
+ *  using the Stripe-Signature HMAC-SHA256 header (`t=...,v1=...`). */
+export const stripeWebhookRouter = Router();
+
+stripeWebhookRouter.post('/', (req, res) => {
+  const secret = config.stripe.webhookSecret;
+  if (!secret) return sendJson(res, 503, { error: 'Stripe webhook secret is not configured' });
+
+  const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.from(JSON.stringify(req.body) ?? '');
+  if (!verifyStripeSignature(raw, req.headers['stripe-signature'], secret)) {
+    return sendJson(res, 401, { error: 'Invalid Stripe signature' });
+  }
+  let event;
+  try {
+    event = JSON.parse(raw.toString('utf8'));
+  } catch {
+    return sendJson(res, 400, { error: 'Malformed body' });
+  }
+  try {
+    const result = handleStripeWebhookEvent(event);
+    sendJson(res, 200, { ok: true, result });
+  } catch (err) {
+    console.error('Stripe webhook failed:', err.message);
+    sendJson(res, 500, { ok: false, error: 'Webhook could not be processed' });
   }
 });
 
