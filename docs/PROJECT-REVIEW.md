@@ -1,7 +1,7 @@
 # StoreMap — Project Review & Progress Tracker
 
-**As of** 2026-12-04 · **last commit** `df58c7c` · **live on item.place** `df58c7c`
-(Worker version `72dbf495`) — nothing is waiting to deploy
+**As of** 2026-12-04 · **live on item.place** `df58c7c` (Worker version `72dbf495`) —
+the code on `main` is the code that runs; nothing is waiting to deploy
 
 This is a plain-language review of every system in the project, the open risks in priority
 order, and a tracker of what is built, committed, live or still open. Read §1–2 for the
@@ -27,7 +27,7 @@ pharmacy, facility) because the wording adapts to the kind of place.
 | Tests (2026-12-04) | worker **134/134** in 14 files (115 unit, 19 on the real runtime) + types clean · frontend **403/403** in 30 files + types clean · e2e **9 journeys** |
 | Production | Cloudflare Worker `storemap` + D1 + R2 — the only server. Hanko sign-in **on**. Stripe is **not configured**, so the Photo plan is explained but not sold |
 | Deployed | `df58c7c` — everything in the repo: the six features of `4f14bb8`, then one engine, the Photo plan, sessions, the photo meter, the WebGL engine, the seeder fix, and the planogram work of this round |
-| Not deployed | Nothing: the live site and `main` are the same commit |
+| Not deployed | Nothing that runs: a commit after `df58c7c` has only changed this review |
 
 How "what is live" was checked (2026-12-04): `npm run deploy` reported version
 `72dbf495`; the live `/api/auth/me` answers with `photoPlan`; the live database lists
