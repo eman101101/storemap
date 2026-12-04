@@ -4,7 +4,7 @@ import { api } from '../api';
 import Map3D from './Map3D';
 import GridHero, { BlockText } from './GridHero';
 import { PlanogramSvg } from './ShelfDetail';
-import { compactFilledLayout, computeShelfLayout, stockedLayout, type ShelfLayout, type ShelfSlot } from '../lib/shelfLayout';
+import { compactFilledLayout, computeShelfLayout, photoTurn, stockedLayout, type ShelfLayout, type ShelfSlot } from '../lib/shelfLayout';
 import { buildGroupPins } from '../lib/itemGroups';
 import { useAuth } from '../App';
 import type { Product, ProductLocation, PublicStorePayload, RectGeom } from '../types';
@@ -206,7 +206,7 @@ function HeroMap({ data, kind }: { data: PublicStorePayload; kind: string }) {
 }
 
 /** One shelf the homepage could show as a planogram. */
-interface PlanogramPick {
+export interface PlanogramPick {
   layout: ShelfLayout;
   /** the compact board the card draws (same re-grid as the store view) */
   board: ShelfLayout;
@@ -274,13 +274,15 @@ function usePlanogramPicks(payloads: Record<string, PublicStorePayload | null>):
   }, [payloads]);
 }
 
-function ShelfCard({ pick }: { pick: PlanogramPick }) {
+/** The homepage's planogram card — the stocked example with its local edit
+ *  mode. Exported for its test. */
+export function ShelfCard({ pick }: { pick: PlanogramPick }) {
   const { label, store, board, coverage, total } = pick;
   // the homepage planogram is a live sandbox: Edit-planogram keeps the layout
-  // exactly as shown and unlocks free dragging, row add/remove, length and
-  // per-item resize — purely local, nothing is saved. It opens stocked the way
-  // a real shelf is: every product in a run of facings, rows filled edge to
-  // edge, priced on the shelf edge.
+  // exactly as shown and unlocks free dragging, row add/remove, length,
+  // per-item resize and a quarter-turn for a photo — purely local, nothing is
+  // saved. It opens stocked the way a real shelf is: every product in a run
+  // of facings, rows filled edge to edge, priced on the shelf edge.
   const [layout, setLayout] = useState<ShelfLayout>(() => stockedLayout(board));
   const [editing, setEditing] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -303,6 +305,10 @@ function ShelfCard({ pick }: { pick: PlanogramPick }) {
     patchSlots((s) =>
       s.locationId === locationId ? { ...s, facingWidth: Math.min(3, Math.max(0.05, w)) } : s
     );
+  // a photo is turned for its item's whole run: one facing standing sideways
+  // between upright neighbours reads as a glitch, not as a choice
+  const turnPhoto = (productId: string) =>
+    patchSlots((s) => (s.product.id === productId ? { ...s, rot: (photoTurn(s.rot) + 90) % 360 } : s));
   const setRows = (levels: number) => {
     const next = Math.min(8, Math.max(1, levels));
     setLayout((prev) => ({
@@ -330,7 +336,7 @@ function ShelfCard({ pick }: { pick: PlanogramPick }) {
           type="button"
           className={`btn sm ${editing ? 'primary' : ''}`}
           onClick={() => { setEditing((v) => !v); setSelectedId(null); }}
-          title="Rearrange, resize, add/remove rows and change length — a local test, nothing is saved"
+          title="Rearrange, resize, add/remove rows, change length and turn a photo — a local test, nothing is saved"
         >
           {editing ? '✓ Done' : '✎ Edit planogram'}
         </button>
@@ -368,7 +374,17 @@ function ShelfCard({ pick }: { pick: PlanogramPick }) {
               <b style={{ minWidth: 44 }}>{selected.facingWidth.toFixed(2)} m</b>
             </label>
           )}
-          <span className="muted">drag items · tap a photo to resize — nothing is saved</span>
+          {selected && (selected.product.image_url || selected.product.image_crop_url) && (
+            <button
+              type="button"
+              className="btn sm"
+              title="Turn the photo a quarter-turn — a photo saved sideways stands upright"
+              onClick={() => turnPhoto(selected.product.id)}
+            >
+              ⟳ Rotate{selected.rot ? ` ${selected.rot}°` : ''}
+            </button>
+          )}
+          <span className="muted">drag items · tap an item to resize it or turn its photo — nothing is saved</span>
         </div>
       )}
       {!editing && (

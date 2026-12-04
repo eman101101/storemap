@@ -1,45 +1,75 @@
 # StoreMap — Architecture & Technical Reference
 
 This document is the deep, implementation-level companion to [README.md](../README.md)
-(the what/why) and [PLAN.md](PLAN.md) (the original design plan). For
-function-by-function documentation of every file see [CODE_REFERENCE.md](CODE_REFERENCE.md);
-for the prioritized backlog see [IMPROVEMENTS.md](IMPROVEMENTS.md); for scale/mobile
-see [INFRASTRUCTURE.md](INFRASTRUCTURE.md) and [MOBILE-APPS.md](MOBILE-APPS.md). It explains **how
-every part of StoreMap actually works**: the data model, the server, the 2D SVG map
-engine, the hand-rolled 3D engine (with the full camera and clipping math), the
-wayfinder, the editor, the demo seeder, and the test suite.
+(the what/why) and [PLAN.md](PLAN.md) (the original design plan — a historical
+document). For function-by-function documentation of every file see [CODE_REFERENCE.md](CODE_REFERENCE.md);
+for the prioritized backlog see [IMPROVEMENTS.md](IMPROVEMENTS.md); for scale, backups
+and cost see [INFRASTRUCTURE.md](INFRASTRUCTURE.md). It explains **how
+every part of StoreMap actually works**: the data model, the Worker, the 2D SVG map
+engine, the two 3D engines (the classic painter with the full camera and clipping
+math, and the WebGL engine beside it), the wayfinder, the editor, the photo meter
+and the Photo plan, the demo seeder, and the test suites.
 
 ---
 
 ## 1. System overview
 
 ```
-┌───────────────────────────────┐        ┌──────────────────────────────────────┐
-│ Browser (any device)          │        │ Node.js ≥ 22.5 — one process         │
-│                               │        │                                      │
-│  React 19 SPA (Vite build)    │──API──▶│ Express                              │
-│  ┌─────────────────────────┐  │ static │  ├─ Auth: Hanko (RS256 JWT)            │
-│  │ Shopper viewer /s/:slug │  │        │  ├─ REST API (JSON)                  │
-│  │  · 2D SVG map engine    │  │        │  ├─ StockTrack v1 key API            │
-│  │  · 3D canvas engine     │  │        │  ├─ Static file server (SPA + imgs)  │
-│  │  · A* wayfinder         │  │        │  └─ node:sqlite (WAL) data/storemap.db│
-│  │ Editor /dashboard/...   │  │        │                                      │
-│  └─────────────────────────┘  │        │    data/uploads/ (floor plans, logos)│
-└───────────────────────────────┘        └──────────────────────────────────────┘
+┌───────────────────────────────┐        ┌────────────────────────────────────────┐
+│ Browser (any device)          │        │ Cloudflare Worker — one engine         │
+│                               │        │ (worker/src/index.ts, Hono)            │
+│  React 19 SPA (Vite build)    │──API──▶│ ├─ Auth: Hanko (RS256 JWT)             │
+│  ┌─────────────────────────┐  │ assets │ ├─ Sessions: one row per sign-in       │
+│  │ Shopper viewer /s/:slug │  │◀───────│ ├─ REST API (JSON)                     │
+│  │  · 2D SVG map engine    │  │        │ ├─ StockTrack v1 key API               │
+│  │  · 3D: Canvas2D + WebGL │  │        │ ├─ Photo meter + Photo plan (Stripe)   │
+│  │  · A* wayfinder         │  │        │ └─ /s/:slug share pages, sitemap       │
+│  │ Editor /dashboard/...   │  │        │                                        │
+│  └─────────────────────────┘  │        │ D1 (SQLite) ── maps, catalogue,        │
+└───────────────────────────────┘        │               sessions, the meter,     │
+                                         │               the demo photos          │
+                                         │ R2 bucket  ── uploaded images          │
+                                         │ Assets     ── the built SPA            │
+                                         └────────────────────────────────────────┘
 ```
+
+**A request's path through the Worker** (`worker/src/index.ts`):
+
+1. **Assets first.** `run_worker_first` in `wrangler.jsonc` sends only
+   `/api/*`, `/uploads/*`, `/media/*`, `/s/*`, `/sitemap.xml` and `/robots.txt`
+   through the Worker; every other path is answered by the platform straight
+   from the built SPA (`frontend/dist`).
+2. **Set-up, once per isolate.** Each request builds its `Config` with
+   `makeConfig(c.env, origin)` and gets the session secret from `bootstrap()`.
+   On a fresh isolate `bootstrap` also runs the migrations and seeds the
+   example stores — once, shared by every request that arrives while it runs.
+3. **Identity.** `attachUser` resolves the `st_session` cookie — or a Cloudflare
+   Access assertion — into `c.get('user')`, or leaves it null (§4.3).
+4. **Routes**, mounted in order: `/api/auth`, `/api/stores` (stores, then
+   stock, CSV and the store features on the same prefix), `/api/floors`,
+   `/api/public`, `/api/v1`, `/api/webhooks`, then the catalogue and team
+   routers at `/api`, and `/api/uploads` (§4.4).
+5. **Headers on the way out.** `nosniff`, a strict referrer policy,
+   `X-Frame-Options: DENY`, a locked-down Permissions-Policy, and
+   `Cache-Control: no-store` on `/api` responses unless the handler set its
+   own — the public store payload does (5 minutes at the edge, §4.2).
 
 Design principles:
 
-1. **One process, one origin.** The Express server serves both the API and the built
-   SPA, so session cookies are first-party and deployment is a single container.
-2. **Zero heavy dependencies.** The 3D view is ~25 KB of first-party TypeScript on
-   Canvas2D — no three.js, no WebGL. The database is Node's built-in `node:sqlite`
-   (WAL mode) — no native modules. The whole frontend gzips to ~117 kB.
+1. **One Worker, one origin.** The Worker serves both the API and the built
+   SPA, so session cookies are first-party and deployment is a single
+   `wrangler deploy`.
+2. **Few heavy dependencies.** The classic 3D view is first-party TypeScript on
+   Canvas2D; three.js — the other 3D engine — is a lazy chunk fetched only when
+   a 3D map opens with WebGL chosen (§8.3.1). The database is D1, a managed
+   SQLite reached through a binding; media is an R2 binding. The main bundle
+   gzips to ~210 kB; the sign-in widget (~47 kB gzipped) and three.js
+   (~134 kB gzipped) load on demand.
 3. **Meters are the universal unit.** Every coordinate in the database, the API, both
    renderers, and the wayfinder is in meters. Origin is the floor's top-left corner
    with **y increasing downward** (screen convention) and **z increasing upward**
    (3D only — the 2D map has no z).
-4. **Renders on demand.** Neither map engine runs a continuous frame loop. Frames are
+4. **Renders on demand.** Neither 3D engine runs a continuous frame loop. Frames are
    drawn when the camera, data, or viewport changes — idle means zero work, which
    matters for phones and old laptops.
 
@@ -48,30 +78,32 @@ Design principles:
 ## 2. Repository layout
 
 ```
-backend/
+wrangler.jsonc           deploy config: bindings (DB, MEDIA, ASSETS), vars, the hourly cron
+worker/                  the only engine — a Cloudflare Worker
   src/
-    index.js              bootstrap: createApp().listen, PORT
-    app.js                Express factory: headers, routers, static, SPA fallback
-    config.js             env parsing (PORT, PUBLIC_BASE_URL, SESSION_SECRET, OAuth…)
-    db.js                 node:sqlite open (WAL, FKs) + migrate() ledger
-    auth/
-      session.js          HMAC-signed sid cookie, attachUser middleware
-      hanko.js            Hanko session-JWT verify (RS256, tenant JWKS) → identity
-    lib/
-      http.js             sendJson, asyncRoute, error helpers
-      jwt.js              sign/verify HMAC JWTs (sessions), JWKS fetch/verify
-      ownership.js        requireStoreOwner / requireAuth guards
-      stock.js            stock levels, adjust/set, movement log
-      stocksoft/          integration adapters (Square, Shopify, Vend, Clover,
-                          Katana, Zoho, ERPNext, StockTrack, CSV)
+    index.ts             entry: middleware, route mounting, /uploads + /media, SEO, cron
+    config.ts            Env bindings + per-request Config; the Photo plan's terms (PHOTO_PLAN)
+    db.ts                first / all / run / count / stmt over D1
+    migrate.ts           MIGRATIONS (001–026) + bootstrap(), once per isolate
+    seed.ts              the three example stores (see §11)
+    session.ts           one row per sign-in: currentUser, attachUser, upsertUser
+    access.ts            Cloudflare Access sign-in (optional)
+    photos.ts            the photo meter  ·  stripe.ts  the Photo plan (§4.7)
+    transfer.ts          store export / import bundles (§4.8)
+    storage.ts           R2 media + the daily budget  ·  media.ts  demo photos from D1
+    cache.ts             edge cache for public payloads  ·  ownership.ts  the role gates
+    stock.ts csv.ts shopify.ts sealed.ts members.ts analytics.ts reports.ts
+    verify.ts geocode.ts search.ts seo.ts http.ts cookies.ts crypto.ts util.ts
     routes/
-      auth.js stores.js floors.js catalog.js public.js
-      uploads.js stock.js integrations.js v1.js
-  scripts/seed-demo.mjs   demo store builder (see §12)
-  test/                   node:test suites + smoke (see §13)
+      auth.ts stores.ts floors.ts catalog.ts public.ts uploads.ts stock.ts
+      data.ts (CSV + StockTrack v1) features.ts members.ts webhooks.ts
+  scripts/               demo-specs.mjs, demo-catalog.mjs, load-demo-catalog.mjs,
+                        load-demo-photos.mjs …
+  demo-products/         the example maps' photo files
+  test/                  unit tests, the D1 double, the Wrangler harness, integration tests
 frontend/
   src/
-    main.tsx App.tsx      router, auth context, top-nav (hidden on /s/:slug)
+    main.tsx App.tsx      router, auth context, the login and plan dialogs, top-nav (hidden on /s/:slug)
     api.ts                typed fetch wrapper (JSON + raw uploads)
     types.ts              row types + geometry JSON parse/serialize
     styles.css            design tokens + all component styles
@@ -79,42 +111,52 @@ frontend/
       geometry.ts         shared 2D math: viewport transforms, rect corners,
                           hit tests, shelfAnchor (pin→shelf-face snapping)
       mapColors.ts        element palette shared by both renderers
-      navgrid.ts          wayfinder: grid build + A* + smoothing (§9)
-      render3d.ts         3D engine core: camera, projection, clipping, meshes (§8)
+      navgrid.ts          wayfinder: grid build + A* + smoothing (§7)
+      render3d.ts         classic 3D engine: camera, projection, clipping, meshes,
+                          the BSP — and drawOverlay, shared by both engines (§8)
+      threeScene.ts       WebGL engine: the same faces as three.js meshes (§8.3.1)
+      prefs.ts            per-device 2D/3D and renderer choice
     components/
       Landing.tsx Login.tsx Dashboard.tsx StockPage.tsx
       ViewerPage.tsx      shopper experience (state owner for route + camera)
-      MapCanvas.tsx       2D SVG engine + editor interactions (§7)
-      Map3D.tsx           3D canvas component + flight system (§8.9)
+      MapCanvas.tsx       2D SVG engine + editor interactions (§6)
+      Map3D.tsx           3D canvas component, both engines + flight system (§8.11)
       ShelfDetail.tsx     planogram modal (bays/levels/facings)
       EditorPage.tsx      owner editor (tools, panels, autosave)
-      ui.tsx              Field/Modal primitives
+      PricingModal.tsx    the Photo plan dialog  ·  ui.tsx  Field/Modal primitives
 docs/                     PLAN.md (design plan) · ARCHITECTURE.md (this file)
+e2e/                      Playwright journeys over the real Worker
 ```
 
 ---
 
 ## 3. Data model
 
-SQLite tables (see `db.js` migrations; ids are UUID strings):
+D1 tables (see the `MIGRATIONS` list in `worker/src/migrate.ts`; ids are UUID strings):
 
 | table | purpose | notable columns |
 |---|---|---|
-| `search_events` | search analytics | `store_id`, `q`, `hits`, `clicked_product_id` — no IP, no user |
-| `item_reports` | misplaced-item reports | `status ('open'\|'resolved'\|'dismissed')`, `reporter_user_id`, the per-reporter daily cap is counted from this table |
-| `integrations` | per-store connections (Shopify) | `credentials` sealed AES-256-GCM, `config` (shop domain, item→product ids), `last_sync_at`, `last_error` |
-| `webhook_events` | Shopify webhook dedupe | `id` = `X-Shopify-Webhook-Id`, `INSERT OR IGNORE` |
-| `users` | sign-in identities | `email UNIQUE`, `provider ('google'\|'apple'\|'dev'\|'email'\|'facebook'\|'hanko')`, `provider_sub` — only `hanko` and `dev` are live sign-ins; the rest are legacy rows |
-| `stores` | one row per store | `owner_id → users`, `slug UNIQUE`, `is_public 0\|1`, profile fields (address/hours/phone/website/logo_url) |
+| `users` | sign-in identities | `email UNIQUE`, `provider`, `provider_sub` — `hanko` is the live sign-in; `dev` holds the example stores' demo owners and Cloudflare Access identities; the rest are legacy values. The photo meter: `photo_bytes_used`, `photo_bytes_quota` (200 MB by default). The Photo plan: `stripe_customer_id`, `stripe_subscription_id`, `photo_plan_active`, `photo_plan_renews_at`, `photo_plan_cancel_at` |
+| `sessions` | one row per sign-in (§4.3) | `user_id`, `created_at`, `expires_at` (unix seconds); indexed on `user_id` and `expires_at` |
+| `stores` | one row per store | `owner_id → users`, `slug UNIQUE`, `is_public 0 or 1`, profile fields (address/hours/phone/website/logo_url), `kind` (what sort of place it is), the directory fields (`directory`, `verify_token`, `verified_at`), `lat` / `lng` |
 | `floors` | one per store level | `width_m`, `height_m` (the floor slab size), `level`, `background_url` (tracing image) |
 | `map_elements` | every drawn fixture | `type`, `shape`, `geometry` (JSON, meters), `label`, `color` ('' = type default), `z_index` |
 | `categories` | product groupings | `name`, `color` (drives marker/stocking colors), `icon` |
-| `products` | catalog | `category_id → categories SET NULL`, `name`, `brand`, `sku`, `barcode`, `price`, `image_url` |
-| `product_locations` | a pin: "this product is here" | `product_id`, `floor_id`, `x`, `y`, `rot`, `meta` |
+| `products` | catalog | `category_id → categories SET NULL`, `name`, `brand`, `sku` (unique per store), `barcode`, `price`, `image_url`, `image_crop_url`; the photo ledger `image_bytes`, `image_paid_by` — who uploaded the original and how big it is (§4.7) |
+| `product_locations` | a pin: "this product is here" | `product_id`, `floor_id`, `x`, `y`, `rot`, `meta` (the owning shelf, planogram placement, group flags) |
 | `stock_levels` / `stock_movements` | built-in stock tracking | per-product quantity + full delta log |
-| `api_keys` | StockTrack v1 credentials | `key_hash` (SHA-256), `key_prefix` shown in UI |
-| `integrations` | saved stock-software connections | `provider`, encrypted-ish credentials JSON, `last_sync_at`, `last_error` |
-| `migrations` | applied-script ledger | `name UNIQUE` — `migrate()` runs pending scripts in a transaction |
+| `store_api_keys` | StockTrack v1 credentials | `key_hash` (SHA-256), `key_prefix` shown in UI |
+| `store_members` / `invitations` | teams | role is one of `owner`, `manager`, `layout`, `stock`, `viewer`; an invitation stores a `token_hash` and expires 48 h after it is made |
+| `integrations` | a store's Shopify connection | `credentials` sealed AES-256-GCM, `config` (shop domain, item→product ids), `last_sync_at`, `last_error` |
+| `webhook_events` | Shopify webhook dedupe | `id` = `X-Shopify-Webhook-Id`, recorded before the event is handled |
+| `search_events` | search analytics | `store_id`, `q`, `hits`, `clicked_product_id` — no IP, no user |
+| `item_reports` | misplaced-item reports | `status` (`open`, `resolved` or `dismissed`), `reporter_user_id`; the per-reporter daily cap is counted from this table |
+| `floor_snapshots` | autosave history | `elements` (the floor's whole element JSON), `element_count`, `created_at_ms`; at most 20 per floor |
+| `media` | the example maps' product photos | `mime`, `size`, `etag`, `data` (the bytes) — served at `/media/<file>` |
+| `products_fts` | full-text search index | FTS5 over name / brand / sku / barcode / category, kept current by triggers on `products` |
+| `app_settings` | key/value store for the Worker | the generated `session_secret` and `credentials_key`; the seeder's `seed:layout:<slug>`, `seed:building:<slug>`, `seed:catalog:<slug>`, `seed:photos:<slug>` |
+| `r2_budget` | the media circuit breaker | `day`, `used` — one row per UTC day |
+| `migrations` | applied-script ledger | `name UNIQUE` — `migrate()` records each script with `INSERT OR IGNORE`, so a concurrent cold start is harmless |
 
 **Element geometry JSON** (parsed by `types.parseElement` into `MapElement.geom`):
 
@@ -137,116 +179,343 @@ SQLite tables (see `db.js` migrations; ids are UUID strings):
 
 ---
 
-## 4. Backend deep dive
+## 4. The Worker — deep dive
 
-### 4.1 App bootstrap (`app.js`)
+### 4.1 App bootstrap (`worker/src/index.ts`)
 
-`createApp()` runs migrations, builds Express with `x-powered-by` disabled, and sets
-security headers before anything else: `X-Content-Type-Options: nosniff`,
+The entry point exports `{ fetch, scheduled }`. `fetch` sends `/api`, `/uploads`,
+`/media`, `/s/` and the two SEO paths through the Hono app and hands everything
+else to the `ASSETS` binding — the same list as `run_worker_first` in
+`wrangler.jsonc`. Inside the app, a global middleware builds the per-request
+`Config` with `makeConfig(c.env, origin)` and gets the session secret from
+`bootstrap()`; a second middleware sets the security headers on the way out:
+`X-Content-Type-Options: nosniff`,
 `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: DENY`,
-`Permissions-Policy` disabling camera/mic/geolocation. `/api/*` responses get
-`Cache-Control: no-store`.
+and a `Permissions-Policy` that disables camera and microphone (geolocation
+stays allowed — "maps in your area" asks the shopper where they are). `/api`
+responses get `Cache-Control: no-store` unless the handler set its own — the
+edge-cached public store payload sets `public, s-maxage=300`. There is
+deliberately no CSP: `index.html` carries an inline pre-paint script a strict
+CSP could break.
 
-Router order matters: `/api/auth`, `/api/stores` (owner-scoped: stores + stock +
-integrations), `/api/floors`, `/api/public` and `/api/v1` (both key/cookie-less by
-design) **must** precede the catch-all `/api` catalog router, which requires auth for
-everything under it. JSON bodies are limited to 2 MB; `/api/uploads` takes raw bytes
-(10 MB cap) and validates PNG/JPEG/WebP magic numbers before storing under
-`data/uploads/` (served at `/uploads/*` with immutable caching).
+Router order matters: `/api/auth`, `/api/stores` (stores, then stock, CSV and
+the store features mounted on the same prefix), `/api/floors`, `/api/public`
+and `/api/v1` (both reachable without a cookie by design), `/api/webhooks`,
+**then** the routers mounted at bare `/api` — the catalogue and the team
+routes — followed by `/api/uploads`; a JSON 404 (`Unknown API endpoint`)
+catches the rest of `/api`. `attachUser` runs for all of `/api/*` first.
+Unknown `/api` paths never return an HTML stack.
 
-Unknown `/api` paths return a JSON 404 (never an HTML stack). Anything that isn't
-`/api` or `/uploads` falls through to the SPA `index.html` so deep links like
-`/s/freshmart-downtown` work on hard refresh. That fallback has one special
-case: **`GET /s/:slug` for a public store injects Open Graph / Twitter meta
-tags and a per-store `<title>` into the shell** — scanned QR codes and shared
-links preview the store (name, logo) instead of the generic SPA tag.
+Outside `/api`: `GET /uploads/:name` serves an uploaded image from R2
+(`serveImage` — immutable year-long cache, a labelled placeholder once the
+daily media budget is spent); `GET /media/:name` (and `/media/gen/:name`)
+serve the example maps' stored photos from D1 (`serveMedia` — cached a day,
+revalidated by ETag); `GET /s/*` reads the SPA shell from the assets binding
+and, for a public store, injects Open Graph / Twitter meta tags, a JSON-LD
+block and a per-store `<title>` — scanned QR codes and shared links preview the
+store (name, logo) instead of the generic SPA tag. `/sitemap.xml` and
+`/robots.txt` are generated the same way. The platform answers every other
+path with the SPA, falling back to `index.html` so deep links like
+`/dashboard/stores/xyz` work on hard refresh.
 
-### 4.2 Media & CDN pipeline (Stage 0)
+`scheduled()` runs the hourly cron (`0 * * * *` in `wrangler.jsonc`):
+`hourlyJobs` re-syncs every store connected to Shopify — one store failing is
+recorded on that store's row and does not stop the others — then
+`pruneSessions` drops expired sign-in rows.
 
-Uploads flow through `lib/storage.js`: magic-byte-validated bytes are stored
-under a UUID name — to **Cloudflare R2** when `R2_*` env vars are set
-(`lib/r2.js` is a zero-dependency AWS-SigV4 signer over `fetch`), else to local
-disk (dev). Serving is **disk-first, then R2** at the same `/uploads/<name>`
-URL with immutable year-long caching, so switching a deployment to R2 never
-breaks older media. `lib/cdn.js` marks public payloads edge-cacheable
-(`s-maxage=300, stale-while-revalidate` + per-store `Cache-Tag`) and
-`touchStore` — the choke-point every public-data mutation already calls — fires
-a **tag purge** so shopper caches refresh within seconds of an edit. Both are
-no-ops without Cloudflare credentials.
+### 4.2 Media, the daily budget and the edge cache
 
-### 4.2 Sessions & auth
+**Uploads** (`worker/src/storage.ts`). Raw bytes arrive at `POST /api/uploads`
+(floor plans and logos) or at `POST /api/products/:id/image` and
+`…/image-crop` (product photos). Each is checked against its magic bytes —
+`detectImage` is the one gate every stored image passes, and a bundle import
+goes through it too (§4.8) — then `saveImage` writes it to the `MEDIA` bucket
+as `uploads/<uuid>.<ext>`, under a name that never changes, and returns
+`/uploads/<name>`. `serveImage` answers with
+`Cache-Control: public, max-age=31536000, immutable`. `deleteImage` removes an
+object when its row is replaced or goes away — best-effort, since cleanup must
+never fail the request that triggered it — and touches only URLs this app
+stored itself.
 
-- **Session cookie**: `sid` = HMAC-Signed JWT (HS256 via `lib/jwt.js`) containing
-  `{ sub: userId }`, 30-day expiry. Cookie flags: `httpOnly`, `SameSite=Lax`,
-  `Secure` when `NODE_ENV=production` (or `TRUST_PROXY=true`). `attachUser` verifies
-  the JWT and loads the user row; invalid/missing → anonymous (the public viewer and
-  login still work).
-- **Hanko** (`auth/hanko.js`): the SPA embeds the `<hanko-auth>` widget (passkeys,
-  email passcodes, social providers — all handled by Hanko). It writes an RS256
-  session JWT to a JavaScript-readable `hanko` cookie; the client POSTs
-  `/api/auth/hanko`, which verifies the token against the tenant's JWKS
-  (signature, audience = App URL or its bare host — Hanko's WebAuthn RP ID,
-  issuer optional, expiry) and requires a verified email, then
-  exchanges it for the app's own `st_session`. User upsert keyed on
-  `(provider, provider_sub)`.
+**The R2 daily budget.** Uploads, image serving and image deletion each pass
+`r2BudgetOk`: an atomic counter in `r2_budget` per UTC day, against
+`R2_DAILY_BUDGET` (default 25,000 operations). Past it, images answer with a
+labelled placeholder SVG, uploads answer 503, and the isolate stops
+re-checking for the rest of the day — so the rest of the site keeps working
+and a flood cannot turn into a bill. `0` disables the breaker.
+
+**The edge cache** (`worker/src/cache.ts`). `GET /api/public/stores/:slug` —
+the shopper's map payload — goes through `cachedJson`: a hit is served from
+Cloudflare's cache (`caches.default`) and never touches D1; a miss is built,
+stored for 5 minutes (`s-maxage=300`) and returned with `X-Cache: MISS`.
+`touchStore` (`worker/src/ownership.ts`) — the choke-point every public-data
+mutation already calls — bumps `stores.updated_at` and calls
+`purgeStoreCache`, which drops that store's cached payload under both the
+request origin and `PUBLIC_BASE_URL`; a deleted store is purged by slug
+(`purgeStoreSlug`). **Write first, then purge**: purging before the write lets
+a concurrent miss re-cache the stale payload for the whole TTL.
+
+**Example photos** live in D1, not R2 (`worker/src/media.ts`): the `media`
+table holds one row per image with its bytes, written by `npm run photos` in
+`worker/`. They therefore never eat into the media budget that owners'
+uploads depend on.
+
+### 4.3 Sessions & auth
+
+- **One row per sign-in** (`worker/src/session.ts`, table `sessions`).
+  `issueSessionToken` inserts a row with a fresh id (`sid`) and an `expires_at`
+  30 days out, then signs an HS256 JWT `{ sub, sid, iat, exp }` (`signHs256` in
+  `worker/src/crypto.ts`). It travels in the cookie `st_session` — `HttpOnly`,
+  `SameSite=Lax`, `Secure` (a Worker always sits behind TLS). `currentUser`
+  verifies the signature and then joins `sessions` to `users` on that `sid`:
+  no row, or an expired one, means anonymous. So **logging out ends the
+  session for good** — `POST /api/auth/logout` deletes the row (`endSession`),
+  and with the body `{ "everywhere": true }` every row of the account; the
+  hourly cron prunes expired rows (`pruneSessions`). A cookie copied before
+  logout stops working with it. Tokens issued before the table existed carry
+  no `sid` and match no row, so everyone signs in again after the deploy that
+  introduced it.
+- **The signing secret.** `SESSION_SECRET` is used only for a database that
+  has no stored secret yet; otherwise the secret generated on first boot
+  lives in `app_settings` (`session_secret`), so sign-ins survive whatever
+  the binding says and across isolates.
+- **Hanko** (`POST /api/auth/hanko` in `worker/src/routes/auth.ts`): the SPA
+  embeds the `<hanko-auth>` widget (passkeys, email passcodes, social
+  providers — all handled by Hanko). It writes an RS256 session JWT to a
+  JavaScript-readable `hanko` cookie; the client POSTs it (the cookie rides
+  along, or the token in the body), and the route verifies the token against
+  the tenant's JWKS with `verifyOidcToken` — signature, audience = the App URL
+  or its bare host (Hanko's WebAuthn RP ID), issuer optional (the tenant URL
+  or its host), expiry — and requires a verified email, then exchanges it for
+  the app's own `st_session`. User upsert keyed on `(provider, provider_sub)`;
+  the same email arriving through a new provider links into the existing
+  account (`upsertUser`).
+- **Cloudflare Access** (optional; `worker/src/access.ts`): with
+  `ACCESS_TEAM_DOMAIN` set, a request that carries the
+  `Cf-Access-Jwt-Assertion` header the edge injects is verified against the
+  team's public certs (`fetchJwks`, `verifyEs256WithKeys`; issuer, and
+  audience when `ACCESS_AUD` is set) and mapped to a user by email. A request
+  without a token is unaffected.
+- **`GET /api/auth/me`** tells the browser what it needs: the user — with
+  `photo_bytes_used`, `photo_bytes_quota` and `photo_plan` — or null, and
+  `providers`: whether Hanko is configured and whether the Photo plan is for
+  sale (`providersConfigured` in `worker/src/config.ts`).
 - **No built-in local login.** Hanko is the only way in — there is no dev or
-  demo login route. Tests mint the session cookie directly
-  (`backend/test/helpers.mjs`); the `dev` provider value survives only for the
-  seeder's demo-owner accounts (`*@storemap.demo`), which nobody can sign in as.
+  demo login route (the tests assert the removed ones answer 404). Tests mint
+  a session directly: `startServer().signIn()` in `worker/test/harness.ts`
+  calls `upsertUser` and `issueSessionToken`, and the unit tests use
+  `sqliteEnv` / `insertUser` from `worker/test/helpers/d1.ts`. The `dev`
+  provider value survives for the seeder's demo-owner accounts
+  (`*@storemap.demo`), which nobody can sign in as, and for Access identities.
 
-### 4.3 REST API (owner-scoped unless noted)
+### 4.4 REST API (owner-scoped unless noted)
 
-All shapes are JSON; errors are `{ error: string }`. Auth = `sid` cookie.
+All shapes are JSON; errors are `{ error: string }`. Auth = the `st_session`
+cookie. Owner routes resolve the caller's role on the store and answer 404
+for a store the caller has no role on (see the ownership model below).
 
 | area | endpoints | notes |
 |---|---|---|
-| stores | `GET /api/stores/mine` · `POST /api/stores` · `PATCH/DELETE /api/stores/:id` · `GET /api/stores/:id/full` | `full` returns floors + elements + categories + products + locations — one request boots the editor |
-| floors | `POST /api/stores/:id/floors` · `PATCH/DELETE /api/floors/:id` | floor delete cascades elements + locations (FK `ON DELETE CASCADE`) |
-| elements | `PUT /api/floors/:id/elements` | **bulk replace** of the floor's elements in one transaction — this is what autosave calls; the client sends the complete element list |
-| catalog | `POST /api/stores/:id/{categories,products}` · `PATCH/DELETE /api/{categories,products}/:id` · `POST /api/products/:id/locations` · `DELETE /api/locations/:id` | every nested path re-checks that the parent resource belongs to the session user (`lib/ownership.js`) |
-| public | `GET /api/public/stores?q=` · `GET /api/public/stores/:slug` · `GET /api/public/stores/:slug/search?q=` | no auth; only `is_public = 1` stores; search is case-insensitive LIKE across name/brand/sku/category |
-| stock | `GET /api/stores/:id/stock` · `POST …/stock/{adjust,set}` · `GET …/stock/log` | quantity changes append to `stock_movements` (delta, resulting qty, reason, source) |
-| integrations | `GET/POST /api/stores/:id/integrations` · `POST …/:id/sync` · `POST …/integrations/csv` · `GET /api/stores/:id/catalog.csv` | pull-based sync from external stock software |
-| v1 (API key) | `GET /api/v1/{store,products,stock,map}` · `POST /api/v1/products` (upsert) · `POST /api/v1/stock/{adjust,set}` | key via `Authorization: Bearer skm_…` or `X-API-Key`; keys stored hashed; revocation is immediate |
-| uploads | `POST /api/uploads` (raw bytes) | magic-byte validation, 10 MB cap |
-| health | `GET /api/health` | used by the Docker HEALTHCHECK |
+| stores | `GET /api/stores/mine` · `POST /api/stores` · `PATCH/DELETE /api/stores/:id` · `GET /api/stores/:id/full` · `POST /api/stores/:id/duplicate` | `full` returns floors + elements + categories + products + locations and the caller's `role` — one request boots the editor; it carries an ETag, so an unchanged store answers 304. Deleting a store first gives its products' photos back (§4.7) |
+| transfer | `GET /api/stores/:id/export` · `POST /api/stores/import` | a self-contained bundle with its images embedded (§4.8); `?media=0` exports the metadata only |
+| floors | `POST /api/stores/:id/floors` · `PATCH/DELETE /api/floors/:id` | floor delete cascades elements + pins (FK `ON DELETE CASCADE`); a store keeps at least one floor |
+| elements | `PUT /api/floors/:id/elements` | **bulk replace** of the floor's elements — this is what autosave calls; the client sends the complete list (≤ 2000), each through `validateElement`, and the statements go as consecutive atomic D1 batches of 50 |
+| catalog | `POST /api/stores/:id/{categories,products}` · `PATCH/DELETE /api/{categories,products}/:id` · `POST /api/products/:id/locations` · `DELETE /api/locations/:id` | every nested path resolves the caller's role through its parent row (`ownedStore`, `ownedFloor` in `worker/src/ownership.ts`); a product may carry several pins per floor — with a `locationId` the call moves that pin, without one it adds a facing |
+| product images | `POST/DELETE /api/products/:id/image` · `POST/DELETE /api/products/:id/image-crop` | the original is metered (§4.7); the crop is free but needs an original |
+| Photo plan | `POST /api/auth/plan/{checkout,confirm,cancel,resume}` · `POST /api/webhooks/stripe` | §4.7 |
+| public | `GET /api/public/stores` · `GET /api/public/geocode` · `GET /api/public/stores/:slug` · `GET /api/public/stores/:slug/search` · `GET …/shelves/:shelfId/window` · `GET …/products/:id` · `POST …/search/events` · `POST …/reports` | no auth (reports need a signed-in account); only `is_public = 1` stores; the store payload is edge-cached, the rest is not |
+| stock | `GET /api/stores/:id/stock` · `POST …/stock/{adjust,set}` | `GET` returns the levels and the 50 most recent movements; quantity changes append to `stock_movements` (delta, resulting qty, reason, source) |
+| integrations | `GET/POST/DELETE /api/stores/:id/integrations/shopify` · `POST …/integrations/shopify/sync` · `POST /api/stores/:id/integrations/csv` · `GET /api/stores/:id/catalog.csv` | Shopify credentials are tested before they are kept |
+| v1 (API key) | `GET /api/v1/{store,products,stock,map}` · `POST /api/v1/products` (upsert) · `POST /api/v1/stock/{adjust,set}` | key via `Authorization: Bearer skm_…` or `X-API-Key`; keys stored hashed; revocation is immediate; 300 requests a minute per isolate |
+| analytics · reports · directory | `GET /api/stores/:id/analytics/search` · `GET /api/stores/:id/reports` · `PATCH /api/reports/:id` · `POST /api/stores/:id/verify/token` · `POST /api/stores/:id/verify` · `DELETE /api/stores/:id/directory` | `worker/src/routes/features.ts`; a report's store is not in the path, so that gate reads the row's own store |
+| team | `GET /api/stores/:id/members` · `POST …/members/invite` · `PATCH/DELETE …/members/:userId` · `GET /api/invitations/:token` · `POST /api/invitations/:token/accept` | `worker/src/routes/members.ts`; an invitation is accepted only by the signed-in email it was sent to |
+| uploads | `POST /api/uploads?store=<id>` (raw bytes, or multipart) | magic-byte validation, 10 MB cap, store-scoped; floor plans and logos — not metered |
+| health | `GET /api/health` | `{ ok, service, runtime, time }` |
 
-**Ownership model**: nothing is authorized by id-guessing luck — `lib/ownership.js`
-loads the parent row and compares `owner_id` with the session user for every nested
-request (floors → stores, elements → floors, locations → products). Tests in
-`api.test.mjs` specifically assert cross-account access returns 404/403.
+**Ownership model**: nothing is authorized by id-guessing luck — `ownedStore` /
+`ownedFloor` load the parent row, resolve the caller's role on it
+(`roleForStore` in `worker/src/members.ts`: a `store_members` row, or `owner`
+through `stores.owner_id`) and return the 404 themselves when the role falls
+short (not 403 — no existence leak). A gate names either a rank — `viewer`,
+`stock`, `layout`, `manager`, `owner`, compared with `roleAtLeast` — or a
+power: `catalogCap` lets everyone but Layout touch the catalogue, because
+Layout outranks Stock yet must not edit products. The integration tests
+(`worker/test/integration/worker.test.ts`) assert that another account gets
+404 on `GET …/full` and on `PATCH`, and never sees the store in `/mine`.
 
-### 4.4 Stock core (`lib/stock.js`) & API keys
+### 4.5 Stock core (`worker/src/stock.ts`) & API keys
 
-Every quantity change funnels through `adjustStock`, which runs a transaction:
-lazily create the level row, apply the delta, and append exactly one
-`stock_movements` row (delta, resulting quantity, reason, source). `setStock`
-is a thin wrapper computing the delta, so absolute and relative updates are
-indistinguishable in the log. `upsertProduct` is the shared upsert for
-integrations and the v1 API: match by SKU → barcode → name-with-empty-SKU,
-update only provided fields, optional quantity seed/set. API keys are `skm_…`
-values stored **hashed** (SHA-256) with a display prefix; `storeForApiKey`
-resolves the key and stamps `last_used_at`.
+Every quantity change funnels through `adjustStock`, which runs **one atomic
+D1 batch**: lazily create the level row, apply the delta, append exactly one
+`stock_movements` row whose `resulting_quantity` is read from the updated row
+inside the same batch, and read the level back. `setStock` is the same batch
+with the delta computed as `target − quantity` *inside* it, so two concurrent
+sets cannot both derive from a stale baseline — and absolute and relative
+updates are indistinguishable in the log. `upsertProduct` is the shared upsert
+for CSV, Shopify and the v1 API: with a SKU it is one atomic
+`INSERT … ON CONFLICT` on the unique `(store_id, sku)` index (migration 010);
+without one it matches by barcode, then name-with-empty-SKU; it updates only
+provided fields and optionally sets a quantity through the movement-logged
+paths. API keys are `skm_…` values stored **hashed** (SHA-256) with a display
+prefix; `storeForApiKey` resolves the key and stamps `last_used_at`;
+`keyFromHeaders` reads `Authorization: Bearer …` or `X-API-Key`.
 
-### 4.5 Integration adapters (`lib/stocksoft/`)
+### 4.6 Integrations: Shopify and CSV
 
-Each adapter normalizes its vendor's payload into `{ name, sku, barcode, price,
-quantity }` rows. `sync` upserts products (matched by sku → barcode → name) and
-writes stock levels. The CSV adapter documents a stable interchange format; the
-same format is what `catalog.csv` exports, so CSV round-trips are lossless
-(covered by `integrations.test.mjs`).
+**Shopify** (`worker/src/shopify.ts`): each store connects itself in the
+editor (shop domain, a custom app's Admin API access token and its webhook
+secret); the credentials are sealed with `seal` (`worker/src/sealed.ts` —
+AES-256-GCM under `CREDENTIALS_KEY`, or a key generated once into
+`app_settings`). `syncStore` pages the GraphQL Admin API (250 products a
+page, API version pinned in the file) and maps each **variant** through
+`upsertProduct` by SKU, then barcode, sets stock absolutely from
+`inventoryQuantity`, stores the variant gid in `products.external_id`, and
+records item→product ids in the integration's config for the inventory
+webhooks. It is idempotent — Shopify is the source of truth — and because D1
+has no multi-statement transactions each write stands on its own, so a run cut
+short mid-way is safe. The hourly cron syncs every connected store
+(`connectedStoreIds`). `webhookHmacValid` compares the canonical base64
+**strings** timing-safely — decoded bytes would forgive a character appended
+to a valid signature — which is why `POST /api/webhooks/shopify` reads the raw
+body (`arrayBuffer()`) before parsing. `handleWebhook` dedupes on
+`X-Shopify-Webhook-Id`, adjusts stock on `orders/create` (by SKU, barcode,
+variant gid or bare variant id) and sets it on `inventory_levels/update`.
+
+**CSV** (`worker/src/csv.ts`): a small RFC-4180-ish parser (`parseCsv` —
+quoted fields, embedded commas and newlines; `MAX_CSV_ROWS` caps an import at
+5000 rows) and `toCsv`, which prefixes a cell that starts with `=`, `+`, `-`
+or `@` so a spreadsheet cannot read it as a formula. `rowsFromCsv` maps
+tolerant headers (`item_code`, `upc`, `product_name`, `rrp`…) onto the common
+product shape; `POST /api/stores/:id/integrations/csv` pushes each row through
+`upsertProduct`, and `GET …/catalog.csv` exports the same columns, so CSV
+round-trips are lossless (covered by `worker/test/unit.test.ts`).
+
+### 4.7 Photo storage: the meter and the Photo plan
+
+**Terms** (`PHOTO_PLAN` in `worker/src/config.ts`; `FREE_PHOTO_BYTES` and
+`PLAN_PHOTO_BYTES` in `worker/src/photos.ts`): every account starts with
+**200 MB** (about 1,000 product photos); the **Photo plan** is **$2.00 a
+month for 10 GB**, sold as a Stripe subscription. While it is active the
+account's quota is 10 GB; cancelling runs to the end of the period paid for;
+when a plan ends the quota returns to 200 MB and **nothing is deleted** — new
+photos simply need room.
+
+**The meter** (`worker/src/photos.ts`). Two counters live on the user —
+`photo_bytes_used`, `photo_bytes_quota` — and a ledger on each product says
+who paid for its photo and how big it is (`image_bytes`, `image_paid_by`):
+
+- **What is metered**: a product's **original** photo only, charged to the
+  **uploading account** at upload, by the stored bytes. Crops (`image-crop`)
+  are derived from the original and free — and therefore need one. Floor
+  backgrounds and store logos are not metered. The photos inside an imported
+  store bundle are metered to the importer (§4.8).
+- **Charge**: `chargePhotoIfWithinQuota` is one conditional
+  `UPDATE … WHERE photo_bytes_used + ? <= photo_bytes_quota`, so two uploads
+  racing at the last free megabytes cannot both get past the limit.
+- **Swap**: replacing a photo first gives the old bytes back
+  (`releaseProductPhoto`), then charges the new ones conditionally. Over
+  quota, the old charge is put back and the new image is deleted — the old
+  photo stays.
+- **Refund**: `refundPhoto` (floored at 0) gives bytes back;
+  `releaseProductPhoto` clears the product's ledger entry in the same step,
+  so a photo can be released twice without being refunded twice;
+  `releaseStorePhotos` does the same for every product of a store being
+  deleted, each to the account that paid.
+- **Full**: the server answers **HTTP 402** with
+  `{ error, upgrade, photo_bytes_used, photo_bytes_quota }`; the editor's
+  product form and the dashboard's import then offer **See the Photo plan**.
+- **Photos already stored when migration 024 ran start at 0** on the ledger:
+  removing one refunds nothing.
+
+**The plan** (`worker/src/stripe.ts`; routes in `worker/src/routes/auth.ts`,
+the webhook in `worker/src/routes/webhooks.ts`). No SDK — plain `fetch` and
+WebCrypto.
+
+1. **Checkout** — `POST /api/auth/plan/checkout` → `createPlanCheckout`: a
+   Checkout Session in subscription mode for the configured Price
+   (`STRIPE_PHOTO_PRICE_ID`), with the account's id in the metadata (and its
+   Stripe customer reused if it has one). Before the first checkout
+   `verifyPlanPrice` reads the Price from Stripe and refuses unless it is
+   active, $2.00, USD and billed monthly — a mistyped id cannot sell the
+   wrong thing. It is read once per isolate, and a failed check is not
+   cached, so fixing the Price takes effect without a redeploy.
+2. **Confirm** — Stripe sends the browser back with the session id;
+   `POST /api/auth/plan/confirm` → `confirmPlanCheckout` re-reads the session
+   with Stripe, checks it belongs to this account and is a paid subscription,
+   and turns the plan on at once (`activatePlan`: the customer and
+   subscription ids, the paid-through date, the quota). Webhooks can lag a
+   few seconds; this does not wait for them.
+3. **Cancel / resume** — `POST /api/auth/plan/cancel` and `/resume` →
+   `setPlanCancellation` flips Stripe's `cancel_at_period_end` and records
+   the date.
+4. **Webhooks** — `POST /api/webhooks/stripe` verifies the `Stripe-Signature`
+   header (`verifyStripeSignature`: HMAC-SHA256 over the raw body, 5-minute
+   tolerance) and hands the event to `handleStripeWebhookEvent`:
+   `invoice.paid` activates or renews (the first invoice moments after
+   Checkout, then every renewal); `customer.subscription.created` and
+   `.updated` follow Stripe's status (`active`, `trialing` and `past_due`
+   stay on — Stripe is still retrying — and `canceled` ends the plan);
+   `customer.subscription.deleted` ends it (`deactivatePlan`). Anything else
+   is ignored.
+
+Every write here is idempotent — it sets the same end state however many
+times it runs — and the renew date only moves forward, so a replayed or
+concurrent webhook needs no dedupe table. `setPlanQuota` never lowers a quota
+when a plan starts (bytes bought earlier stay usable).
+
+**Not for sale**: billing is on only when both `STRIPE_SECRET_KEY` and
+`STRIPE_PHOTO_PRICE_ID` are set (`config.stripe.enabled`), and
+`providersConfigured` reports it as `photoPlan.available`. Without them the
+pricing dialog explains the plan and shows no Subscribe button, and the
+checkout route answers 400. `STRIPE_API_BASE` exists for the tests, to point
+the calls at a stand-in.
+
+### 4.8 Store bundles: export and import (`worker/src/transfer.ts`)
+
+`GET /api/stores/:id/export` → `buildExportBundle`: one JSON document
+(`format: storemap.export/1`) holding the store's profile, floors, categories,
+products, elements, pins and stock levels — rows referred to by index, no ids
+— with every internal image read from R2 and embedded base64 (`?media=0`
+leaves the images out).
+
+`POST /api/stores/import` → `importBundle` restores one as a **new draft
+store** owned by the importer, in this order:
+
+1. **Shape and size** — the format tag, and caps (`LIMITS`: 30 floors, 500
+   categories, 20,000 elements, 20,000 products, 40,000 pins, 2,000 media
+   files; 60 MB of embedded media) → 400.
+2. **Every image is decoded and validated before anything is written** —
+   `detectImage` on the bytes: only real PNG, JPEG or WebP is kept, and each
+   file's extension comes from its bytes, never from what the bundle claims.
+   Anything else is dropped.
+3. **The photo charge, up front** — the originals the bundle brings are
+   totalled and charged to the importer with `chargePhotoIfWithinQuota`; a
+   bundle that does not fit is refused with **402 before a single row is
+   written**.
+4. **Media, then rows** — images are re-saved to R2 under new names (one that
+   cannot be stored has its charge returned), elements go through
+   `validateElement` (invalid ones are skipped), and the rows are inserted in
+   consecutive atomic D1 batches of 50. If a batch fails, the photo charge
+   goes back; what earlier batches wrote is at most a private draft, never a
+   public store.
 
 ---
 
 ## 5. Frontend architecture
 
-- **Routing** (`App.tsx`): `/` landing · `/login` · `/dashboard` ·
-  `/dashboard/stores/:id` (editor) · `/dashboard/stores/:id/stock` · `/s/:slug`
-  (shopper). The top navigation is **not rendered** on `/s/:slug` — the shopper
-  viewer is a full-bleed experience with floating overlays only.
+- **Routing** (`App.tsx`): `/` landing · `/login` · `/invite/:token` ·
+  `/stores` (the public directory) · `/dashboard` · `/dashboard/stores/:id`
+  (editor) · `/dashboard/stores/:id/stock` · `/try/:slug` (the sandbox
+  editor) · `/s/:slug` (shopper). The top navigation is **not rendered** on
+  `/s/:slug` — the shopper viewer is a full-bleed experience with floating
+  overlays only.
 - **Auth context**: `App` fetches `GET /api/auth/me` once and exposes
-  `{ user, providers, refresh }` via context; the editor/dashboard guard by
-  redirecting when `me` returns no user.
+  `{ user, providers, loading, refresh }` via context; the editor/dashboard guard by
+  redirecting when `me` returns no user. Two more contexts hang off it:
+  `openLogin` (the sign-in dialog, from wherever a page needs an account) and
+  `openPlan` (the Photo plan dialog, from wherever the server answered 402).
+  `App` also finishes the Photo plan's Checkout return
+  (`?plan=success&session_id=…`).
 - **API client** (`api.ts`): thin typed wrapper; every method throws on non-2xx with
   the server's `error` message. Binary upload is a separate raw fetch.
 - **Planogram engine** (`lib/shelfLayout.ts`): pure functions turn a shelf
@@ -256,7 +525,8 @@ same format is what `catalog.csv` exports, so CSV round-trips are lossless
 - **State**: each page owns its state locally (no global store). The two stateful
   engines (2D canvas, 3D canvas) are controlled components — `ViewerPage` owns the
   3D `Camera3D` object so toggling 2D↔3D never resets the user's angle, and the
-  editor owns `elements` + undo history.
+  editor owns `elements` + undo history. The 3D renderer is not component state:
+  it is a per-device preference in `lib/prefs.ts` (§8.3.1).
 
 ---
 
@@ -321,8 +591,9 @@ path from the entrance that doesn't clip shelves.
    world distance. The returned path rewrites its endpoints to the *exact* start
    and goal points (not cell centers).
 5. **Smoothing** (`simplifyPath`): greedy string-pulling — from the current point,
-   walk the list backwards to the farthest point in `lineOfSight` (sampling every
-   0.4·cell), emit it, continue. Typical store routes collapse to 3–7 waypoints.
+   walk the list backwards to the farthest point whose straight line to it is
+   clear of every fixture at the full clearance (`blockingObstacle`), emit it,
+   continue. Typical store routes collapse to 3–7 waypoints.
 6. **Assembly** (`computeRoute`): clamps the goal into the floor, builds the grid,
    runs A*, smooths, and returns `{ points, distanceM, start, goal }` — or `null`
    if the goal is unreachable (e.g. inside a sealed stockroom).
@@ -335,16 +606,26 @@ The route is recomputed when the elements change (editing shifts shelves).
 
 ---
 
-## 8. 3D engine — `lib/render3d.ts` + `Map3D.tsx`
+## 8. 3D engines — `lib/render3d.ts`, `lib/threeScene.ts` + `Map3D.tsx`
 
-A software 3D pipeline on Canvas2D. No WebGL, no scene graph, no render loop.
+Two engines draw the 3D map, and they draw the same picture. The **classic**
+one is a software 3D pipeline on Canvas2D — no WebGL, no scene graph, no
+render loop — whose depth order comes from a BSP tree. The **WebGL** one hands
+the very same faces to three.js as merged meshes and lets the depth buffer
+take the place of the BSP. Both share one camera model (§8.2), the same mesh
+builders (§8.7–8.10) and the same screen-space overlay (§8.3), so labels,
+markers and taps behave identically in either. `Map3D` takes an `engine` prop:
+`'classic'` is the default; `'webgl'` is what the shopper's 3D view asks for
+(§8.3.1).
 
 ### 8.1 Coordinate system
 
 World axes match the 2D map: **x/y across the floor (y down, matching screen
 convention), z up, everything in meters**. A shelf at `y = 6` is at the *north* end
 because y grows southward — same as the 2D view, so toggling 2D↔3D never flips the
-store.
+store. WebGL's own frame is right-handed, so the WebGL engine mirrors every
+point — the scene and the camera together — to (x, −y, z), which leaves the
+picture untouched (§8.3.1).
 
 ### 8.2 Camera model
 
@@ -394,14 +675,67 @@ desired eye and look-at, `pitch = asin(−fz/|f|)`, `yaw = atan2(fx, fy)`,
 
 `renderScene(ctx, w, h, cam, floor, elements, input)` runs, in order:
 
-1. **Assemble faces** — cached `buildSceneFaces` result (input.faces), plus per-frame
-   stocking blocks and route ribbon.
-2. **Project + clip** every face (§8.4).
-3. **Sort** — painter's algorithm: `layer` ascending, then **centroid depth
-   descending** (farthest first) within a layer.
-4. **Draw** — backdrop gradient, then each face as a filled/stroked path.
-5. **Overlay** (always on top): route endpoint discs, marker billboards, product
-   pin dots, and element labels.
+1. **Assemble faces** — with `input.bsp` (the cached scene BSP, rebuilt only
+   when the data changes) walk it from the eye for an exact back-to-front
+   order (§8.5); without one, the painter path: the cached `buildSceneFaces`
+   result (`input.faces`) plus per-frame stocking blocks and route ribbon.
+2. **Project + clip** every face (§8.4); a face wholly off the canvas is
+   skipped before its path is built.
+3. **Draw** — backdrop gradient, then each face as a filled/stroked path; a
+   product photo is painted into a facing's quad once it is large enough and
+   near-parallelogram on screen.
+4. **Overlay faces** — the route ribbon, always visible even across shelf blocks.
+5. **Overlay** (always on top): `drawOverlay` — route endpoint discs, marker
+   billboards, product pin dots, trip stops and element labels — which also
+   returns the hit positions (`SceneHits`: `PinHit[]` and `AisleHit[]`) used
+   for tap targeting.
+
+Step 5 is the part both engines share: `drawOverlay` was lifted out of
+`renderScene` so the WebGL engine could paint the same overlay on a transparent
+Canvas2D above its own raster.
+
+### 8.3.1 The WebGL engine — `lib/threeScene.ts`
+
+- **Loaded on demand.** `Map3D` imports the module only when a 3D view opens
+  with WebGL chosen. It is a lazy chunk (≈530 KB, ≈134 KB gzipped, three.js
+  `0.187.0` included), so visitors who never open a 3D map never download it.
+- **Same faces, merged meshes.** The faces already carry their shaded colours
+  (`buildSceneFaces`, `stockFaces`, `routeFaces`), so nothing here lights or
+  sorts: `buildMesh` triangulates each list (`triangulate` — a fan for
+  convex quads, ear-clipping for anything else) into one mesh per draw layer,
+  and `GlScene.setGeometry` swaps a layer's geometry wholesale when the data
+  behind it changes. Orbiting only moves the camera.
+- **Depth by the depth buffer.** No BSP and no painter sort: the GPU resolves
+  what is in front. The near plane is `GL_NEAR = 0.5 m` (the classic engine
+  clips at 0.25 m) because a depth buffer spends its precision there.
+  See-through markings (zones, aisle ribbons) draw without writing depth; the
+  route is drawn on top, with the depth test off.
+- **Same pixels.** `aimCamera` puts the three.js camera where `cameraEye(cam)`
+  is, with the same vertical field of view and up direction, so a world point
+  lands on the same screen pixel `project()` computes. The map's world is x
+  right, y **down**, z up — a left-handed frame — so every point is mirrored
+  to (x, −y, z), scene and camera together, which leaves the picture
+  untouched. `threeScene.test.ts` holds the two engines to the same pixels.
+- **The overlay, shared.** With WebGL the raster canvas (`.map3d-gl`) sits
+  under a transparent Canvas2D that carries `drawOverlay`'s labels, markers
+  and hit positions (the overlay canvas's `data-engine` attribute reads
+  `webgl` or `classic`). Taps, hover cards and labels therefore mean the same
+  in both engines.
+- **Fallback.** `Map3D` asks for WebGL only when `engine === 'webgl'` and the
+  map is not in edit mode. `webglAvailable()` probes for a WebGL2 context; a
+  probe that fails, a context the device takes back later
+  (`webglcontextlost`) or a module that cannot load all hand the map to the
+  classic engine and call `onEngineUnavailable`. Edit mode is always classic.
+- **Who asks for it.** The shopper's 3D view (`ViewerPage.tsx`) follows a
+  per-device preference in `lib/prefs.ts` — `getEnginePref` / `setEnginePref`,
+  the localStorage key `storemap.engine`, default `'webgl'`. The switch is the
+  `.engine-toggle` button on the map (above the zoom buttons) and
+  **Settings → 3D renderer**; `setEnginePref` also announces the change on
+  `window` (`ENGINE_EVENT`), so a 3D map that is open switches at once. The
+  editor and the home-page carousel (`Landing.tsx`) stay classic.
+- **Frames on demand here too.** Camera moves go through `moveCam`, which
+  notes the new position at once and asks for a draw; `requestDraw` coalesces
+  those asks into at most one WebGL frame per display refresh.
 
 ### 8.4 Near-plane clipping
 
@@ -473,13 +807,16 @@ Two hard-won rules from the same investigation:
    border shelving and the wall: a shelf face exactly coplanar with a wall face is
    an exact draw-order tie (a coin flip in any painter-style renderer).
 
-### 8.6.1 Why not a z-buffer?
+### 8.6.1 Why the classic engine has no z-buffer
 
-A per-pixel z-buffer (software rasterization into ImageData) is the other exact
-approach, but it means rasterizing every covered pixel in JavaScript each frame —
-an order of magnitude more per-frame work than drawing ~2000 polygon paths. The BSP
-moves the cost to build time (once per data change) and keeps per-frame work at
-project + clip + stroke, which is what keeps the engine viable on low-end devices.
+A per-pixel z-buffer rasterised in JavaScript (software, into ImageData) means
+covering every pixel of every face in script each frame — an order of magnitude
+more per-frame work than drawing ~2000 polygon paths. So the classic engine
+moves the cost to build time (the BSP, once per data change) and keeps
+per-frame work at project + clip + stroke, which is what keeps it viable on
+low-end devices. The WebGL engine (§8.3.1) does use a depth buffer — on the
+GPU, where it is nearly free — and that is what lets it skip the BSP
+altogether.
 
 ### 8.7 Mesh building
 
@@ -509,9 +846,10 @@ faces can live in the cached scene BSP instead of being rebuilt per frame.
 - **Product pins**: `Map3D` anchors each visible pin with `shelfAnchor`; stocked
   items render as a colored dot on the wall face (z ≈ 1.05 m, bigger when focused,
   plus a floor ring and a name label). Items not near a shelf fall back to a
-  free-standing pole marker (2.1 m; 2.6 m focused). Hit-testing reuses the projected
-  dot/base positions returned by `renderScene` (`PinHit[]`): a tap within 18 px
-  selects the product, which re-routes and re-anchors everything.
+  free-standing pole marker (2.1 m; 2.6 m focused). Hit-testing reuses the
+  projected dot/base positions `drawOverlay` returns (`PinHit[]`): a tap within 18 px
+  selects the product, which re-routes and re-anchors everything. Because the
+  overlay is shared, these positions are the same under either engine.
 - **Entrance/exit/POI markers** are billboards (screen-space line + dot + label) —
   immune to the perspective distortion that made extruded poles look like cones when
   the camera walked past them.
@@ -556,13 +894,36 @@ toggling 2D↔3D preserves the user's angle, and selecting a new item resets it 
 ### 8.12 Performance engineering
 
 - **No render loop**: frames draw only when `cam`, size, data, route, or stocking
-  change (pointer-driven state updates at pointer-event rate).
+  change (pointer-driven state updates at pointer-event rate). The WebGL engine
+  coalesces those asks into one frame per display refresh.
 - **Cached geometry**: `sceneFaces = useMemo(buildSceneFaces(floor, elements))` —
-  camera changes skip mesh building and tiling entirely.
+  camera changes skip mesh building and tiling entirely; under WebGL the three
+  layers (fixtures, stocking, route) are replaced only when the data behind
+  them changes.
+- **Nothing is rebuilt on a camera move.** `ViewerPage` hands `Map3D` a memoised
+  `floorEls` — it once passed a fresh `elements.filter(...)` each render, which
+  rebuilt the whole scene and its BSP on every move — the pin anchors are
+  memoised (`pins3d`), and the stocking is its own layer (`stockFacesList`).
+  `moveCam` notes a camera move at once and schedules a draw, instead of
+  waiting for the next React render.
 - **DPR cap 2**; face budget after tiling ≈ 800–1200 quads for a 54×36 m store,
   well inside Canvas2D's comfort zone; the demo store draws in ~2–4 ms per frame.
-- **Cheap culling**: near-plane clip is O(vertices); stocking backface cull is a
-  dot product.
+- **Cheap culling**: near-plane clip is O(vertices), and faces wholly off the
+  canvas are dropped before a path is built.
+
+**Measured** on an M-series Mac in headless Chromium (SwiftShader — software
+GL), JS main-thread time per pointer move, on the three example stores:
+
+| | WebGL | classic |
+|---|---|---|
+| unthrottled (walmart / home-depot / convenience) | 0.4 / 0.5 / 1.0 ms | 4.1 / 5.3 / 1.6 ms |
+| 6× CPU slowdown | 2.2 / 2.5 / 3.5 ms | 24.8 / 33.9 / 9.4 ms |
+
+React render + commit is 0.2–0.6 ms per move on both engines. Caveat: the GL
+was software-rendered, so real frame rates on a phone are still to be
+measured. Visually both engines draw the same picture; WebGL's edge
+antialiasing is a little harsher (hairline gaps between facings show as
+crisper one-pixel seams).
 
 ---
 
@@ -588,7 +949,10 @@ The map preview shows **no item markers** until the shopper searches — matches
 while the dropdown is open, and afterwards only the selected item's marker remains
 (`pins` filter on `hasSearch` / `focusedProductId`). Tapping a pin on either map
 re-runs `focusResult` for that product. The document title becomes
-`"<store> · StoreMap"`, and the 2D/3D choice persists in localStorage.
+`"<store> · StoreMap"`, and the 2D/3D choice persists in localStorage. So does
+the 3D renderer: the toggle above the zoom buttons (and Settings → 3D
+renderer) flips the per-device preference between WebGL and classic
+(§8.3.1), and the map switches at once.
 
 ---
 
@@ -635,45 +999,97 @@ undoable and re-snapshotted.
 
 ---
 
-## 11. Demo seeder (`backend/scripts/seed-demo.mjs`)
+## 11. Demo seeder (`worker/src/seed.ts`)
 
-Builds the demo supermarket into the first floor of the store with slug
-`freshmart-downtown`:
+Builds the three homepage examples — **Walmart Example** (`walmart-example`, a
+96 × 62 m big-box plan), **Home Depot Example** (`home-depot-example`,
+155 × 73.4 m) and **Convenience Store Example** (`convenience-store-example`,
+15.9 × 13.2 m) — from three pure spec builders: `walmartSpec()`,
+`homeDepotSpec()` and `cornerStoreSpec()`.
 
-- **Floor**: 54 × 36 m. Perimeter walls 0.4 m thick.
-- **Entrance/exit**: points at (27, 35.1) and (31, 35.1); checkout zone
-  (20, 29.6 → 34×3.2) with four labeled counters (shelf rects 2.3×1.3).
-- **Border shelving**: five runs (west, north, east, two south segments flanking the
-  entrance gap) — products around most of the border.
-- **Central gondolas**: 4 aisle pairs at `y0 = 6 + 6p`, each split into two 19 m
-  segments (`x = 6` and `x = 28`) with a 3 m mid cross-aisle; within a pair the rows
-  are 0.7 m deep with a 1.5 m aisle between them, both rows stocked on both faces.
-- **Stocking faces**: an explicit list of face lines (perimeter inner edges + every
-  gondola face). Slot centers every 2.2 m along each face; 150 products are sampled
-  evenly across all slots (`index·total/150`), so items spread over the whole store.
-- **Products**: 8 categories (Dairy 20, Produce 20, Beverages 18, Snacks 18,
-  Bakery 15, Frozen 15, Household 22, Meat & Seafood 22 = 150) with realistic names,
-  cycling brands, deterministic prices, and category colors that drive the 3D
-  stocking blocks.
-- **Idempotency**: skips when ≥6 shelves exist at the same floor size;
-  `--reset` wipes the store's elements/products/categories/locations and rebuilds.
+- **Every area is a department (a zone) and every shelf one titled item
+  group**: one map pin per group (`meta.groupPin`, sized to the group's plan
+  length), the items inside it as planogram-only facings (`meta.groupOnly`).
+  Nothing sits in a catalogue unstocked — `stockEverything` sweeps anything the
+  grouping left out onto the nearest group, its own department's first.
+- **Demo owners**: each store belongs to a built-in demo account
+  (`walmart@storemap.demo` and its two siblings, provider `dev`), which nobody
+  can sign in as.
+- **Seeded on every cold start.** `bootstrap()` calls `seedDemoMaps` on each
+  fresh isolate (unless `SEED_DEMO` is `"false"`). Per-store idempotency makes
+  that a handful of cheap reads: `seedExample` lays a store out again only
+  when its floor size, its pin count or its `layoutVersion`
+  (`seed:layout:<slug>` in `app_settings`) says the seeded layout is stale —
+  and only while the demo account still owns the store. A store someone
+  claimed as their own is never touched. The same pass retires the examples
+  earlier databases seeded (Freshmart Downtown, Harbor Warehouse, …) and
+  brings each store's listing — name, address, description, hours — to its
+  spec.
+- **Photos never rebuild a store.** Every demo item references a stored photo
+  (`/media/<file>`); when the spec's picks change, `repointPhotos` updates the
+  urls in place (a fingerprint is kept under `seed:photos:<slug>`), so product
+  ids and deep links stay stable.
+- **A rebuild is held off.** `seedExample` takes a build lock
+  (`seed:building:<slug>`) before the store's first row changes. The public
+  API waits on it with `waitForBuild` (up to 8 s, polling every 250 ms) and
+  otherwise answers **503 — try again**, a status no cache keeps. A lock
+  older than 5 minutes had its isolate die under it, and the next boot takes
+  it over.
+- **The big-box catalogues are loaded off the Worker.** The seeder writes each
+  store's floor plan and its own demo items only. The generated assortments —
+  Walmart 120,000, Home Depot 40,000, Convenience Store 8,000 SKUs, made by
+  `worker/scripts/demo-catalog.mjs` — are far too many rows for a request to
+  write; `worker/scripts/load-demo-catalog.mjs` loads them from your machine
+  and records it under `seed:catalog:<slug>`, from which point the public
+  payload carries the demo's own items only and search goes through the
+  full-text index (the deploy runbook's step 2a has the procedure).
+  `worker/scripts/demo-specs.mjs` mirrors the three specs for that loader, and
+  `worker/test/seed.test.ts` keeps the two in step.
+- **The photos live in the database.** The 455 files in
+  `worker/demo-products/` are copied into the `media` table by
+  `npm run photos` in `worker/` (`worker/scripts/load-demo-photos.mjs`), once
+  per database.
 
 ---
 
 ## 12. Testing inventory
 
-Backend (`node:test`, boots the real Express app on a throwaway SQLite file):
+**Worker** (Vitest — 134 tests in 14 files; `cd worker && npm test`):
 
-- `api.test.mjs` — auth/session, ownership enforcement (cross-account probes),
-  store/floor/element/product CRUD, bulk element replace, public endpoints not
-  leaking non-public stores, search correctness.
-- `stock.test.mjs` — adjust/set accumulation, movement log, validation.
-- `integrations.test.mjs` — adapter normalization, sync upserts, CSV round-trip.
-- `validate.test.mjs` — element geometry validation units (rotation wrapping,
-  malformed payloads).
-- `smoke.mjs` — boots the real server and walks the whole user journey over HTTP.
+- *Unit tests, 115 in 13 files*, over a D1 double backed by a real in-memory
+  SQLite (`test/helpers/d1.ts`: `sqliteEnv`, `insertUser`), so the Worker's
+  SQL runs exactly as written:
+  - `unit.test.ts` — base64url, HS256, `timingSafeEqual`, `validateElement`
+    (rotation wrapping, bad payloads), CSV parsing / round-trips / header
+    mapping / the formula-injection guard, `locationJson`, `pinMetaJson`,
+    `slugify`, the R2 circuit breaker, team-role capabilities.
+  - `session.test.ts` — one row per sign-in: logout ends it for good, a token
+    from before sessions existed is refused, the hourly prune.
+  - `access.test.ts`, `hanko.test.ts` — Access (ES256) and Hanko (RS256)
+    token verification: wrong key, issuer, audience, expiry.
+  - `auth.test.ts` — there is no local login route; `/me` reports the
+    providers and whether the Photo plan is for sale.
+  - `photos.test.ts` — charge, refund, never below zero; the conditional
+    charge; the plan raising the allowance and ending it; release on product
+    and store deletion.
+  - `stripe.test.ts` — the Price check, checkout, confirm / cancel / resume,
+    the webhooks, signature verification.
+  - `migrate.test.ts`, `rebuild.test.ts`, `seed.test.ts` — bootstrap once per
+    isolate; example rebuilds and the build lock; the example specs (every
+    item stocked and photographed, parity with `scripts/demo-specs.mjs`).
+  - `media.test.ts` — the stored demo photos. `seo.test.ts` — share-page
+    metadata injection. `shopify.test.ts` — sealed credentials, the webhook
+    HMAC, `handleWebhook`.
+- *Integration tests, 19* (`test/integration/worker.test.ts`) — the **real
+  Worker runtime** through Wrangler's test harness (`test/harness.ts`,
+  `startServer()`): a local D1, a local R2, the built SPA and real HTTP.
+  Health and headers, the SPA and deep links, Hanko-only sign-in, sessions,
+  ownership (another account gets 404), element bulk replace, photo metering
+  end to end (upload, replace, 402, crop, refunds), a validated bundle
+  import, the Photo plan against a local stand-in for Stripe (subscribe,
+  cancel, resume, webhooks, a wrong Price). Needs `frontend/dist` built first.
 
-Frontend (Vitest + jsdom, 67 tests):
+**Frontend** (Vitest + jsdom, 403 tests in 30 files; `cd frontend && npm test`):
 
 - `geometry.test.ts` — transforms, fit, hit tests, shelfAnchor snapping.
 - `navgrid.test.ts` — grid blocking/clearance, routing around shelves with a
@@ -682,31 +1098,80 @@ Frontend (Vitest + jsdom, 67 tests):
 - `render3d.test.ts` — projection/depth properties, `camFromEyeLook` round-trip, exact BSP ordering,
   box/route/stocking meshes, scene composition, tiling, near-plane clipping,
   palette.
-- `ShelfDetail.test.tsx` — planogram modal interactions.
+- `threeScene.test.ts` — `aimCamera` lands every point on the pixel the
+  classic projection computes; `triangulate` (convex, concave, no area); the
+  vertex buffers.
+- `Map3D.test.tsx` — classic unless asked otherwise, the fallback when WebGL
+  is unavailable, edit mode never asking for WebGL, orbit and pitch limits.
+- `ShelfDetail.test.tsx` — planogram modal interactions, the editor's Rotate.
+- `Landing.test.tsx` — the homepage's planogram card: stocked runs with price
+  labels, and Rotate turning an item's whole run in its edit mode.
+- …and the rest of the lib and the components: shelf windows, sections, item
+  groups, building templates, screen rotation, aisles, facings' photos, pinch,
+  shopping lists, vocabulary, the search box, map labels, the grid hero, the
+  account menu, help and settings, login, the Photo plan dialog, per-device
+  prefs, the no-account sandbox store.
 
-`npm run build` runs `tsc --noEmit` + `vite build` — type errors fail the build.
+**End-to-end** (Playwright, 9 journeys; `cd e2e && npm test` builds the SPA
+first): the same harness boots the real Worker on a port of its own choosing
+(`e2e/playwright.config.ts`, `e2e/journeys.spec.ts`) and walks: shopper
+search → route → 2D/3D, the multi-stop trip, OG meta, Hanko-only sign-in,
+signing out ends the session on the server, the 3D engine switch, buying the
+Photo plan against a Stripe stand-in, the plan without Stripe, editor
+draw → autosave → history.
+
+`npm run build` runs `tsc --noEmit` + `vite build` — type errors fail the
+build (`npm run typecheck` in `worker/` is the Worker's equivalent). CI
+(`.github/workflows/ci.yml`) runs the three jobs — `frontend`, `worker`
+(builds the SPA first, then typecheck + tests) and `e2e` — on every push.
 
 ---
 
 ## 13. Deployment
 
-- **Docker**: multi-stage (build SPA → run backend). `docker-compose.yml` mounts a
-  `storemap-data` volume at `/data` (SQLite + uploads) and passes env through.
-- **Env** (`.env.example`): `PORT`, `PUBLIC_BASE_URL`, `SESSION_SECRET`
-  (required in production), `NODE_ENV`, `TRUST_PROXY`,
-  `HANKO_API_URL` (the Hanko tenant URL), `HANKO_APP_URL` (only if the App URL differs).
-- **TLS** terminates at the platform/proxy; set `TRUST_PROXY=true` so secure cookies
-  and rate limiting behave. Health check: `GET /api/health`.
+- **One deploy unit.** `wrangler.jsonc` at the repo root is the whole
+  configuration: the Worker (`worker/src/index.ts`), the built SPA as assets
+  (`frontend/dist`, `not_found_handling: single-page-application`), the D1
+  binding `DB`, the R2 binding `MEDIA`, the vars `PUBLIC_BASE_URL` and
+  `R2_DAILY_BUDGET`, and the hourly cron. `npm run deploy` in `worker/` builds
+  the SPA first and then runs `wrangler deploy`; `npm run dev` there (or
+  `npx wrangler dev` from the repo root) runs the same thing locally on
+  `http://localhost:8787` against a local D1 and R2.
+- **Settings and secrets.** Plain vars live in `wrangler.jsonc`; secrets are
+  set with `npx wrangler secret put NAME` or in the dashboard: `HANKO_API_URL`
+  (the Hanko tenant URL; `HANKO_APP_URL` only if the registered App URL
+  differs from where the site is served), `STRIPE_SECRET_KEY`,
+  `STRIPE_PHOTO_PRICE_ID` and `STRIPE_WEBHOOK_SECRET` (the Photo plan —
+  without them it is explained but not sold), and the optional
+  `CREDENTIALS_KEY`, `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD`. `SESSION_SECRET` is
+  not needed: the Worker generates one on first boot and keeps it in D1.
+- **First boot.** The first request after a deploy runs the pending migrations
+  and the example-store seed. Health check: `GET /api/health`.
+- **TLS** ends at Cloudflare's edge, so cookies are always `Secure`; a custom
+  domain gets its certificate automatically, and Cloudflare's WAF
+  rate-limiting rules can sit in front of `/api/*`.
+- The ordered runbook — lock-down, sign-in, selling the plan, custom domain,
+  rollbacks — is [DEPLOY-CLOUDFLARE.md](DEPLOY-CLOUDFLARE.md); hosting at
+  scale is [INFRASTRUCTURE.md](INFRASTRUCTURE.md).
 
 ---
 
 ## 14. Known limitations & rendering notes
 
-- **Painter's algorithm**, even tiled, is a heuristic: perfectly interpenetrating
-  geometry (two boxes occupying the same volume) can still sort locally wrong. Store
-  maps don't have interpenetration unless the owner overlaps fixtures.
+- **The painter fallback is a heuristic**: when `renderScene` runs without a
+  BSP (`input.bsp`) faces are sorted by layer and centroid depth, and
+  perfectly interpenetrating geometry (two boxes occupying the same volume)
+  can still sort locally wrong. `Map3D` supplies the BSP whenever the classic
+  engine draws (§8.5) and the WebGL engine has a depth buffer; store maps
+  don't have interpenetration unless the owner overlaps fixtures.
+- **The WebGL engine** draws the same picture with a little harsher edge
+  antialiasing (hairline gaps between facings show as crisper one-pixel
+  seams), and its speed has been measured under software GL only — real frame
+  rates on a phone are still to be measured (§8.12). Edit mode always uses
+  the classic engine.
 - Decals (zones/aisles) are deliberately non-blocking and draw in fixed layer order
   to avoid depth ties with the floor.
 - The nav grid is 2D — no stairs/multi-floor routing yet (multi-floor stores show
   routes per floor; a future stair-hop graph would extend `computeRoute`).
-- Flight and camera state are per-session (not persisted); only the 2D/3D choice is.
+- Flight and camera state are per-session (not persisted); only the 2D/3D
+  choice and the 3D renderer are, per device.

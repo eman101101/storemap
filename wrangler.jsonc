@@ -4,7 +4,9 @@
  * routes all run from this Worker.
  *
  *   npm run deploy          from worker/ — builds the SPA first, then deploys
- *   npx wrangler dev        from the repo root — local run on http://localhost:8787
+ *   npm run dev             from worker/ — local run on http://localhost:8787
+ *                          (Wrangler is installed there; `npx wrangler dev`
+ *                          from the repo root works too, with the version it finds)
  *
  * Secrets are set once (dashboard → Workers & Pages → storemap → Settings →
  * Variables and Secrets, or `npx wrangler secret put NAME`):

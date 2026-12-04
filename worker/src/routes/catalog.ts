@@ -353,13 +353,12 @@ app.delete('/products/:id', requireAuth, async (c) => {
 /* ---- Product locations (pins on the map) ---- */
 
 /**
- * Location meta JSON, in one place so the Workers and Express engines persist
- * the same fields: the owning shelf, the planogram placement (row + facing
- * width), the pin's own marker size, the facing photo's quarter-turn and the
- * group-model flags (groupPin = the group's one map pin, groupOnly = a
- * planogram-only facing that never draws as a pin). Undefined fields are
- * omitted; pin length clamps to 0.05–40 m (a group pin can span a shelf run),
- * height to 0.05–3 m.
+ * Location meta JSON, defined in one place: the owning shelf, the planogram
+ * placement (row + facing width), the pin's own marker size, the facing
+ * photo's quarter-turn and the group-model flags (groupPin = the group's one
+ * map pin, groupOnly = a planogram-only facing that never draws as a pin).
+ * Undefined fields are omitted; pin length clamps to 0.05–40 m (a group pin
+ * can span a shelf run), height to 0.05–3 m.
  */
 export function pinMetaJson(fields: {
   shelfId?: string | null;

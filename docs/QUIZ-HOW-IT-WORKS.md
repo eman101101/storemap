@@ -1,7 +1,7 @@
 # How StoreMap works — a quiz for the owner
 
 **Companion to** [PROJECT-REVIEW.md](PROJECT-REVIEW.md) · reflects the code on 2026-12-04:
-commit `95d6cec` plus the removal of the dev login and Turnstile
+commit `a406dd9`, which holds this round's work (not live on item.place yet)
 
 Forty-seven questions in eight parts, covering the whole project: how it is built, how a
 sign-in becomes a session, how a map and a planogram are stored, how a shopper gets a
@@ -14,60 +14,60 @@ the review's §3 covers the same system in more depth.
 
 | Part | Topic | Questions |
 |---|---|---|
-| A | The big picture — engines, data, deploys | A1–A6 |
+| A | The big picture — one server, data, deploys | A1–A6 |
 | B | Sign-in, sessions and roles | B1–B6 |
-| C | Stores, maps and the editor | C1–C7 |
-| D | Products, pins, groups and planograms | D1–D5 |
-| E | The shopper's view — search, routes, 3D | E1–E6 |
-| F | Photos, storage and billing | F1–F6 |
-| G | Integrations and trust features | G1–G6 |
+| C | Stores, maps and the editor | C1–C5 |
+| D | Products, pins, groups and planograms | D1–D4 |
+| E | The shopper's view — search, routes and the two 3D engines | E1–E7 |
+| F | Photos, the meter and the Photo plan | F1–F9 |
+| G | Integrations and trust features | G1–G5 |
 | H | Demo maps and day-to-day running | H1–H5 |
 
 ---
 
 ## Part A — The big picture
 
-**A1.** How many server implementations does StoreMap have?
+**A1.** How many servers does StoreMap have — and what is it?
 
-- A. One: a Node server that is also deployed to Cloudflare
-- B. Two: an Express + SQLite server and a Cloudflare Worker (Hono + D1) that mirror each other
-- C. Three: one each for the editor, the shopper view and the API
+- A. One: a Cloudflare Worker (Hono) with a D1 database, an R2 bucket and the built site. It is the only server, and the only one production runs
+- B. Two: one for the editor and dashboard, one for shoppers
+- C. One Node process that you install on a machine of your own
 - D. None: everything runs in the browser
 
-**A2.** Which one serves item.place?
+**A2.** You add a new field to product pins on the server. What else has to happen?
 
-- A. The Node server, running in a container
-- B. Both, split by traffic
-- C. The Cloudflare Worker
-- D. A static file host with no server
+- A. The same change must be made in a second server, with a second test
+- B. Nothing beyond the Worker: the field is written in one place, and the same code runs in the tests and in production
+- C. The database has to be rebuilt from the demo specs
+- D. The field is added again by hand on the production server
 
-**A3.** You add a new field to product pins on the server. What else must you do?
+**A3.** Where are database changes recorded, and how do they reach production?
 
-- A. Add it to both engines, each with its own test
-- B. Add it to the Node server only; the Worker follows on the next deploy
-- C. Add it to the Worker only, because that is what is live
-- D. Nothing — the Worker reads the Node code
+- A. In SQL files that someone runs by hand before each deploy
+- B. In the browser's local storage, the first time the editor opens
+- C. In one numbered list in the Worker; each step is applied automatically when a fresh Worker starts, and is written to be safe if two start at once
+- D. In a migration tool that has to be installed on the server
 
-**A4.** Where are database changes recorded, and what differs between the engines?
-
-- A. In one shared file; nothing differs
-- B. Only in the Worker; Node is rebuilt from scratch each time
-- C. In SQL files that are run by hand before each deploy
-- D. In `backend/src/db.js` and `worker/src/migrate.ts`; the Worker has two more numbered steps, but both end at the same schema
-
-**A5.** A fresh copy of the Worker starts (a "cold start"). What happens before it answers its first request?
+**A4.** A fresh copy of the Worker starts (a "cold start"). What happens before it answers its first request?
 
 - A. Nothing, until a user signs in
 - B. It rebuilds the whole database from the demo specs
-- C. It runs pending migrations, makes sure a session-signing secret exists, and — in self-hosted mode — brings the demo stores up to date
-- D. It downloads the frontend from the Node server
+- C. It runs pending migrations, makes sure a session-signing secret exists, and brings the example stores up to date — unless `SEED_DEMO` is `"false"`
+- D. It downloads the frontend from a separate server
 
-**A6.** You commit a fix and push it. Is it live on item.place?
+**A5.** You commit a fix and push it. Is it live on item.place?
 
 - A. Yes, a push deploys automatically
-- B. Only if the tests pass
-- C. Only when the hourly cron runs
-- D. No — committing and deploying are separate; it goes live when `npx wrangler deploy` is run from the repo root
+- B. No — committing and deploying are separate; it goes live when `npm run deploy` is run in `worker/`
+- C. Only if the tests pass
+- D. Only when the hourly cron runs
+
+**A6.** A shopper opens a store and never leaves the 2D map. How much of three.js do they download?
+
+- A. All of it — it is part of the main bundle
+- B. About half — the camera code sits in the main bundle
+- C. It depends on the phone's memory
+- D. None — it is a lazy chunk, fetched only when a 3D view opens with the WebGL engine chosen
 
 ## Part B — Sign-in, sessions and roles
 
@@ -80,16 +80,16 @@ the review's §3 covers the same system in more depth.
 
 **B2.** What is inside the `st_session` cookie?
 
-- A. A server-side session id that points to a row in a `sessions` table
-- B. The user's email and name, readable by page scripts
-- C. An encrypted copy of the user's profile
-- D. A signed token holding the user id and an expiry, valid 30 days; HttpOnly, so page scripts cannot read it
+- A. The user's email and name, readable by page scripts
+- B. An encrypted copy of the user's profile
+- C. Only a random session id, unsigned — the row in the database is the whole proof
+- D. A signed token holding the user id, the id of a row in the `sessions` table, an issue time and an expiry 30 days out
 
 **B3.** What happens when a user signs out?
 
-- A. All of the user's devices are signed out
-- B. The server deletes their session row
-- C. The cookie is cleared in the browser; the token itself would still work until it expires if someone had copied it
+- A. The server deletes this session's row, so the cookie stops working at once — even a copy of it
+- B. The cookie is cleared in the browser; a copied token would still work until it expires
+- C. All of the user's devices are signed out
 - D. The server forgets its signing secret
 
 **B4.** Which role lets an employee edit products and stock, but not move shelves?
@@ -99,12 +99,12 @@ the review's §3 covers the same system in more depth.
 - C. layout
 - D. stock
 
-**B5.** Someone opens an invitation link to join a store's team. What must happen before they can accept?
+**B5.** The deploy with the sessions change has just landed. A browser still holds a token from before it. What happens to that browser?
 
-- A. Nothing — the link adds them straight away
-- B. They must be signed in as the invited email address
-- C. An owner must click approve
-- D. They must enter a code from an email
+- A. It is signed in as before — the signature is still valid
+- B. It is signed out: the old token carries no `sid`, so no session row can match it, and the user signs in again
+- C. The Worker creates a session row for it on the fly
+- D. It stays signed in, but cannot edit anything
 
 **B6.** A fresh install has no Hanko project connected. What does the login page do?
 
@@ -136,33 +136,19 @@ the review's §3 covers the same system in more depth.
 - C. Aisles and zones
 - D. Only walls
 
-**C4.** What does the Lock button do in the editor?
-
-- A. Stops items being selected or moved, so a drag pans the map instead
-- B. Saves the map so nobody else can edit it
-- C. Locks the store's public link
-- D. Freezes the 3D camera
-
-**C5.** An owner draws a shelf, then wants yesterday's layout back. How?
+**C4.** An owner draws a shelf, then wants yesterday's layout back. How?
 
 - A. Pressing Undo always reaches back days
 - B. The History tab keeps snapshots (at most one a minute, twenty kept) and restores one after a confirmation
 - C. The server keeps every version forever
 - D. Export the store and re-import it
 
-**C6.** A visitor has no account and clicks "Create a Map" on the homepage. Where do they land?
+**C5.** A visitor has no account and clicks "Create a Map" on the homepage. Where do they land?
 
 - A. On the sign-in page
 - B. In a read-only demo
-- C. In a sandbox at `/try/…` that runs the whole editor in the browser, saves nothing, and lets them export their work
-- D. On a waiting list
-
-**C7.** On a phone the user taps "Rotate screen". What does the app do?
-
-- A. Asks the operating system to turn the page
-- B. Re-draws only the map sideways
-- C. Scrolls to a landscape layout
-- D. Turns the whole app 90° with a CSS transform and translates every pointer position and element box back into the app's own coordinates
+- C. On a waiting list
+- D. In a sandbox at `/try/…` that runs the whole editor in the browser, saves nothing, and lets them export their work
 
 ## Part D — Products, pins, groups and planograms
 
@@ -194,14 +180,7 @@ the review's §3 covers the same system in more depth.
 - C. The owner types a row number into the shelf
 - D. Rows are alphabetical
 
-**D5.** An owner selects a photo on the planogram and taps Rotate twice. What happens?
-
-- A. The photo turns 180°, and that is saved with the pin, so it survives moving the pin
-- B. The photo file itself is rewritten on disk
-- C. It turns 90° only for this session
-- D. Every photo on the shelf turns
-
-## Part E — The shopper's view: search, routes and 3D
+## Part E — The shopper's view: search, routes and the two 3D engines
 
 **E1.** A shopper types "mil" into search. Where is that search matched?
 
@@ -217,35 +196,42 @@ the review's §3 covers the same system in more depth.
 - C. It divides the floor into 0.25 m cells, blocks cells within 0.3 m of walls and shelves, runs A* from the nearest entrance, then removes waypoints that can be skipped
 - D. It asks Cloudflare for directions
 
-**E3.** A pin sits in the middle of a shelf. How can a route end there?
+**E3.** What draws the 3D map a shopper sees?
 
-- A. It can't; the route stops at the store entrance
-- B. The goal snaps to the nearest walkable cell, so the route ends in the aisle in front of the shelf
-- C. The shelf counts as walkable for the last metre
-- D. The route ends on top of the shelf
+- A. One renderer: a software renderer written for this project, drawing polygons onto a 2D canvas
+- B. One renderer: three.js on WebGL, downloaded with the main bundle
+- C. A pre-rendered image for each store
+- D. Two engines that draw the same picture — the classic Canvas2D renderer and a WebGL one built on three.js; the shopper's 3D view follows a per-device choice, and the editor and the homepage always use the classic one
 
-**E4.** A shopper adds five items to a trip. In what order are they visited?
+**E4.** With the WebGL engine, the 3D map has two canvases, one above the other. Why?
 
-- A. The order they were added
-- B. Alphabetically
-- C. The shortest possible order, guaranteed
-- D. Nearest-next from the entrance, with each leg routed in full so the legs join into one line
+- A. One is a spare, in case the other fails
+- B. The lower one carries the WebGL raster; the upper, transparent one carries the labels, markers and hit positions, drawn by the same `drawOverlay` the classic engine uses
+- C. The upper one is a screenshot kept for printing
+- D. The lower one draws the even frames and the upper one the odd frames
 
-**E5.** What is under the 3D view?
+**E5.** `frontend/src/lib/threeScene.ts` mirrors every point of the map to (x, −y, z) before three.js sees it. Why?
 
-- A. A game engine such as three.js on WebGL
-- B. A pre-rendered video
-- C. A software renderer written for this project that draws polygons onto a 2D canvas and sorts them once per data change with a BSP tree
-- D. A third-party 3D library
+- A. The map's world has y pointing down — a left-handed frame — and WebGL does not; mirroring the scene and the camera together leaves the picture unchanged
+- B. To flip the map horizontally, the way a mirror image is drawn
+- C. To move the origin to the centre of the floor
+- D. To convert metres into pixels
 
-**E6.** On a phone in 3D, a shopper spreads two fingers apart. What should happen?
+**E6.** A shopper's phone has no WebGL2. They open a store's 3D map. What do they see?
 
-- A. Zoom in
-- B. Zoom out
-- C. Rotate the camera
-- D. Nothing — pinch only works in 2D
+- A. A blank map with an error message
+- B. The 2D map only — 3D is switched off
+- C. The classic engine draws the map, and this device stays on classic from then on
+- D. A message asking them to update their browser
 
-## Part F — Photos, storage and billing
+**E7.** Dragging the 3D view used to be slow on the largest example stores. What was the cause?
+
+- A. The route was recalculated on every move
+- B. The WebGL shader had to be recompiled on every move
+- C. Photos were downloaded again on every move
+- D. Each camera move re-ran React, and the shopper page passed a fresh `elements.filter(...)` to the map on every render — so the whole scene, its BSP and every pin's anchor were rebuilt on each move
+
+## Part F — Photos, the meter and the Photo plan
 
 **F1.** Roughly how much photo storage does a free account include?
 
@@ -254,35 +240,56 @@ the review's §3 covers the same system in more depth.
 - C. 200 MB, about 1,000 photos
 - D. Unlimited
 
-**F2.** Where do the example stores' product photos live?
+**F2.** Which of these never counts against an account's photo storage?
 
-- A. In R2, uploaded one by one
-- B. On the owner's device
-- C. Loaded from the shops' own websites
-- D. Inside the database, served from `/media/…`
+- A. A product's original photo, uploaded from the editor
+- B. A product photo that arrives inside an imported store bundle
+- C. A floor-plan background, a store logo, and a product's cropped photo
+- D. A replacement photo uploaded for a product that already had one
 
-**F3.** Why is the Stripe price 50 cents per 200 MB, when Cloudflare's storage for 200 MB costs about $0.003 a month?
+**F3.** An account has 1 MB of photo storage left, and two 800 KB uploads arrive at the same moment. What stops both from being accepted?
 
-- A. To pay for the servers
-- B. Because R2 bills in 50-cent steps
-- C. It is a mistake in the code
-- D. Because Stripe refuses card charges under $0.50, so a smaller price would be rejected
+- A. A lock on the account's row
+- B. A queue that uploads wait in
+- C. Nothing: both are accepted and the account is rounded up
+- D. The check and the charge are one conditional `UPDATE` — the bytes are added only if the total still fits, and the statement reports whether it changed anything
 
-**F4.** A shopper pays. Stripe sends the webhook, and the shopper also returns to the site, which triggers the confirmation. How many times is the storage added?
+**F4.** An owner removes a product's photo, then deletes the product itself. How many times is the photo's space given back?
 
-- A. Twice — once per signal
-- B. Once: both paths record the Stripe session id in a dedupe table first, so the second one does nothing
-- C. Zero — the two cancel out
-- D. It depends on which arrives first
+- A. Twice — once for each action
+- B. Once: `releaseProductPhoto` first zeroes the product's ledger entry and refunds only if that zeroing changed a row, so a photo already released gives nothing back again
+- C. Never — removing a photo does not free space
+- D. Only when the whole store is deleted
 
-**F5.** On item.place today, what happens when an account passes 200 MB of photos?
+**F5.** You paste a Price id into `STRIPE_PHOTO_PRICE_ID`, but it points at a $20 yearly Price. What happens when someone tries to subscribe?
 
-- A. Nothing: the instance is in self-hosted mode, so photos are not metered at all
-- B. Uploads stop until a pack is bought
-- C. The oldest photos are deleted
-- D. The owner is emailed
+- A. They are charged $20 for a year
+- B. They are charged $2 for the plan anyway
+- C. Checkout refuses to start: the Worker reads the Price from Stripe and insists it is active, $2.00, USD and billed monthly; the shopper sees "try again in a moment", and the reason is in the Worker's log
+- D. The plan is sold as a one-time payment
 
-**F6.** How does the server know that a webhook really came from Stripe?
+**F6.** Stripe delivers the same `invoice.paid` webhook three times. What happens to the account?
+
+- A. Nothing after the first: every write sets the same end state, and the renew date only ever moves forward
+- B. It is renewed three times — three months are added
+- C. The plan is cancelled, because three identical events look like an attack
+- D. The second and third are dropped by a dedupe table
+
+**F7.** A subscriber cancels the Photo plan on the 5th of a month paid through the 31st. What happens?
+
+- A. The plan ends at once, and the account drops back to 200 MB that day
+- B. The plan runs to the 31st; then the allowance goes back to 200 MB — and nothing stored is deleted
+- C. Photos above 200 MB are deleted on the 31st
+- D. The unused days are refunded
+
+**F8.** Someone imports a store bundle in which one "photo" is an executable with a `.png` name. What happens?
+
+- A. It is stored, because the bundle comes from an export
+- B. The whole import is refused
+- C. It is stored but never shown
+- D. It is skipped: every embedded image is decoded and checked before anything is written, and a file's extension comes from its bytes — never from what the bundle claims
+
+**F9.** How does the server know that a webhook really came from Stripe?
 
 - A. The request comes from a Stripe IP address
 - B. Stripe signs the raw request body; the server checks the signature with the shared secret and rejects anything older than five minutes
@@ -305,28 +312,21 @@ the review's §3 covers the same system in more depth.
 - C. Checks the HMAC signature over the raw body, ignores the event if its id was seen before, and reduces stock for the ordered items
 - D. Republishes the store
 
-**G3.** Most searches never reach the server. So how does search analytics know what people typed?
+**G3.** In search analytics, which list is the most useful for deciding what products to add?
 
-- A. It can't
-- B. Cloudflare logs the keystrokes
-- C. The owner imports a log file
-- D. The browser sends a small report after a search settles and when a result is clicked
+- A. The longest queries
+- B. Searches with the most hits
+- C. Misspelled words
+- D. Searches with zero hits — things people looked for that the store does not have
 
-**G4.** In search analytics, which list is the most useful for deciding what products to add?
-
-- A. Searches with zero hits — things people looked for that the store does not have
-- B. The longest queries
-- C. Searches with the most hits
-- D. Misspelled words
-
-**G5.** A shopper says a product is in the wrong place. What has to be true for them to report it?
+**G4.** A shopper says a product is in the wrong place. What has to be true for them to report it?
 
 - A. They must be signed in; a repeat report for the same product is ignored, and each person is capped at 20 a day
 - B. Anyone can, anonymously
 - C. They must pass a bot check
 - D. They must be a team member of the store
 
-**G6.** How does a store prove it owns its website to get into the public directory?
+**G5.** How does a store prove it owns its website to get into the public directory?
 
 - A. It adds a link to item.place
 - B. It emails support
@@ -340,7 +340,7 @@ the review's §3 covers the same system in more depth.
 - A. Only once, on the very first boot
 - B. Every hour, with the Shopify cron
 - C. Whenever a shopper opens a demo store
-- D. On every cold start, while the instance is self-hosted
+- D. On every cold start, unless `SEED_DEMO` is `"false"`
 
 **H2.** Which stores may the seeder rebuild or delete?
 
@@ -349,26 +349,26 @@ the review's §3 covers the same system in more depth.
 - C. Only stores owned by a built-in demo account (`@storemap.demo` address); a customer's store is never touched
 - D. Only the three current example stores
 
-**H3.** A customer names their store "Grand Mart". On the build that is live at the time of this quiz, what happens?
+**H3.** A customer names their store "Grand Mart" — a slug the seeder used to use. On the code in this repo, what happens at the next cold start?
 
-- A. The name is rejected
-- B. The store becomes a demo
-- C. Nothing special
-- D. The store is deleted the next time the Worker cold-starts, because `grand-mart` is on the seeder's retired list and the live code deletes by slug without checking the owner
+- A. The store is deleted, because the slug is on the seeder's retired list
+- B. Nothing to that store: retirement matches the slug *and* a demo owner, so a store held by anyone else is left alone
+- C. The store is rebuilt with the demo layout
+- D. The store is renamed
 
-**H4.** Which test suite opens a real browser and clicks through the shopper and editor journeys?
+**H4.** The Worker's integration tests and the Playwright suite both need "the real Worker, locally". How do they get it?
 
-- A. backend (`node:test`)
-- B. e2e (Playwright)
-- C. frontend (Vitest)
-- D. The CI dependency audit
+- A. `startServer()` in `worker/test/harness.ts` boots Wrangler's test harness with this repo's `wrangler.jsonc`: a local D1, a local R2 and the built SPA, reachable over real HTTP
+- B. They call the Worker's functions directly, with a hand-written fake database
+- C. They deploy a test copy to Cloudflare for each run
+- D. They mock every network call
 
-**H5.** On a Node self-host, the browser console shows a blocked inline script on every page. Why?
+**H5.** The Worker's unit tests run in about a second with no harness. Where does their SQL run?
 
-- A. Node's Content-Security-Policy only allows scripts from the site itself, and the page's small inline theme script is caught by it
-- B. The frontend failed to build
-- C. Hanko is blocked
-- D. The service worker is out of date
+- A. Against the production database, inside a transaction that is rolled back
+- B. Nowhere — the database calls are stubbed with canned answers
+- C. Against a remote D1
+- D. Against a real in-memory SQLite that stands in for D1, with the real migrations applied — so `CASE`, `MAX()`, `GROUP BY` and foreign keys behave as they do in production
 
 ---
 
@@ -376,37 +376,46 @@ the review's §3 covers the same system in more depth.
 
 ### Part A — The big picture
 
-**A1 — B.** There are two servers with the same API and the same schema: `backend/`
-(Express, with SQLite built into Node) and `worker/` (Hono, with Cloudflare's D1 database
-and R2 file storage). They are mirrored by hand, not generated from one source.
-*See:* `backend/src/app.js`, `worker/src/index.ts`.
+**A1 — A.** There is one engine. `worker/` is a Cloudflare Worker: Hono routes, D1 (a
+SQLite database) for data, R2 for uploaded images, and the built SPA served from
+Cloudflare's edge. The hand-mirrored second server was removed this round, so a server
+change is made once and tested once. *See:* `fetch` and `scheduled` in
+`worker/src/index.ts`, and the bindings `DB`, `MEDIA` and `ASSETS` in `wrangler.jsonc`.
 
-**A2 — C.** The Worker. `https://item.place/api/health` answers with
-`"runtime":"cloudflare-workers"`. The Node server exists so the same product can be
-self-hosted on any machine — the repo carries a Dockerfile and Fly and Railway configs.
-*See:* `wrangler.jsonc`.
+**A2 — B.** Because there is only one server, the change exists once and its test runs
+against the code production runs. A pin's `meta` is written by a single function,
+`pinMetaJson`, which also clamps the values (pin length to 40 m, height to 3 m) and snaps
+`imgRot` to quarter turns. *See:* `pinMetaJson` in `worker/src/routes/catalog.ts`, and the
+tests named after it in `worker/test/unit.test.ts`.
 
-**A3 — A.** Because the engines are mirrored by hand, a change made in one does not reach
-the other. The rule is: every server change lands in both, with a test in each. The photo
-rotation field `imgRot` is an example: it is in both catalogue routes, with a test in each
-suite. *See:* `backend/src/routes/catalog.js`, `worker/src/routes/catalog.ts`.
+**A3 — C.** `MIGRATIONS` in `worker/src/migrate.ts` is one numbered list of steps — 26 at
+the time of this quiz, the last three being the photo ledger, the Photo plan and sessions.
+`migrate()` applies the steps not yet recorded in a `migrations` table, automatically,
+during the first-boot `bootstrap()`. Every statement is an `IF NOT EXISTS`, a tolerated
+duplicate or a re-runnable backfill, so two cold starts racing cannot corrupt anything.
+*See:* `MIGRATIONS`, `migrate()` and `bootstrap()` in `worker/src/migrate.ts`.
 
-**A4 — D.** Each engine keeps its own numbered list of migrations. Node has 21, the Worker
-23 — its two extra steps cover a storage spending budget and unique product SKUs. The
-numbers differ; the end state is the same schema. They run automatically at boot — nobody
-applies them by hand. *See:* `backend/src/db.js`, `worker/src/migrate.ts`.
+**A4 — C.** Before the first request is answered, `bootstrap()` runs any pending
+migrations, makes sure a session-signing secret exists (a fresh database gets one, stored
+in D1, that every later Worker instance reuses), and runs the demo seeder so the example
+stores follow their specs. Setting `SEED_DEMO` to `"false"` turns the seeding off — the
+tests do exactly that. Requests that arrive while the bootstrap is running share the one
+run. *See:* `bootstrap()` in `worker/src/migrate.ts`, `seedDemo` in `makeConfig` in
+`worker/src/config.ts`, and the middleware that calls `bootstrap` in
+`worker/src/index.ts`.
 
-**A5 — C.** Before the first request is answered, the Worker runs any pending migrations,
-generates a session-signing secret if there is none and stores it in the database, and —
-when the instance is in self-hosted mode, as item.place is — runs the demo seeder so the
-example stores follow their specs. *See:* `bootstrap()` in `worker/src/migrate.ts`, called
-from `worker/src/index.ts`.
+**A5 — B.** Committing records the code; deploying publishes it. Continuous integration
+only runs the tests (`frontend`, `worker` and `e2e` jobs), and nothing deploys on a push.
+`npm run deploy` in `worker/` builds the site first and then runs `wrangler deploy`, so
+code and site ship together. This is why the live site can be commits behind. *See:*
+`.github/workflows/ci.yml`, and the `deploy` script in `worker/package.json`.
 
-**A6 — D.** Committing records the code; deploying publishes it. Continuous integration
-only runs the tests, and nothing deploys on a push. Deploying is
-`npx wrangler deploy` from the repo root, which builds the site first and then ships code
-and site together. This is why the live site can be a commit behind. *See:*
-`.github/workflows/ci.yml`, `wrangler.jsonc`.
+**A6 — D.** three.js is large — its chunk is about 530 KB, 134 KB gzipped — so it is not
+in the main bundle. `Map3D` imports it on demand, and only when a 3D view opens with the
+WebGL engine chosen; the editor and the home-page carousel never ask for it. A visitor who
+stays in 2D never downloads it. *See:* the engine effect in
+`frontend/src/components/Map3D.tsx` (the one that imports `../lib/threeScene`), and
+`frontend/src/lib/threeScene.ts`.
 
 ### Part B — Sign-in, sessions and roles
 
@@ -414,226 +423,303 @@ and site together. This is why the live site can be a commit behind. *See:*
 browser then posts that token to `/api/auth/hanko`. The server checks the token's signature
 against the keys Hanko publishes, requires a verified email, creates or updates the `users`
 row, and replies with its own cookie. From then on the app never talks to Hanko again.
-*See:* `backend/src/auth/hanko.js`, `backend/src/routes/auth.js`.
+*See:* the `/hanko` route in `worker/src/routes/auth.ts`, `verifyOidcToken` in
+`worker/src/crypto.ts`, and `upsertUser` in `worker/src/session.ts`.
 
-**B2 — D.** The cookie is a token signed with the server's secret, holding the user id and
-an expiry 30 days out. There is no session table — the signature is the proof. It is marked
-`HttpOnly` (page scripts cannot read it), `SameSite=Lax`, and `Secure` in production.
-*See:* `backend/src/auth/session.js`, `setCookie` in `backend/src/lib/http.js`.
+**B2 — D.** `issueSessionToken` first inserts a row in `sessions`, then signs
+`{ sub, sid, iat, exp }` with HS256: `sub` is the user id and `sid` is that row's id. The
+cookie is `HttpOnly` (page scripts cannot read it), `SameSite=Lax`, and `Secure`. Option C
+is the tempting half-truth: there is a row, but the token is signed as well — and the
+signature alone is not enough, as B3 shows. *See:* `issueSessionToken` in
+`worker/src/session.ts`, and `setCookie` in `worker/src/cookies.ts`.
 
-**B3 — C.** Because nothing is stored server-side, signing out can only clear the cookie in
-that browser. A token copied before then keeps working until it expires. Fixing this means
-keeping a session list on the server — it was deferred earlier, and is listed in the
-review as R10. *See:* `backend/src/auth/session.js`.
+**B3 — A.** A request counts as signed in only if `currentUser` finds a `sessions` row with
+the cookie's `sid`, for that user, and not expired. `endSession` deletes that row, so the
+token is dead from then on, wherever it was copied. Option C is close but not the default:
+"Sign out" in the Account menu ends this device only; Settings → "Sign out on every
+device" sends `{ "everywhere": true }` and deletes all of the account's rows. The hourly
+cron later drops rows that have expired on their own (`pruneSessions`). *See:* `endSession`,
+`currentUser` and `pruneSessions` in `worker/src/session.ts`, the `/logout` route in
+`worker/src/routes/auth.ts`, and `logoutEverywhere` in `frontend/src/api.ts`.
 
 **B4 — D.** There are five roles. Owner and manager may change the map and the catalogue;
 layout may change only the map; stock may change only the catalogue; viewer is read only.
-The server checks the role on every route, not just in the buttons.
-*See:* `backend/src/lib/members.js`, `MemberRole` in `frontend/src/types.ts`.
+The server checks the role on every route, not just in the buttons. *See:* `ROLES` and
+`canEditCatalog` in `worker/src/members.ts`, `MemberRole` in `frontend/src/types.ts`.
 
-**B5 — B.** An invitation link works for 48 hours and only for the email that was invited.
-Opening it shows the invitation; accepting requires being signed in as that address.
-*See:* `frontend/src/components/Team.tsx`, `backend/src/routes/members.js`.
+**B5 — B.** A token from before the change holds only the user id, an issue time and an
+expiry. The signing secret did not change, so the signature still verifies — but
+`currentUser` insists on a `sid` claim and joins it to a `sessions` row, and an old token
+has none to join. No row, no user. So that one deploy signs everybody out once; from then
+on every sign-in has a row of its own. *See:* `currentUser` in `worker/src/session.ts`, and
+the test "refuses a token from before sessions existed" in `worker/test/session.test.ts`.
 
 **B6 — A.** Hanko is the only way in; on the Worker, Cloudflare Access is the one
-alternative. There is no local login route on either server. Earlier builds had a
-passwordless "dev login" that accepted any email — it has been removed from the code. The
-no-account sandbox (`/try/…`) still lets anyone try the editor, but nothing is published
-from it. The tests never see a login page: they create a user and sign the same cookie the
-server would set. *See:* `frontend/src/components/Login.tsx`, `backend/test/helpers.mjs`.
+alternative. There is no local login route. The no-account sandbox (`/try/…`) still lets
+anyone try the editor, but nothing is published from it. The tests never see a login page:
+`signIn()` creates a user and a session row, and signs the same cookie the Worker would
+set. *See:* `frontend/src/components/Login.tsx`, and `signIn` in
+`worker/test/harness.ts`.
 
 ### Part C — Stores, maps and the editor
 
 **C1 — A.** A store has floors. Each floor holds map elements: shelves, walls, zones,
 entrances. A pin says that a product is at a spot on a floor — usually on a shelf, which
-the pin records in its `meta` as `shelfId`. *See:* the tables in `backend/src/db.js` and
-`frontend/src/types.ts`.
+the pin records in its `meta` as `shelfId`. *See:* the tables `stores`, `floors`,
+`map_elements` and `product_locations` in the `001_initial_schema` migration in
+`worker/src/migrate.ts`, and `frontend/src/types.ts`.
 
 **C2 — C.** Every coordinate in the project is in metres, measured from the floor's
 top-left corner, with y growing downward (the screen convention). `w` and `h` are the
 shelf's width and depth in metres; `rot` is degrees clockwise around its centre. This
 shelf is 3 m long and 0.6 m deep, turned sideways.
-*See:* ARCHITECTURE.md §1 and §3.
+*See:* `RectGeom` in `frontend/src/types.ts`, and ARCHITECTURE.md §1 and §3.
 
 **C3 — B.** Only walls and shelves block walking. The router keeps a 0.3 m clearance
 around them — about half a shopper's shoulder width. Zones and aisles are labels on the
 floor and are walkable. *See:* `buildNavGrid` in `frontend/src/lib/navgrid.ts`.
 
-**C4 — A.** Lock is a working mode, not a security feature. While it is on, items cannot be
-selected or moved, so dragging anywhere just pans the map — useful on a phone. It is
-separate from the per-item lock, which keeps one fixture from being selected.
-*See:* `locked` in `frontend/src/components/MapCanvas.tsx`.
-
-**C5 — B.** Autosave replaces a floor's elements in one go, and History keeps snapshots of
+**C4 — B.** Autosave replaces a floor's elements wholesale, and History keeps snapshots of
 the map — no more than one a minute, twenty kept. Restoring one asks for confirmation
-first. Undo is for the last few moves; History is for bigger mistakes.
-*See:* the History tab in `frontend/src/components/EditorPage.tsx`.
+first. Undo is for the last few moves; History is for bigger mistakes. *See:* the History
+tab in `frontend/src/components/EditorPage.tsx`, and `maybeSnapshot` (with
+`SNAP_MIN_INTERVAL_MS` and `SNAP_MAX_PER_FLOOR`) in `worker/src/routes/floors.ts`.
 
-**C6 — C.** "Try it out" runs the real editor without an account. The whole store lives in
+**C5 — D.** "Try it out" runs the real editor without an account. The whole store lives in
 memory in the browser, nothing is saved to a server, and the visitor can export their work
-as a bundle and import it later. *See:* `frontend/src/localStore.ts`,
+as a bundle and import it later. A signed-in visitor who clicks the same button goes to
+the dashboard instead. *See:* `LocalSession` in `frontend/src/localStore.ts`, and
 `frontend/src/components/TryEditor.tsx`.
-
-**C7 — D.** A web page cannot make the phone rotate, so the app rotates itself: the whole
-page is turned 90° with a CSS transform. The browser then reports touch positions and
-element boxes in screen coordinates, so every one of them is translated back into the
-app's own coordinates (app x = screen y; app y = screen width − screen x).
-*See:* `frontend/src/lib/screenRotation.ts`, and `html.rotate-90` in
-`frontend/src/styles.css`.
 
 ### Part D — Products, pins, groups and planograms
 
 **D1 — A.** A pin is one row in `product_locations`: which product, which floor, x, y, a
 rotation, and a `meta` block. The `meta` holds what the planogram needs — the shelf, the
 row, the facing width, the size on the map, the group.
-*See:* `ProductLocation` in `frontend/src/types.ts`.
+*See:* `ProductLocation` in `frontend/src/types.ts`, and the `product_locations` table in
+`worker/src/migrate.ts`.
 
 **D2 — B.** They are two unrelated rotations. `rot` is a column that turns the pin itself
 on the map. `imgRot` lives in `meta` and turns the product photo on the planogram in
 quarter turns (0, 90, 180, 270). 180 is upside down.
-*See:* the pin `meta` handling in `backend/src/routes/catalog.js`.
+*See:* the `/products/:id/locations` route and `pinMetaJson` in
+`worker/src/routes/catalog.ts`.
 
 **D3 — D.** Item groups keep the map readable. The run of facings shares one visible, titled
 pin (`groupPin`), and each facing is marked `groupOnly`: it shows on the planogram, not as
-a pin. *See:* `frontend/src/lib/itemGroups.ts`.
+a pin. *See:* `buildGroupPins` in `frontend/src/lib/itemGroups.ts`, and `locationFlags` in
+`frontend/src/types.ts`.
 
 **D4 — A.** A planogram is not drawn by hand. It is computed from the shelf's pins: the row
 is `meta.shelf_level`, the position along the shelf is where the pin sits on the shelf run,
 and the width is `meta.w`. Move the pin, and the facing moves.
 *See:* `computeShelfLayout` in `frontend/src/lib/shelfLayout.ts`.
 
-**D5 — A.** Each tap adds a quarter turn, so two taps give 180°. The angle is saved in the
-pin's `meta` as `imgRot`, on both engines, so it survives dragging the pin elsewhere. The
-photo file itself is never changed. *See:* the Rotate button in
-`frontend/src/components/ShelfDetail.tsx`.
-
 ### Part E — The shopper's view
 
 **E1 — B.** The shopper's browser already holds the store's products, so for most stores it
 matches the search itself with no request. Very large "catalogue" stores ship without their
 full product list; for them the server searches a SQLite full-text index that matches word
-prefixes. *See:* `localHits` and `isRemote` in `frontend/src/components/ViewerPage.tsx`.
+prefixes. *See:* `localHits` and `isRemote` in `frontend/src/components/ViewerPage.tsx`,
+and the `/stores/:slug/search` route in `worker/src/routes/public.ts`.
 
 **E2 — C.** The router treats the floor as a grid of 0.25 m cells. Cells within 0.3 m of a
 wall or shelf are blocked. It starts from the entrance nearest the goal, searches with A*
 in eight directions, then "string-pulls" the path to drop every waypoint that can be
-skipped in a straight line — typically leaving 3 to 7 points.
-*See:* `frontend/src/lib/navgrid.ts`.
+skipped in a straight line — typically leaving 3 to 7 points. Because pins sit inside the
+shelf's footprint, the goal first snaps to the nearest walkable cell (`nearestOpen`), so
+the route ends in the aisle in front of the shelf. A multi-stop trip (`computeTrip`) visits
+stops nearest-next and routes each leg in full. Trips are single-floor.
+*See:* `buildNavGrid`, `astar` and `simplifyPath` in `frontend/src/lib/navgrid.ts`.
 
-**E3 — B.** A pin is usually inside the shelf's footprint, where nobody can stand. So the
-goal snaps to the nearest walkable cell — up to 6 m away — and the route ends in the aisle
-in front of the shelf. *See:* `nearestOpen` in `frontend/src/lib/navgrid.ts`.
+**E3 — D.** The classic engine (`frontend/src/lib/render3d.ts`) is about 1,700 lines
+written for this project, with no WebGL and no 3D library: it sorts the faces into a BSP
+tree once per data change, and each frame then projects, clips and draws them. The WebGL
+engine (`frontend/src/lib/threeScene.ts`) hands the very same faces to three.js as merged
+meshes, and lets the depth buffer do the sorting. `getEnginePref` reads the per-device
+choice — WebGL unless this device chose classic. The editor and the home-page carousel
+never pass `engine`, so they stay classic. *See:* `renderScene` in
+`frontend/src/lib/render3d.ts`, `GlScene` in `frontend/src/lib/threeScene.ts`, and
+`getEnginePref` in `frontend/src/lib/prefs.ts`.
 
-**E4 — D.** A trip visits stops nearest-first: from where it is, go to the closest unvisited
-stop. It is a good rule of thumb, not a guarantee of the shortest tour. Each leg is routed
-in full and ends in the aisle in front of its stop, so the legs join into one line that
-never crosses a shelf. Trips are single-floor. *See:* `computeTrip` in
-`frontend/src/lib/navgrid.ts`.
+**E4 — B.** The overlay pass — labels, markers, hit positions — was lifted out of
+`renderScene` into `drawOverlay`. The classic engine paints it straight over its own
+raster; the WebGL engine paints it on a transparent Canvas2D that sits above the WebGL
+canvas. That is why labels, hover cards and taps behave the same whichever engine drew the
+shelves. *See:* `drawOverlay` in `frontend/src/lib/render3d.ts`, and `drawRef` (one WebGL
+frame) in `frontend/src/components/Map3D.tsx`.
 
-**E5 — C.** About 1,700 lines of TypeScript written for this project, drawing onto an
-ordinary 2D canvas. There is no WebGL and no 3D library. Once per data change it sorts the
-faces into a BSP tree; each frame then only projects, clips and draws them. That was chosen
-over the usual per-pixel depth buffer because rasterising every pixel in JavaScript would
-cost about ten times more per frame. *See:* `frontend/src/lib/render3d.ts`.
+**E5 — A.** The 2D map is drawn with y growing downward and z up, which makes a
+left-handed frame; three.js expects a right-handed one. `buildMesh` writes every vertex as
+(x, −y, z), and `aimCamera` puts the camera at the mirrored eye, looking at the mirrored
+target. Mirroring both leaves the picture untouched: `aimCamera` lands every point on the
+same pixel the classic `project()` computes, across the whole orbit — and the test file
+holds it to that. *See:* `buildMesh` and `aimCamera` in `frontend/src/lib/threeScene.ts`,
+`cameraEye` and `project` in `frontend/src/lib/render3d.ts`, and
+`frontend/src/lib/threeScene.test.ts`.
 
-**E6 — A.** Spreading your fingers zooms in, as in every map app. In 3D this was inverted
-until `95d6cec`: camera distance now follows `start distance × start spread ÷ current
-spread`, so a wider spread means a shorter distance. *See:* `pinchCameraDistance` in
-`frontend/src/lib/render3d.ts`.
+**E6 — C.** WebGL is an option, not a requirement. `Map3D` asks for it only when the caller
+chose it, and keeps the classic engine until the module is in and a context was had. If
+`webglAvailable()` says no, or the GPU later takes the context back (a tab restored after a
+long sleep), `onEngineUnavailable` fires and `ViewerPage` sets this device's preference to
+classic — the same fallback on any device. *See:* `webglAvailable` in
+`frontend/src/lib/threeScene.ts`, the `engine` and `onEngineUnavailable` props of `Map3D`
+in `frontend/src/components/Map3D.tsx`, and the `onEngineUnavailable` handler in
+`frontend/src/components/ViewerPage.tsx`, which calls `setEnginePref`.
 
-### Part F — Photos, storage and billing
+**E7 — D.** None of that work depends on the camera, but a new array identity made
+`Map3D`'s memoisation miss on every move. The fix: `ViewerPage` passes a memoised
+`floorEls`; pin anchors are memoised (`pins3d`); the stocking is its own layer
+(`stockFacesList`), so a hover rebuilds only that layer; and camera moves go through
+`moveCam`, which notes the new position at once and draws on the next frame — at most one
+WebGL frame per screen refresh (`requestDraw`). Measured with a 6× CPU slowdown, a pointer
+move on the Walmart and Home Depot examples went from about 200–300 ms to 2–3 ms on WebGL
+and 25–34 ms on the classic engine. *See:* `floorEls` in
+`frontend/src/components/ViewerPage.tsx`, and `moveCam`, `requestDraw` and `pins3d` in
+`frontend/src/components/Map3D.tsx`.
 
-**F1 — C.** Each account starts with a quota of 209,715,200 bytes — 200 MB — which at about
-200 KB a photo is roughly 1,000 photos. The quota belongs to the account, not to one
-store. *See:* migrations 010 and 011 in `backend/src/db.js`.
+### Part F — Photos, the meter and the Photo plan
 
-**F2 — D.** Ordinary uploads go to R2 (or to disk on Node) under random file names. The
-example stores are different: their photos are copied into the database by the seeder and
-served from `/media/…`. *See:* `worker/src/media.ts`, `backend/src/lib/media.js`.
+**F1 — C.** Each account starts with a quota of 209,715,200 bytes — 200 MB
+(`FREE_PHOTO_BYTES`) — which at about 200 KB a photo is roughly 1,000 photos. The quota
+belongs to the account, not to one store, and the Photo plan raises it to 10 GB
+(`PLAN_PHOTO_BYTES`). *See:* `FREE_PHOTO_BYTES` and `PLAN_PHOTO_BYTES` in
+`worker/src/photos.ts`.
 
-**F3 — D.** Storage itself is almost free: 200 MB on Cloudflare R2 is about three tenths of
-a cent a month. But Stripe will not accept a card charge below $0.50, so the lowest price
-that can actually be collected is 50 cents. The rate is a setting.
-*See:* `storagePriceCents` in `backend/src/lib/stripe.js`.
+**F2 — C.** Only a product's original photo is metered, by the bytes actually stored, and
+it is charged to the account that uploaded it. Imported photos are metered to the
+importer. Replacing a photo swaps the charge rather than adding one — but the new photo is
+charged, so D does count, once. Floor backgrounds, logos and the example stores' own
+photos are not metered. A crop (`image-crop`) is cut from the original and is free — which
+is why it needs an original: otherwise it would be a way around the meter.
+*See:* `chargePhotoIfWithinQuota` in `worker/src/photos.ts`, and the `image-crop` route in
+`worker/src/routes/catalog.ts`.
 
-**F4 — B.** Both the webhook and the return to the site end in the same function, which
-first records the Stripe session id in a dedupe table and only then adds the quota.
-Whichever arrives second finds the id already there and does nothing. The server also
-refuses to confirm a session that belongs to a different account.
-*See:* `creditStorageSession` in `backend/src/lib/stripe.js`.
+**F3 — D.** `chargePhotoIfWithinQuota` runs a single statement: add the bytes where
+`photo_bytes_used` plus the new bytes is still within the quota. The database applies the
+two statements one after the other, so the second one's condition is false and nothing is
+charged. Reading the usage and then writing it in two steps could let both through. When
+the charge fails, the upload is not kept and the server answers 402 with an explanation,
+an `upgrade` flag and the used and total bytes. *See:*
+`chargePhotoIfWithinQuota` in `worker/src/photos.ts`, and `outOfStorage` in
+`worker/src/routes/catalog.ts`.
 
-**F5 — A.** Nothing. item.place runs in self-hosted mode, and in that mode the meter is
-skipped: photos are free and unlimited for everyone. The quota is only counted and enforced
-on a hosted instance. This is why the review says the pricing model has to be settled
-before Stripe is switched on. *See:* `chargePhotoBytes` in `backend/src/routes/catalog.js`.
+**F4 — B.** The meter is a ledger. Each product records how big its original photo is
+(`image_bytes`) and which account paid for it (`image_paid_by`). `releaseProductPhoto`
+clears that entry with a conditional `UPDATE` (only where `image_bytes` is above zero) and
+refunds only when a row changed, so the second call finds nothing on the ledger. Removing
+the photo, replacing it, deleting the product and deleting the whole store
+(`releaseStorePhotos`) all work this way, and `refundPhoto` never takes usage below zero.
+*See:* `releaseProductPhoto`, `releaseStorePhotos` and `refundPhoto` in
+`worker/src/photos.ts`.
 
-**F6 — B.** Stripe signs the exact bytes of the request with a shared secret and sends the
+**F5 — C.** `verifyPlanPrice` fetches the configured Price before the first checkout and
+compares it with `PHOTO_PLAN` — the same constant the pricing dialog shows. A mismatch
+throws, the `/plan/checkout` route answers 502 with a neutral message, and the detail is
+logged for the operator. The check is read once per Worker instance, and a failed one is
+not remembered, so fixing the Price in Stripe takes effect without a redeploy.
+*See:* `verifyPlanPrice` in `worker/src/stripe.ts`, and `PHOTO_PLAN` in
+`worker/src/config.ts`.
+
+**F6 — A.** The plan's writes are idempotent by design: `activatePlan` sets the plan active
+and its renew date, and its SQL replaces the date only when the new one is later. A
+replayed or concurrent webhook therefore needs no dedupe table at all. Each event is
+matched to an account by subscription, then by customer, then by the user id attached at
+checkout. Signatures are checked first (F9). *See:* `handleStripeWebhookEvent` and
+`activatePlan` in `worker/src/stripe.ts`.
+
+**F7 — B.** `/plan/cancel` sets cancel-at-period-end in Stripe (`setPlanCancellation`) and
+records the end date here; `/plan/resume` takes it back before that date. When the
+subscription ends — a webhook says so — `deactivatePlan` switches the plan off and
+`setPlanQuota` returns the allowance to the free 200 MB. Nothing is ever deleted: an
+account over the allowance keeps every photo and simply cannot add new ones.
+*See:* `setPlanCancellation` and `deactivatePlan` in `worker/src/stripe.ts`, `setPlanQuota`
+in `worker/src/photos.ts`, and the `/plan/cancel` and `/plan/resume` routes in
+`worker/src/routes/auth.ts`.
+
+**F8 — D.** `importBundle` decodes every embedded image and runs it through `detectImage`
+— the same gate uploads pass — before a single row is written. Real PNG, JPEG or WebP
+bytes are kept under a new name, with the extension the bytes imply; anything else is
+dropped. The product photos the bundle does bring are then metered to the importer, and a
+bundle that does not fit is refused with 402 up front. *See:* `importBundle` in
+`worker/src/transfer.ts`, and `detectImage` in `worker/src/storage.ts`.
+
+**F9 — B.** Stripe signs the exact bytes of the request with a shared secret and sends the
 signature in a header, together with a timestamp. The server recomputes the signature over
 the raw body and compares; a timestamp more than five minutes from now is rejected to stop
 replayed requests. This is why the webhook must receive the raw body, not a re-encoded
-copy. *See:* `verifyStripeSignature` in `backend/src/lib/stripe.js`.
+copy. *See:* `verifyStripeSignature` in `worker/src/stripe.ts`, and the `/stripe` webhook
+route in `worker/src/routes/webhooks.ts`.
 
 ### Part G — Integrations and trust features
 
 **G1 — A.** The token is sealed with AES-GCM before it is stored. The key comes from
 `CREDENTIALS_KEY` if set, otherwise it is generated once and kept in the database.
-*See:* `backend/src/lib/sealed.js`, `worker/src/sealed.ts`.
+*See:* `seal` in `worker/src/sealed.ts`.
 
 **G2 — C.** The webhook is authenticated by an HMAC signature over the raw body. Its event
 id is recorded so a repeated delivery changes nothing. An order reduces stock for the items
 ordered; an inventory update sets the stock level. Connected stores also re-sync every
-hour on the Worker. *See:* `backend/src/routes/webhooks.js`,
-`backend/src/lib/shopify.js`.
+hour on the Worker. *See:* `webhookHmacValid` and `handleWebhook` in
+`worker/src/shopify.ts`, the `/shopify` webhook route in `worker/src/routes/webhooks.ts`,
+and `hourlyJobs` in `worker/src/index.ts`.
 
-**G3 — D.** Since the server never sees most searches, the browser reports them itself: a
-small message after the shopper stops typing, and another when a result is clicked. The
-server stores the query text, the hit count and the clicked product — no IP address and no
-user. *See:* `searchEvent` in `frontend/src/components/ViewerPage.tsx`,
-`backend/src/lib/analytics.js`.
+**G3 — D.** Zero-hit searches are demand the store is missing: people looked for something
+and did not find it. The analytics panel lists them with an "Add as item" button. Since the
+server never sees most searches, the browser reports them itself: a small message after the
+shopper stops typing, and another when a result is clicked. The server stores the query
+text, the hit count and the clicked product — no IP address and no user. *See:*
+`AnalyticsPanel` in `frontend/src/components/AnalyticsPanel.tsx`, `searchEvent` in
+`frontend/src/components/ViewerPage.tsx`, and `recordSearch` in `worker/src/analytics.ts`.
 
-**G4 — A.** Zero-hit searches are demand the store is missing: people looked for something
-and did not find it. The analytics panel lists them with an "Add as product" action.
-*See:* `frontend/src/components/AnalyticsPanel.tsx`.
+**G4 — A.** A signed-in account is the only gate — there is no bot check. One open report
+per product per person, at most 20 a day each (`DAILY_REPORT_CAP`), and the owner can
+resolve or dismiss. *See:* `fileReport` in `worker/src/reports.ts`.
 
-**G5 — A.** A signed-in account is the only gate — there is no bot check; Turnstile support
-was removed from the code. One open report per product per person, at most 20 a day each,
-and the owner can resolve or dismiss. *See:* `backend/src/lib/reports.js`.
-
-**G6 — C.** The owner asks for a token and publishes it on the website they claim: a
+**G5 — C.** The owner asks for a token and publishes it on the website they claim: a
 `<meta name="storemap-verify">` tag on the home page, or a DNS TXT record
 `storemap-verify=TOKEN`. StoreMap fetches the site and looks for it; the fetch refuses
 private and loopback addresses. Once verified, the store appears in the directory and in
-"stores near me". *See:* `backend/src/lib/verify.js`.
+"stores near me". *See:* `verifyWebsite` and `verifyDns` in `worker/src/verify.ts`.
 
 ### Part H — Demo maps and day-to-day running
 
-**H1 — D.** In self-hosted mode the seeder runs on every cold start, not only the first
-one. That is how the example stores keep following their specs when those change — and
-also why a mistake in the seeder can act at any time. A cold start happens whenever
-Cloudflare starts a fresh copy of the Worker. *See:* `seedDemoMaps` in
-`worker/src/seed.ts`, called from `bootstrap()`.
+**H1 — D.** The seeder runs on every cold start, not only the first one. That is how the
+example stores keep following their specs when those change — and also why a mistake in the
+seeder can act at any time. A cold start happens whenever Cloudflare starts a fresh copy
+of the Worker; each run is cheap, because a store that is already up to date is only
+checked, not rebuilt. Setting `SEED_DEMO` to `"false"` turns it off. *See:* `seedDemoMaps`
+in `worker/src/seed.ts`, called from `bootstrap()` in `worker/src/migrate.ts`.
 
 **H2 — C.** The seeder acts only on stores owned by a demo account — one the seeder itself
-created, with an `@storemap.demo` address. Nobody can sign in as those accounts (there is
-no local login), so a demo store is edited through its spec, or after its owner is pointed
-at a real user. A customer's store is never rebuilt or deleted, even if it sits on a slug
-the seeder used to use. *See:* `deleteDemoStore` in `worker/src/seed.ts`.
+created, with an `@storemap.demo` address. Nobody can sign in as those accounts, so a demo
+store is edited through its spec, or after its owner is pointed at a real user. A
+customer's store is never rebuilt or deleted, even if it sits on a slug the seeder used to
+use. *See:* `deleteDemoStore` and `seedExample` in `worker/src/seed.ts`.
 
-**H3 — D.** Slugs are made from store names, and `grand-mart` is one of seven slugs the
-seeder retires on each run. On the live build at the time of this quiz, retirement deletes
-by slug without checking the owner, so that store would be deleted at the next cold start.
-The fix is committed (`95d6cec`) and goes live when it is deployed. This question describes
-the live build as of 2026-12-03. *See:* risk R1 in
-[PROJECT-REVIEW.md](PROJECT-REVIEW.md).
+**H3 — B.** `deleteDemoStore` joins the store to its owner and deletes only when the owner
+is a demo account (`provider = 'dev'`, an `@storemap.demo` address). The same guard
+protects a current example store that someone claimed: it is neither rebuilt nor filled
+in. Seven slugs are retired on each run; a customer's store on one of them survives. Mind
+the date: when this quiz was written the fix was committed but not yet live, and the build
+on item.place still deleted by slug alone (risk R1 in the review). *See:*
+`deleteDemoStore` in `worker/src/seed.ts`, and the tests in
+`worker/test/rebuild.test.ts`.
 
-**H4 — B.** Four suites run: backend (`node:test`, the real server on a throwaway
-database), worker (Vitest), frontend (Vitest in a simulated browser), and e2e — Playwright
-driving a real browser through a real server. *See:* `e2e/journeys.spec.ts`.
+**H4 — A.** The harness boots the runtime the Worker actually deploys to, so real SQL,
+real R2 objects and real HTTP are exercised. Its `signIn()` creates an account and a
+session row and signs the cookie the Worker would set — no login page is needed.
+Playwright points a real browser at the same server; its journeys include buying the Photo
+plan against a stand-in for Stripe's API. Build the SPA first: the Worker serves
+`frontend/dist`. *See:* `startServer` in `worker/test/harness.ts`, and
+`e2e/journeys.spec.ts`.
 
-**H5 — A.** Node sends a Content-Security-Policy that allows scripts only from the site
-itself. The page has one small inline script that sets the theme before the app loads, so
-it is blocked and logs an error. The Worker sends no policy at all for exactly this reason.
-*See:* `backend/src/app.js`, `frontend/index.html`.
+**H5 — D.** `sqliteEnv()` in `worker/test/helpers/d1.ts` wraps Node's built-in `node:sqlite`
+in the small shape the Worker's code expects of D1 (`prepare().bind().run()`, `first()`,
+`all()`, `batch()`), with the real migrations applied. Because real SQL runs, a
+conditional `UPDATE` such as the photo meter's (F3) is tested for what it really does; a
+hand-written fake could not imitate it. `insertUser()` then adds a test account. *See:*
+`sqliteEnv` and `insertUser` in `worker/test/helpers/d1.ts`.
 
 ---
 
@@ -651,7 +737,7 @@ it is blocked and logs an error. The Worker sends no policy at all for exactly t
 ## Labs — see it for yourself
 
 All read-only except where noted. To run things locally, build the site and start the
-server: `cd frontend && npm run build`, then `cd ../backend && node src/index.js`, and open
+Worker: `npm run build` in `frontend/`, then `npm run dev` in `worker/`, and open
 `http://localhost:8787`. Signing in needs a Hanko project (`HANKO_API_URL`); without one
 the login page says so, and the no-account sandbox — a demo map on the homepage, **Edit a
 copy — free** — is the way to try the editor.
@@ -659,13 +745,14 @@ copy — free** — is the way to try the editor.
 1. **Watch one request.** Open a demo store with the browser's developer tools on the
    Network tab. Find `/api/public/stores/…` and look inside: the floors, the elements, the
    products, the pins with their `meta`.
-2. **Read the flags.** Run `curl https://item.place/api/auth/me`. It says which sign-ins
-   are on and whether the instance is self-hosted. After the next deploy it will also say
-   whether Stripe is on.
+2. **Read the flags.** Run `curl https://item.place/api/auth/me`. It says which sign-in
+   is on. After this round is deployed it also says whether the Photo plan is on sale
+   here — `photoPlan` under `providers` — and at what price.
 3. **Find your session.** Sign in — on item.place, or locally with Hanko configured — then
    look under Application → Cookies for `st_session`.
    Type `document.cookie` in the console: the cookie is not there, because it is
-   `HttpOnly`.
+   `HttpOnly`. Since this round, the cookie is only half of it: the Worker's `sessions`
+   table holds a row for it, and deleting that row is what signing out does.
 4. **Watch the router work.** Open the Convenience Store example, search for an item,
    switch between 2D and 3D. The route appears with no new network request — it was
    computed in the browser.
@@ -675,10 +762,16 @@ copy — free** — is the way to try the editor.
    product names separated by a comma. Both join one trip.
 7. **Turn the screen.** In the developer tools, switch to a phone-sized window and open a
    demo store. Tap the rotate button under the zoom controls, then drag the map. This works
-   on the current code locally, and on item.place once `95d6cec` is deployed.
-8. **Run the tests.** `cd backend && npm test` · `cd worker && npx vitest run` ·
-   `cd frontend && npx vitest run`. Reading the names of the tests alone is a tour of what
-   the system promises to do.
-9. **Read the one rule that matters most right now.** Open
-   `backend/src/lib/entitlements.js`. It is eighteen lines, and it decides who may upload
-   photos.
+   on the current code, and on item.place once this round is deployed.
+8. **Run the tests.** `cd worker && npm test` · `cd frontend && npm test` ·
+   `cd e2e && npm test` (that one builds the site first and opens a real browser). The
+   Worker's integration tests serve `frontend/dist`, so build the site before them too.
+   Reading the names of the tests alone is a tour of what the system promises to do.
+9. **Switch the 3D engine.** Open a demo store in 3D with the Network tab open: the first
+   3D view fetches the `threeScene` chunk, which is three.js. The button above the zoom
+   controls names the engine drawing the map — click it and watch the canvas swap, with
+   the labels and taps unchanged.
+10. **Read the two functions that guard the money.** In `worker/src/photos.ts`, read
+    `chargePhotoIfWithinQuota`: one conditional `UPDATE` decides whether a photo is kept.
+    Then, in `worker/src/stripe.ts`, read `verifyPlanPrice`: it decides whether the plan
+    may be sold at all.

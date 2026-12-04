@@ -7,11 +7,10 @@ Photos are cropped to the product and resized.
 
 Grocery photos come from a different source — see [ATTRIBUTION.md](ATTRIBUTION.md).
 
-Regenerate: `node backend/scripts/fetch-demo-photos-cc.mjs` (picks live in `backend/scripts/demo-photos-cc.json`).
+Regenerate: `node worker/scripts/fetch-demo-photos-cc.mjs` (picks live in `worker/scripts/demo-photos-cc.json`).
 
-The photo files live in `backend/demo-products/` and are stored in the
-database (its `media` table) by `backend/scripts/seed-demo.mjs` — nothing
-ships with the frontend.
+The photo files live in `worker/demo-products/` and are stored in the database
+(its `media` table) by `worker/scripts/load-demo-photos.mjs` — nothing ships with the frontend.
 
 | Demo product | Photo | Author | Licence | Source page |
 |---|---|---|---|---|
@@ -112,7 +111,7 @@ ships with the frontend.
 | Hard Hat | Hard hat 20111111 | Batholith (talk) | Public domain | [wikimedia commons](https://commons.wikimedia.org/wiki/File:Hard_hat_20111111.jpg) |
 | HDMI Cable 2m | HDMI Cable | Kannan shanmugam,shanmugam studio, Kollam | CC BY-SA 4.0 | [wikimedia commons](https://commons.wikimedia.org/wiki/File:HDMI_Cable.JPG) |
 | Hedge Trimmer 550mm | Hedge trimmers | KVDP | Public domain | [wikimedia commons](https://commons.wikimedia.org/wiki/File:Hedge_trimmers.JPG) |
-| Hex Key Set Metric | Allen Keys | Lachlan Hardy | by 2.0 | [openverse](https://www.flickr.com/photos/98983159@N00/78441427) |
+| Hex Key Set Metric | Allen keys | Scott Ehardt | Public domain | [wikimedia commons](https://commons.wikimedia.org/wiki/File:Allen_keys.jpg) |
 | Hiking Boots | Hiking boots | The original uploader was Daniel Case at English Wikipedia. | CC BY-SA 3.0 | [wikimedia commons](https://commons.wikimedia.org/wiki/File:Hiking_boots.jpg) |
 | Ice Scraper | Mitten Ice Scraper | Brandenads | CC0 | [wikimedia commons](https://commons.wikimedia.org/wiki/File:Mitten_Ice_Scraper.jpg) |
 | Impact Driver 18V | ImpactDriverWithBits | Hooperbloob at English Wikipedia | Public domain | [wikimedia commons](https://commons.wikimedia.org/wiki/File:ImpactDriverWithBits.png) |
@@ -187,7 +186,7 @@ ships with the frontend.
 | Sandals Pair | Man in sandals 2 | Wyetts | CC0 | [wikimedia commons](https://commons.wikimedia.org/wiki/File:Man_in_sandals_2.jpg) |
 | Scrapbook Kit | Brandenburger family World's Fair scrapbook, page 19, 1904 - DPLA - 43dc6d1daac05ca63de838ee81390dd5 (page 2) | Brandenburger family | Public domain | [wikimedia commons](https://commons.wikimedia.org/wiki/File:Brandenburger_family_World%27s_Fair_scrapbook,_page_19,_1904_-_DPLA_-_43dc6d1daac05ca63de838ee81390dd5_(page_2).jpg) |
 | Screen Door 800mm | Screen door (296553662) | darwin Bell from San Francisco, USA | CC BY 2.0 | [wikimedia commons](https://commons.wikimedia.org/wiki/File:Screen_door_(296553662).jpg) |
-| Screwdriver Set 12pc | Yellow-flathead-screwdriver | Iainf 22:04, 29 July 2006 (UTC) | CC BY 2.5 | [wikimedia commons](https://commons.wikimedia.org/wiki/File:Yellow-flathead-screwdriver.jpg) |
+| Screwdriver Set 12pc | Screwdriver set | Dnyaneshwari Dalvi | CC BY-SA 4.0 | [wikimedia commons](https://commons.wikimedia.org/wiki/File:Screwdriver_set.jpg) |
 | Sink Mixer Chrome | Kitchen Faucet 2 | Stilfehler | CC0 | [wikimedia commons](https://commons.wikimedia.org/wiki/File:Kitchen_Faucet_2.jpg) |
 | Skirting 2400mm | Baseboard | The original uploader was Epolk at English Wikipedia. | CC BY-SA 2.0 | [wikimedia commons](https://commons.wikimedia.org/wiki/File:Baseboard.jpg) |
 | Sleeping Bag | Sleeping Bag Carrier 2 | Ironmonger | CC BY-SA 3.0 | [wikimedia commons](https://commons.wikimedia.org/wiki/File:Sleeping_Bag_Carrier_2.JPG) |

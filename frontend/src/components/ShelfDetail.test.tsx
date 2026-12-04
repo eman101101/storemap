@@ -1,4 +1,5 @@
 /** Component tests: shelf detail modal, CSV-free unit paths of the types module. */
+import { useState } from 'react';
 import { describe, it, expect } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import ShelfDetail from './ShelfDetail';
@@ -364,6 +365,45 @@ describe('ShelfDetail', () => {
     fireEvent.click(container.querySelector('g[style*="cursor"]')!);
     expect(screen.queryByRole('button', { name: '＋ Add another item' })).toBeNull();
     expect(screen.getByRole('button', { name: '＋ Add copy' })).toBeTruthy();
+  });
+
+  it('editor: Rotate hands the facing’s next quarter-turn to onEditFacing — only for a facing with a photo', () => {
+    const shelf = parseElement(row);
+    const turned = { ...product('p1', 'Oat Milk'), image_url: 'data:image/png;base64,abc' };
+    const bare = product('p2', 'Rye Bread');
+    const edits: [string, number | undefined][] = [];
+    // the editor keeps the facings: a turn comes back as the facing's new meta
+    const Editor = () => {
+      const [pins, setPins] = useState([
+        // this facing was turned a quarter already
+        { location: pin('l1', 'p1', 1, 0.5, '{"imgRot":90}'), product: turned },
+        { location: pin('l2', 'p2', 4, 0.5), product: bare },
+      ]);
+      return (
+        <ShelfDetail
+          shelf={shelf}
+          pins={pins}
+          onClose={() => {}}
+          editing
+          onEditFacing={(id, patch) => {
+            edits.push([id, patch.imgRot]);
+            if (patch.imgRot === undefined) return;
+            setPins((prev) => prev.map(({ location, product: p }) => (location.id === id
+              ? { location: { ...location, meta: JSON.stringify({ imgRot: patch.imgRot }) }, product: p }
+              : { location, product: p })));
+          }}
+        />
+      );
+    };
+    const { container } = render(<Editor />);
+    const facingOf = (name: string) => [...container.querySelectorAll('svg g[style*="cursor"]')].find((g) => g.querySelector('title')!.textContent === name)!;
+    fireEvent.click(facingOf('Rye Bread'));
+    expect(screen.queryByRole('button', { name: /Rotate/ })).toBeNull();
+    fireEvent.click(facingOf('Oat Milk'));
+    fireEvent.click(screen.getByRole('button', { name: '⟳ Rotate 90°' }));
+    expect(screen.getByRole('button', { name: '⟳ Rotate 180°' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '⟳ Rotate 180°' }));
+    expect(edits).toEqual([['l1', 180], ['l1', 270]]);
   });
 });
 

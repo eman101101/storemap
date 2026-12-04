@@ -1134,9 +1134,13 @@ html[data-mode='dark'] .store-status.live { color: #6cc180; }
   max-width: min(640px, 100%);
 }
 .planogram-card-head {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  flex-wrap: wrap; margin-bottom: 10px; font-size: 14px;
+  display: flex; align-items: center; justify-content: space-between; gap: 4px 12px;
+  margin-bottom: 10px; font-size: 14px;
 }
+/* a long shelf name wraps inside its own line, and the button keeps its
+   place at the right — it used to drop to a second line of its own */
+.planogram-card-head > b { flex: 1 1 0; min-width: 0; }
+.planogram-card-head > .btn { flex: none; }
 .grid-hero-board {
   position: relative; overflow: hidden; cursor: pointer;
   border-radius: 18px;

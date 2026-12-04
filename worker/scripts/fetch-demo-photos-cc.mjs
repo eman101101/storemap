@@ -132,6 +132,9 @@ const TERMS = {
   'Oscillating Multi-Tool': 'oscillating tool',
   'Rotary Hammer SDS': 'rotary hammer drill',
   'Nail Gun 16ga': 'nail gun',
+  // a SET: "screwdriver" alone finds single screwdrivers — one lying flat
+  // came out a 440×97 strip that a shelf facing shrinks to nothing
+  'Screwdriver Set 12pc': 'screwdriver set',
   'Pliers Set 3pc': 'pliers',
   'Socket Set 40pc': 'socket wrench set',
   'Hex Key Set Metric': 'allen keys',

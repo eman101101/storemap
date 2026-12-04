@@ -39,7 +39,9 @@ const CONTENT_TYPES: Record<string, string> = {
 };
 
 export function defaultR2Budget(): number {
-  return 25_000; // ≈ 5× a heavy store day (see the estimate table on /self-host)
+  // ≈ 5× what a busy store uses in a day — a brake on a runaway client, not
+  // a tight budget
+  return 25_000;
 }
 
 export function budgetExceeded(used: number, budget: number): boolean {

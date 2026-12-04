@@ -1154,11 +1154,13 @@
   },
   "Hex Key Set Metric": {
     "file": "/media/hex-key-set-metric.jpg",
-    "title": "Allen Keys",
-    "author": "Lachlan Hardy",
-    "license": "by 2.0",
-    "page": "https://www.flickr.com/photos/98983159@N00/78441427",
-    "via": "openverse"
+    "score": 2.6,
+    "visual": 0.85,
+    "title": "Allen keys",
+    "author": "Scott Ehardt",
+    "license": "Public domain",
+    "page": "https://commons.wikimedia.org/wiki/File:Allen_keys.jpg",
+    "via": "wikimedia commons"
   },
   "Hi-Vis Vest": {
     "file": "/media/gen/hi-vis-vest.svg",
@@ -2044,12 +2046,12 @@
   },
   "Screwdriver Set 12pc": {
     "file": "/media/screwdriver-set-12pc.jpg",
-    "score": 2.59,
-    "rel": 1,
-    "title": "Yellow-flathead-screwdriver",
-    "author": "Iainf 22:04, 29 July 2006 (UTC)",
-    "license": "CC BY 2.5",
-    "page": "https://commons.wikimedia.org/wiki/File:Yellow-flathead-screwdriver.jpg",
+    "score": 1.98,
+    "visual": 0.23,
+    "title": "Screwdriver set",
+    "author": "Dnyaneshwari Dalvi",
+    "license": "CC BY-SA 4.0",
+    "page": "https://commons.wikimedia.org/wiki/File:Screwdriver_set.jpg",
     "via": "wikimedia commons"
   },
   "Seat Covers 2pc": {

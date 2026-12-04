@@ -2,56 +2,61 @@
 
 Every step in order, from zero to a production instance on the Workers free
 tier (D1 database + R2 media + edge assets + edge caching). ~15 minutes,
-about five of it in the Hanko console.
+about five of it in the Hanko console; selling the Photo plan (step 4b) is a
+few minutes more.
 
-The app deploys from this repo's `main`: `worker/` (the online engine) +
-`wrangler.jsonc` at the root. The Express backend is not deployed.
+The app deploys from this repo's `main`: `worker/` (the only engine) +
+`wrangler.jsonc` at the root. The SPA in `frontend/` is built into
+`frontend/dist` and served by the Worker.
 
 ---
 
 ## 1 · Push this repo to GitHub
 
-The deploy button (and Workers Builds) deploys from a GitHub repo. Fork or
-push `main` if you haven't:
+The deploy command in step 2 runs from a clone of this repository on `main`,
+and needs nothing else. Connecting the repository to Workers Builds (a deploy
+on every push) is optional; if you want that, GitHub needs the repo first:
 
 ```bash
 git remote add origin https://github.com/<you>/storemap.git
 git push -u origin main
 ```
 
-## 2 · One-click deploy
+## 2 · Deploy
 
-Open:
+```bash
+cd worker && npm run deploy   # builds the SPA (frontend/dist), then `wrangler deploy`
+```
 
-> **https://deploy.workers.cloudflare.com/?url=https://github.com/<you>/storemap**
+One deployment: the Worker `storemap` serving the built SPA from the edge, the
+API, media and the SEO routes. First time only, the two resources it binds
+have to exist (item.place's already do — their names and id are in
+`wrangler.jsonc`):
 
-Sign in with a Cloudflare account (free). The button reads `wrangler.jsonc`
-and provisions automatically:
+```bash
+npx wrangler d1 create storemap              # put the returned id into wrangler.jsonc
+npx wrangler r2 bucket create storemap-media
+```
 
-- **Worker** `storemap` + the built SPA served from the edge
-  (`frontend/dist` is built for you by the configured build command)
-- **D1 database** `storemap` — schema migrations + the three example stores
-  (walmart-example, home-depot-example, convenience-store-example) apply on
-  the first request; their big-box catalogues are loaded in step 2a below
-- **R2 bucket** `storemap-media` — all uploaded images
+The **Deploy to Cloudflare** button is not wired in this repository. A
+one-click deploy for people who want their own copy belongs to a separate
+project; the SPA's build command lives with it, not here.
 
-Finish → you get `https://storemap.<your-subdomain>.workers.dev`.
+You get `https://storemap.<your-subdomain>.workers.dev`.
 Open it: the homepage hero cycles the demo maps — **View live** opens one
 in the shopper viewer (`/s/:slug`), and **Edit a copy — free** drops it
 into the no-account sandbox editor (`/try/:slug`; changes persist on the
 device only). To publish your own maps, sign in via the modal (Hanko,
 once configured per step 4 — there is no built-in local login).
 
-CLI alternative (same result, no button):
-
-```bash
-npx wrangler deploy        # from the repo root; builds + deploys
-```
+The first request applies the schema migrations and seeds the three example
+stores (walmart-example, home-depot-example, convenience-store-example); their
+big-box catalogues are loaded in step 2a below.
 
 ## 2a · Load the example stores' catalogues
 
 The example stores carry big-box assortments — **Walmart 120,000 · Home Depot
-40,000 · Convenience Store 8,000 SKUs** — made by `backend/scripts/demo-catalog.mjs`:
+40,000 · Convenience Store 8,000 SKUs** — made by `worker/scripts/demo-catalog.mjs`:
 real brands, no photos, every SKU stocked on the shelf of its department that
 holds its sort of product, with the board it stands on and its place along
 the shelf. Far too many rows for a Worker to write on a request, so the
@@ -89,12 +94,12 @@ node worker/scripts/load-demo-catalog.mjs --remote      # needs `wrangler login`
   floor plan makes the Worker rebuild that store on its next start — load the
   catalogue after that first hit. The layout version is each example's own
   (`layoutVersion` in its spec, in `worker/src/seed.ts` and
-  `backend/scripts/demo-specs.mjs`): bump the one whose plan changed and the
+  `worker/scripts/demo-specs.mjs`): bump the one whose plan changed and the
   other two keep their catalogues.
 - Team roles are `owner / manager (Editor) / layout / stock / viewer`: Layout
   draws the map but cannot touch the catalogue, Stock is the reverse, Viewer
-  reads. The 015 (backend) / 017 (worker) migrations widen the role CHECKs —
-  they apply on boot like the rest.
+  reads. Migration 017 widens the role CHECKs — it applies on boot like the
+  rest.
 - An example's listing — its name, address, description and hours — follows
   its spec on every boot (and every run of the seed script), for the demo's
   own store only: a renamed example reaches the databases that seeded it under
@@ -140,9 +145,10 @@ change here. The token's audience is the App URL; it defaults to
 if the App URL registered in Hanko differs from where the site is served.
 
 **Cloudflare Access** (zero OAuth console, free ≤ 50 users): in Zero Trust →
-Access → Applications, add a self-hosted app for your domain covering
+Access → Applications, add an application for your domain (the type for an
+app you host yourself) covering
 `/dashboard*` and the owner API paths (`/api/stores*`, `/api/floors*`,
-`/api/products*`, `/api/uploads*`, `/api/keys*`, `/api/locations*`,
+`/api/products*`, `/api/uploads*`, `/api/locations*`,
 `/api/categories*`) — leave `/s/*` and `/api/public*` outside so shoppers
 need no login. Set vars `ACCESS_TEAM_DOMAIN` = `yourteam.cloudflareaccess.com`
 and `ACCESS_AUD` = the app's AUD tag. Full walkthrough in
@@ -167,18 +173,54 @@ directory** issues a token they publish on their own website (a meta tag or a
 DNS TXT record); the Worker fetches the site and verifies it. No operator
 action.
 
-**Stripe pay-as-you-go storage** — optional. Without `STRIPE_SECRET_KEY`,
-storage top-ups in **Plan & storage** add quota directly for free (self-host
-mode). To charge via Stripe Checkout for 200 MB packs:
+## 4b · Selling the Photo plan (optional)
 
-1. `npx wrangler secret put STRIPE_SECRET_KEY` (your `sk_live_...` or `sk_test_...` key).
-2. In Stripe Dashboard → Developers → Webhooks, add an endpoint pointing at
-   `https://<your-host>/api/webhooks/stripe` for the events
-   `checkout.session.completed` and `checkout.session.async_payment_succeeded`,
-   then `npx wrangler secret put STRIPE_WEBHOOK_SECRET` with its `whsec_...` signing secret.
-3. Optionally set plain var `STRIPE_STORAGE_CENTS_PER_200MB` (default `50` =
-   $0.50 per 200 MB, Stripe's minimum card charge; Cloudflare R2 storage itself
-   is $0.015/GB-month ≈ $0.003/month for 200 MB).
+Every account comes with 200 MB of photo storage (about 1,000 product photos).
+The **Photo plan** — **$2.00 a month for 10 GB**, the only paid plan — is a
+Stripe subscription. Without the three secrets below the plan is *explained
+but not sold*: the **Plans & photo storage** dialog describes it, but
+`providers.photoPlan.available` is false, so there is no **Subscribe** button
+and `POST /api/auth/plan/checkout` answers 400.
+
+1. **Create the Price in Stripe** (Stripe Dashboard → Product catalog → add a
+   product): a **recurring** price of **$2.00 USD, billed every month**. Copy
+   its Price ID (`price_…`). The terms are `PHOTO_PLAN` in
+   `worker/src/config.ts`, and the Worker compares the Price it is given
+   against them before the first checkout (`verifyPlanPrice` in
+   `worker/src/stripe.ts`): it must be active, $2.00, USD and monthly, or
+   checkout refuses and logs the reason — a mistyped id can never sell the
+   wrong thing. The Price is read once per isolate, so fixing it in Stripe
+   takes effect without a redeploy.
+2. **Set the secrets** (dashboard → Variables and Secrets → Add, type Secret,
+   or `npx wrangler secret put NAME`):
+   - `STRIPE_SECRET_KEY` — your `sk_live_...` or `sk_test_...` key
+   - `STRIPE_PHOTO_PRICE_ID` — the `price_...` from step 1
+   - `STRIPE_WEBHOOK_SECRET` — the `whsec_...` from step 3
+3. **Point a webhook at the Worker**: Stripe Dashboard → Developers → Webhooks
+   → add an endpoint for `https://<your-host>/api/webhooks/stripe` (POST),
+   listening to **`invoice.paid`**, **`customer.subscription.created`**,
+   **`customer.subscription.updated`** and **`customer.subscription.deleted`**.
+   Copy the endpoint's signing secret into `STRIPE_WEBHOOK_SECRET`. Every
+   request is checked against its `Stripe-Signature` header (5-minute
+   window); without the secret the endpoint answers 503 — the plan could
+   still be bought, but renewals and cancellations at Stripe would never
+   reach the account.
+
+How it then works: **Subscribe** opens Stripe Checkout
+(`POST /api/auth/plan/checkout`); when the browser returns,
+`POST /api/auth/plan/confirm` checks the session with Stripe and turns the
+plan on at once — the account's quota becomes 10 GB (`GET /api/auth/me`
+reports `photo_bytes_quota` and `photo_plan`). Webhooks keep it in step
+afterwards: `invoice.paid` activates or renews it, and the three subscription
+events follow Stripe's status. **Cancel plan** sets *cancel at period end*, so
+the plan runs to the date paid for and the account then returns to 200 MB —
+nothing is deleted. Every write is idempotent, so a replayed webhook changes
+nothing.
+
+Rehearse it in Stripe's test mode first (`sk_test_` key and a test-mode
+webhook endpoint). Locally and in the tests Stripe's API is stood in for by a
+local server selected with `STRIPE_API_BASE` — tests only, never in
+production.
 
 ## 5 · Custom domain + free rate limiting (recommended at launch)
 
@@ -214,8 +256,10 @@ curl -sI https://<your-host>/media/osb-sheet-11mm.jpg | head -1   # HTTP/2 200
 In the browser: **View live** on a hero example → search "milk" → the route
 appears; **Edit a copy — free** opens the sandbox editor (`/try/:slug`, no
 account) — draw a shelf, watch autosave. Once signed in (step 4): upload a
-product photo (auto-compressed client-side); invite an employee from the
-dashboard **👥 Team** button; export a QR from a store card.
+product photo (auto-compressed client-side; its bytes count against the
+account's 200 MB) and, with step 4b done, open **Photo plan** in the account
+menu and buy it; invite an employee from the dashboard **👥 Team** button;
+export a QR from a store card.
 
 ## 7 · Operations
 
@@ -226,12 +270,27 @@ dashboard **👥 Team** button; export a QR from a store card.
   image serving past the budget — no surprise R2 charges, map keeps working.
 - **Usage**: dashboard → Workers & Pages → storemap → Metrics; D1 and R2
   have their own usage tabs. Set a billing notification as an alarm bell.
-- **Updates**: pushes to `main` redeploy automatically if the button set up
-  Workers Builds; otherwise `npx wrangler deploy`.
-- **Cron**: one trigger, `0 * * * *` — re-syncs Shopify-connected stores. It
-  costs nothing when none are connected (one D1 read). Migrations 019–023
-  (analytics, item reports, directory, store kind, Shopify) apply on the first
-  request after a deploy.
+- **Updates**: pushes to `main` redeploy automatically if the repository is
+  connected to Workers Builds (step 1); otherwise `cd worker && npm run deploy`.
+- **Cron**: one trigger, `0 * * * *` — re-syncs Shopify-connected stores and
+  drops expired sign-in sessions. With no store connected the job itself is
+  one D1 read and one delete. Migrations apply on the first request after a
+  deploy — most recently 024–026 (the photo ledger, the Photo plan, sessions).
+
+**One-time effects of the deploy that brought sessions and photo metering.**
+Migrations run on the first request after a deploy, and three of them change
+how data already on the site behaves:
+
+- **Everyone signs in again.** Sign-in tokens issued before the `sessions`
+  table existed carry no session id, so the first deploy that includes
+  migration `026-sessions` ends every existing sign-in at once. From then on a
+  sign-in is a row in that table: Account → **Sign out** ends this device's
+  session, Settings → **Sign out on every device** ends them all.
+- **Photos become metered from that deploy.** Migrations `024-product-photo-ledger`
+  and `025-user-photo-plan` add the photo ledger and the plan to rows that
+  already exist. A photo already stored starts at 0 on the ledger: nothing is
+  charged for it retroactively, and removing it refunds nothing. Only photos
+  uploaded, replaced or imported from then on are charged.
 
 ## 8 · Prod vs testing — one site is enough
 
@@ -241,8 +300,7 @@ Worker, roll back if a deploy misbehaves:
 
 1. **Test locally (the default).** `cd worker && npm run dev` boots the whole
    engine on a throwaway D1 + R2 under `.wrangler/state`, hot-reloading
-   `worker/src`. Nothing touches production. (`backend/`'s Express server is
-   the *self-host* engine — it never exercises `worker/` code.)
+   `worker/src`. Nothing touches production.
 2. **Preview a change before it goes live.** `npx wrangler versions upload`
    builds + uploads the new code as a non-production version and prints a
    one-off preview URL on the *same* Worker. Poke around, then promote with
@@ -299,9 +357,7 @@ maps, routes and search are unaffected.
 
 ## 9 · What's intentionally not wired yet
 
-- **Payments** (Step 2 of the scale plan): `stores.plan` + entitlements exist;
-  Stripe Checkout/webhooks are the next build.
 - **Invite emails**: invitation links are copy/paste (shown once in the Team
   modal) until Cloudflare Queues + an email provider land.
 - **Sharding**: one D1 is fine to ~8–10K stores; shard by store when
-  approaching it (INFRASTRUCTURE.md §5 Phase C).
+  approaching it (INFRASTRUCTURE.md §5, Phase B).
