@@ -39,9 +39,8 @@ Finish → you get `https://storemap.<your-subdomain>.workers.dev`.
 Open it: the homepage hero cycles the demo maps — **View live** opens one
 in the shopper viewer (`/s/:slug`), and **Edit a copy — free** drops it
 into the no-account sandbox editor (`/try/:slug`; changes persist on the
-device only). To publish your own maps, sign in via the modal (Hanko
-once configured per step 4; the passwordless dev login only appears when
-`ENABLE_DEV_LOGIN` is switched on — it ships **off**, see step 3).
+device only). To publish your own maps, sign in via the modal (Hanko,
+once configured per step 4 — there is no built-in local login).
 
 CLI alternative (same result, no button):
 
@@ -115,16 +114,13 @@ node worker/scripts/load-demo-catalog.mjs --remote      # needs `wrangler login`
 In the Cloudflare dashboard → Workers & Pages → **storemap** →
 Settings → **Variables and Secrets**:
 
-1. `ENABLE_DEV_LOGIN` — leave at its default **`false`**. The passwordless
-   email login accepts ANY email, so it only ever runs when you deliberately
-   set it to `true` (dashboard → Variables, or edit `wrangler.jsonc`), and
-   only on a private/obscure URL.
-2. `PUBLIC_BASE_URL` → `https://storemap.<you>.workers.dev` — canonical
+1. `PUBLIC_BASE_URL` → `https://storemap.<you>.workers.dev` — canonical
    origin for share links and printed QR codes (update it again if you add a
    custom domain in step 5).
 
-(Both have working defaults; dev login is disabled until you enable it, and
-`PUBLIC_BASE_URL` falls back to the request origin.)
+(It has a working default: `PUBLIC_BASE_URL` falls back to the request origin.)
+There is nothing else to switch off: the Worker has no built-in local login, so
+nobody can sign in until Hanko (step 4) or Cloudflare Access is configured.
 
 ## 4 · Real sign-in
 
@@ -153,13 +149,6 @@ and `ACCESS_AUD` = the app's AUD tag. Full walkthrough in
 [worker/README.md](../worker/README.md).
 
 ## 4a · Optional extras
-
-**Cloudflare Turnstile** — the bot check on shopper-filed item reports. Without
-it reports need a signed-in account only (fine for a private instance). To
-turn it on: dashboard → Turnstile → Add site (your domain) → copy the **site
-key** and the **secret key**, then `npx wrangler secret put TURNSTILE_SECRET_KEY`
-and add `TURNSTILE_SITE_KEY` as a plain var (it is public — the browser widget
-needs it).
 
 **Shopify sync** — each store connects itself in the editor (**Store →
 Shopify**): shop domain, a custom app's Admin API access token and its client
@@ -280,7 +269,6 @@ redeclare them, keeping the `DB`/`MEDIA` binding names so no code changes):
     "d1_databases": [{ "binding": "DB", "database_name": "storemap-test", "database_id": "<paste id>" }],
     "r2_buckets":   [{ "binding": "MEDIA", "bucket_name": "storemap-media-test" }],
     "vars": {
-      "ENABLE_DEV_LOGIN": "true",   // passwordless login ON here (OFF in prod)
       "R2_DAILY_BUDGET": "5000"     // small: a test copy should never cost anything
     }
   }

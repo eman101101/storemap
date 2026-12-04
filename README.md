@@ -144,10 +144,10 @@ cd frontend && npm run build   # outputs frontend/dist
 cd ../backend && npm start     # single origin on :8787
 ```
 
-Without a Hanko project connected, the login page offers a **local demo login**
-(`ENABLE_DEV_LOGIN`, on by default outside production) so you can try everything
-immediately — including a one-click **"Open the demo maps"** button that signs you
-straight into the seeded demo stores, no form needed.
+Sign-in is Hanko only — there is no built-in local login. Until a Hanko project
+is connected (step 2 of "Deploying online" below) the login page says so; the
+editor can still be tried without an account — on the homepage, **Edit a copy —
+free** opens a demo map in the no-account sandbox.
 
 The three homepage example stores — **Walmart Example** (`/s/walmart-example`,
 a 96×62 m big-box plan), **Home Depot Example** (`/s/home-depot-example`) and
@@ -239,7 +239,7 @@ Run your own instance at $0: on your own computer (Node 24+, a free tunnel for a
 public URL) or one-click on Cloudflare Workers (D1 database + R2 media, free
 tier, persistent). The current guide — rendered in-app at **/self-host** — lives
 on the [`storemaplocal` repo](https://github.com/eman101101/storemaplocal),
-along with sign-in options (demo login, Hanko, Cloudflare Access).
+along with the sign-in options (Hanko, Cloudflare Access).
 
 ## Deploying online
 
@@ -272,10 +272,8 @@ Copy [.env.example](.env.example) and set at minimum:
 Passkeys and email passcodes work with no further setup. To offer Google / GitHub /
 Microsoft sign-in too, add them as providers *inside* the Hanko console — no change here.
 
-Optional, instance-wide (see `.env.example`): `TURNSTILE_SITE_KEY` /
-`TURNSTILE_SECRET_KEY` (the bot check on item reports — without them reports
-need a signed-in account only), `CREDENTIALS_KEY` (seals stored Shopify tokens;
-generated for you when unset) and `SHOPIFY_SYNC_CRON=true` (hourly Shopify
+Optional, instance-wide (see `.env.example`): `CREDENTIALS_KEY` (seals stored Shopify
+tokens; generated for you when unset) and `SHOPIFY_SYNC_CRON=true` (hourly Shopify
 re-sync on a Node self-host).
 
 ### 3. Run it
@@ -313,7 +311,8 @@ included:
 2. Set `SELF_HOSTED=true` (plus `SESSION_SECRET`, `PUBLIC_BASE_URL`,
    `TRUST_PROXY=true` behind a proxy) and mount `/data`.
 3. First boot with an empty database seeds the demo maps automatically
-   (`SEED_DEMO=false` to skip). Sign in via **Open the demo maps** and edit.
+   (`SEED_DEMO=false` to skip). Signing in needs Hanko (step 2); the seeded
+   examples belong to built-in demo accounts nobody can sign in as.
 
 Step-by-step tutorials for Railway, Fly, Render and a VPS + Cloudflare
 tunnel: [docs/TUTORIAL-SELF-HOST.md](docs/TUTORIAL-SELF-HOST.md).
@@ -330,8 +329,7 @@ Railway specifics: [docs/HOSTING-RAILWAY.md](docs/HOSTING-RAILWAY.md).
   JWKS — RS256 signature, issuer (the tenant URL), audience (the App URL) and expiry —
   and only then exchanged for an app session. Unverified-email tokens are refused
 - Item reports need a signed-in account, are capped per reporter per day,
-  one open report per item per reporter, and — when Cloudflare Turnstile is
-  configured — a bot-check token verified server-side
+  one open report per item per reporter, and the route is rate-limited
 - Store-directory verification fetches an owner-supplied URL: http(s) only, the
   host resolved first and refused if it is private/loopback/link-local, every
   redirect hop re-checked, the body size-capped
@@ -341,7 +339,8 @@ Railway specifics: [docs/HOSTING-RAILWAY.md](docs/HOSTING-RAILWAY.md).
 - Every nested resource is ownership-checked server-side
 - Parameterized SQL only; JSON body limit 2 MB; uploads limited to PNG/JPEG/WebP ≤ 10 MB
   with magic-byte validation; login endpoints rate-limited; standard hardening headers
-- Never run with `ENABLE_DEV_LOGIN=true` in production
+- No built-in local login: the only ways in are Hanko and (on the Worker)
+  Cloudflare Access
 
 ## Project layout
 
@@ -376,7 +375,7 @@ docs/IMPROVEMENTS.md  the prioritized improvement backlog — review of every pa
 
 | Area | Endpoints |
 |---|---|
-| Auth | `POST /api/auth/hanko` (exchange the Hanko session) · `POST /api/auth/dev-login` · `GET /api/auth/me` · `POST /api/auth/logout` |
+| Auth | `POST /api/auth/hanko` (exchange the Hanko session) · `GET /api/auth/me` · `POST /api/auth/logout` |
 | Stores | `GET /api/stores/mine` · `POST /api/stores` · `PATCH/DELETE /api/stores/:id` · `GET /api/stores/:id/full` |
 | Floors & map | `POST /api/stores/:id/floors` · `PATCH/DELETE /api/floors/:id` · `PUT /api/floors/:id/elements` (bulk autosave) · `GET /api/floors/:id/snapshots[/:id]` (autosave history) |
 | Catalog | `POST /api/stores/:id/{categories,products}` · `PATCH/DELETE /api/{categories,products}/:id` · `POST /api/products/:id/locations` · `DELETE /api/locations/:id` |

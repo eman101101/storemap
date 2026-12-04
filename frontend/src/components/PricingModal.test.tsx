@@ -22,7 +22,7 @@ const renderModal = (stripe: boolean, stripeCentsPer200Mb = 50) =>
           photo_bytes_used: 0,
           photo_bytes_quota: 200 * 1048576,
         },
-        providers: { hanko: false, dev: true, stripe, stripeCentsPer200Mb },
+        providers: { hanko: false, stripe, stripeCentsPer200Mb },
         loading: false,
         refresh: vi.fn(async () => {}),
       }}

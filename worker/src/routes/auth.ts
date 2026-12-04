@@ -1,4 +1,4 @@
-/** Auth routes (Hanko sign-in, dev/demo login, session). */
+/** Auth routes (Hanko sign-in, session, pay-as-you-go storage). */
 import { Hono } from 'hono';
 import type { AppEnv, Env } from '../config';
 import { providersConfigured } from '../config';
@@ -11,9 +11,6 @@ import { createStorageCheckout, creditStorageSession, fetchCheckoutSession, MB_B
 
 const app = new Hono<AppEnv>();
 
-const loginLimiter = rateLimit({ windowMs: 60_000, max: 30 });
-// separate budget: the exchange is a POST from a visitor Hanko already
-// authenticated, and it must not compete with the dev/demo login budget
 const hankoLimiter = rateLimit({ windowMs: 60_000, max: 60 });
 
 /* ---------------- Hanko ---------------- */
@@ -68,37 +65,6 @@ app.post('/hanko', hankoLimiter, async (c) => {
     console.error('Hanko sign-in failed:', (err as Error).message);
     return json(c, 401, { error: 'Sign-in could not be verified. Please try again.' });
   }
-});
-
-/* ---------------- Dev/demo login ---------------- */
-
-app.post('/dev-login', loginLimiter, async (c) => {
-  const env = c.env as Env;
-  const cfg = c.get('config');
-  if (!providersConfigured(cfg).dev) return json(c, 403, { error: 'Dev login is disabled.' });
-  const body = await c.req.json().catch(() => ({}));
-  const email = String(body?.email || 'owner@example.com').toLowerCase().slice(0, 200);
-  const name = String(body?.name || email.split('@')[0]).slice(0, 100);
-  // Dev login accepts any email by design — but never one that already
-  // belongs to a Hanko account (that would hand the keys over). dev + legacy
-  // email-code accounts are both passwordless email identities — either may enter.
-  const existing = await first(env, 'SELECT provider FROM users WHERE email = ?', email);
-  if (existing && existing.provider !== 'dev' && existing.provider !== 'email') {
-    return json(c, 403, { error: 'This email belongs to an existing account — sign in with its original provider.' });
-  }
-  const user = await upsertUser(env, { provider: 'dev', sub: email, email, name, avatarUrl: '' });
-  await issueSession(c, env, user.id);
-  return json(c, 200, { user: { id: user.id, email: user.email, name: user.name } });
-});
-
-app.post('/demo-login', loginLimiter, async (c) => {
-  const env = c.env as Env;
-  const cfg = c.get('config');
-  if (!providersConfigured(cfg).dev) return json(c, 403, { error: 'Demo login is disabled.' });
-  const email = cfg.demoLoginEmail;
-  const user = await upsertUser(env, { provider: 'dev', sub: email, email, name: 'Demo Map Owner', avatarUrl: '' });
-  await issueSession(c, env, user.id);
-  return json(c, 200, { user: { id: user.id, email: user.email, name: user.name } });
 });
 
 /* ---------------- Session info ---------------- */

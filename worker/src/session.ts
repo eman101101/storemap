@@ -61,7 +61,7 @@ export async function requireAuth(c: Context, next: () => Promise<void>): Promis
   await next();
 }
 
-/** Upsert a user from an OIDC identity claim set (or dev login). */
+/** Upsert a user from an OIDC identity claim set. */
 export async function upsertUser(env: Env, { provider, sub, email, name, avatarUrl }: {
   provider: string;
   sub: string;

@@ -18,7 +18,7 @@ frontend/           React 19 + TypeScript + Vite
 
 | export | behavior |
 |---|---|
-| — (entry) | `createApp().listen(config.port)`; prints the listening URL and whether dev login is enabled. This is the only place a server is started; tests import `createApp` directly instead. |
+| — (entry) | `createApp().listen(config.port)`; prints the listening URL. This is the only place a server is started; tests import `createApp` directly instead. |
 
 ## `src/config.js`
 
@@ -26,14 +26,15 @@ frontend/           React 19 + TypeScript + Vite
 |---|---|
 | `isProd` | `NODE_ENV === 'production'` |
 | `config` | frozen-ish plain object built from `process.env` (see below) |
-| `providersConfigured()` | `{ hanko, hankoApiUrl, dev }` — drives whether the sign-in widget mounts; `hankoApiUrl` is the public tenant URL the browser widget registers against |
+| `providersConfigured()` | `{ hanko, hankoApiUrl, stripe, stripeCentsPer200Mb }` — drives whether the sign-in widget mounts (`hankoApiUrl` is the public tenant URL the browser widget registers against) and whether storage top-ups open Stripe Checkout |
 
 Config fields: `port` (default 8787), `publicBaseUrl` (trailing slashes stripped;
 fallback `http://localhost:PORT` — used for OG tags and as the default Hanko
 audience), `dataDir`/`dbPath`/`uploadsDir` (all derived from `DATA_DIR`, default
 `backend/data`), `frontendDist`, `sessionSecret`, `sessionDays` (30),
 `hanko.{apiUrl,appUrl}` (`HANKO_API_URL` / `HANKO_APP_URL`, trailing slashes
-stripped), `devLogin` (default on outside production),
+stripped), `credentialsKey`, `stripe.{secretKey,webhookSecret,centsPer200Mb}`,
+`selfHosted`/`seedDemo` (local mode),
 `maxUploadBytes` (10 MB), `r2` (null unless all four `R2_*` set), `cdn` (`CF_ZONE_ID`/
 `CF_API_TOKEN`).
 
@@ -173,9 +174,9 @@ endpoint with 4 s timeout; errors logged, never thrown. Both no-ops locally.
 
 `recordSearch(storeId, {q, hits, clicked})` — one row per settled search (and one per result click) in `search_events`; the query is trimmed, lower-cased, ≤100 chars, and a non-string is **not** a search. `searchAnalytics(storeId, days)` aggregates the top queries, the zero-hit "not in store" list, daily counts and the click rate. Written by the public beacon (`POST /api/public/stores/:slug/search/events`) and by the server-side search — most stores search in the browser, so the beacon is what reaches them.
 
-## `src/lib/reports.js` + `src/lib/turnstile.js` (item reports)
+## `src/lib/reports.js` (item reports)
 
-`fileReport(store, user, {productId, note, turnstileToken, remoteIp})` is the abuse policy in one place, in the order a request meets it: the route's `requireAuth`, one OPEN report per product per reporter (a repeat refreshes the note), a daily cap per reporter counted from the table (`DAILY_REPORT_CAP`), and `verifyTurnstile`. Turnstile: `POST https://challenges.cloudflare.com/turnstile/v0/siteverify` with `secret` + `response` (+ `remoteip`), requiring `success: true`; unconfigured → passes (an account is the gate); a siteverify outage → **refused**, never a 500.
+`fileReport(store, user, {productId, note})` is the abuse policy in one place, in the order a request meets it: the route's `requireAuth` and rate limit, one OPEN report per product per reporter (a repeat refreshes the note), and a daily cap per reporter counted from the table (`DAILY_REPORT_CAP`). A signed-in account is the only gate — there is no bot check.
 
 ## `src/lib/verify.js` (store-directory ownership)
 
@@ -254,9 +255,8 @@ rows), `POST /products` upsert, `POST /stock/adjust|set`,
 `GET /map` (store + floors + elements + pins for offline/navigation clients).
 
 **`routes/auth.js`** — `POST /hanko` (the exchange; reads the token from the
-`hanko` cookie or the body, own rate-limit budget), `dev-login`/`demo-login`
-(exist only when enabled; refuse an email that belongs to a Hanko account),
-`/me` (user + `providers`), `/logout`, `/storage`.
+`hanko` cookie or the body, own rate-limit budget) — the only way in; there is
+no local login route — `/me` (user + `providers`), `/logout`, `/storage`.
 
 ## `src/lib/stocksoft/`
 
@@ -317,7 +317,7 @@ Single `request()` wrapper: fetch with `credentials: 'same-origin'`,
 server's `error` message on non-2xx (so components can surface text directly).
 Methods mirror the REST surface 1:1 (`publicStores`, `publicStore`,
 `myStores`, `storeFull`, floor/element saves incl. `floorSnapshots`/
-`floorSnapshot`, catalog, pins, stock, keys, integrations, `devLogin`…).
+`floorSnapshot`, catalog, pins, stock, keys, integrations…).
 `uploadImage` is a separate raw-bytes fetch. Basenames mirror route paths —
 finding the server code for any call is a grep away.
 

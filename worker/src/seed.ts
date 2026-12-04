@@ -3,7 +3,9 @@
  * three homepage examples (Walmart, Home Depot and the Convenience Store: every
  * department area carries shelf groups — ONE titled pin per group sized to
  * the group's plan length, items stocked as planogram-only `groupOnly`
- * facings) under demo owner accounts that "Open the demo maps" signs into.
+ * facings) under built-in demo owner accounts (`*@storemap.demo`). No login
+ * exists for those accounts — a demo store is edited through its spec, or
+ * after its owner_id is pointed at a real user.
  * Former examples (Freshmart Downtown, Annex Market, Harbor Warehouse,
  * Megamart Central, Maple Corner Store, Grand Mart) are retired on boot.
  *

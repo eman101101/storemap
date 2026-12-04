@@ -1,37 +1,22 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { api } from '../api';
 import { useAuth, useLoginModal } from '../App';
 import { Modal } from './ui';
-import { mountTurnstile } from '../lib/turnstile';
 import type { Product } from '../types';
 
 /**
  * "This item is not where the map says." Signed-in shoppers only: when the
  * modal opens without a session it sends the shopper to sign in and comes
- * back to the same item. With a Turnstile site key configured the bot-check
- * widget is loaded on demand and its token travels with the report.
+ * back to the same item. Reports come from accounts, are capped per shopper
+ * and deduplicated per item — all of it on the server.
  */
 export function ReportModal({ slug, product, onClose }: { slug: string; product: Product; onClose: () => void }) {
-  const { user, providers, refresh } = useAuth();
+  const { user, refresh } = useAuth();
   const { openLogin } = useLoginModal();
   const [note, setNote] = useState('');
-  const [token, setToken] = useState('');
-  const [botError, setBotError] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
-  const widgetRef = useRef<HTMLDivElement>(null);
-
-  const siteKey = providers.turnstileSiteKey || '';
-
-  // the widget mounts only with a session (it is not shown over the sign-in)
-  useEffect(() => {
-    if (!siteKey || !user || !widgetRef.current) return;
-    return mountTurnstile(widgetRef.current, siteKey, {
-      onToken: (t) => { setToken(t); setBotError(''); },
-      onError: (m) => setBotError(m),
-    });
-  }, [siteKey, user]);
 
   if (done) {
     return (
@@ -69,12 +54,7 @@ export function ReportModal({ slug, product, onClose }: { slug: string; product:
     setBusy(true);
     setError('');
     try {
-      // no token (no widget configured, or none issued yet) → the field is omitted
-      await api.fileReport(slug, {
-        productId: product.id,
-        note,
-        ...(token ? { turnstileToken: token } : {}),
-      });
+      await api.fileReport(slug, { productId: product.id, note });
       setDone(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not send the report');
@@ -101,13 +81,7 @@ export function ReportModal({ slug, product, onClose }: { slug: string; product:
             onChange={(e) => setNote(e.target.value)}
           />
         </label>
-        {siteKey && (
-          <div>
-            <div ref={widgetRef} />
-            {botError && <div className="error-note" role="alert">{botError}</div>}
-          </div>
-        )}
-        <button className="btn primary" disabled={busy || Boolean(siteKey && !token && !botError)}>
+        <button className="btn primary" disabled={busy}>
           {busy ? 'Sending…' : 'Send report'}
         </button>
       </form>

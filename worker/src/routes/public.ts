@@ -319,7 +319,7 @@ export default app;
 // ---- misplaced-item report (shopper side) ----
 // A signed-in shopper says an item is not where the map says. attachUser
 // (mounted for all /api) has resolved the session; the abuse layers live in
-// fileReport (daily cap, one open report per item, Turnstile).
+// fileReport (daily cap, one open report per item).
 const reportLimiter = rateLimit({ windowMs: 60_000, max: 20 });
 app.post('/stores/:slug/reports', reportLimiter, async (c) => {
   const env = c.env as Env;
@@ -332,8 +332,6 @@ app.post('/stores/:slug/reports', reportLimiter, async (c) => {
   const r = await fileReport(env, { id: String(store.id) }, { id: String(user.id) }, {
     productId: body.productId,
     note: body.note,
-    turnstileToken: body.turnstileToken,
-    remoteIp: c.req.header('cf-connecting-ip') || undefined,
   });
   if (r.error) return json(c, (r.status ?? 400) as 400, { error: r.error });
   return json(c, r.report?.repeated ? 200 : 201, { report: r.report });

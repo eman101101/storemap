@@ -305,7 +305,7 @@ describe('a slug this seeder no longer carries', () => {
   it("is left to whoever has since taken it for a store of their own", async () => {
     const customers = [
       { id: 'u-1', email: 'evan@example.com', provider: 'hanko' },
-      { id: 'u-2', email: 'evan@example.com', provider: 'dev' }, // signed in by the dev login on a self-host
+      { id: 'u-2', email: 'evan@example.com', provider: 'dev' }, // a row made by the seeder's own tooling, not a demo address
       { id: 'u-3', email: 'annex@storemap.demo', provider: 'hanko' }, // that address, but not a demo account
     ];
     for (const owner of customers) {

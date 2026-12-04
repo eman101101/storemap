@@ -1,7 +1,7 @@
 /** The sign-in modal and the Hanko widget mount. The SDK is mocked — the
  *  real widget needs a Hanko tenant and a browser WebAuthn flow. */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
+import { render, screen, waitFor, cleanup } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import LoginModal from './Login';
 import { AuthContext, type AuthCtx } from '../App';
@@ -49,26 +49,32 @@ function renderModal({
 
 describe('sign-in modal', () => {
   it('mounts the widget only when a Hanko tenant is configured', async () => {
-    renderModal({ providers: { hanko: true, hankoApiUrl: TENANT, dev: false } });
+    renderModal({ providers: { hanko: true, hankoApiUrl: TENANT } });
     await waitFor(() => expect(sessionListener).toHaveBeenCalled());
     expect(sessionListener.mock.calls[0][1]).toBe(true); // once: a session is a one-shot
     expect(document.querySelector('hanko-auth')).toBeTruthy();
   });
 
-  it('explains that sign-in is unconfigured when there is no tenant and no dev login', () => {
-    renderModal({ providers: { hanko: false, dev: false } });
+  it('explains that sign-in is unconfigured when there is no tenant', () => {
+    renderModal({ providers: { hanko: false } });
     expect(screen.getByText(/isn't configured on this instance yet/)).toBeInTheDocument();
     expect(document.querySelector('hanko-auth')).toBeNull();
   });
 
-  it('offers the local-instance login when dev login is enabled', () => {
-    renderModal({ providers: { hanko: false, dev: true } });
-    expect(screen.getByRole('button', { name: /Sign in without a code/ })).toBeInTheDocument();
+  it('offers no local login — Hanko is the only way in', () => {
+    // with or without a tenant, there is no form that signs in on an email alone
+    renderModal({ providers: { hanko: false } });
+    expect(screen.queryByRole('button', { name: /without a code/i })).toBeNull();
+    expect(screen.queryByLabelText('Email')).toBeNull();
+    cleanup();
+    renderModal({ providers: { hanko: true, hankoApiUrl: TENANT } });
+    expect(screen.queryByRole('button', { name: /without a code/i })).toBeNull();
+    expect(screen.queryByText(/local instance login/i)).toBeNull();
   });
 
   it('a widget session is exchanged for an app session and lands on the dashboard', async () => {
     const exchange = vi.spyOn(api, 'hankoExchange').mockResolvedValue({ user: { id: 'u1', email: 'a@b.co', name: 'A' } });
-    const { onClose, refresh } = renderModal({ providers: { hanko: true, hankoApiUrl: TENANT, dev: false } });
+    const { onClose, refresh } = renderModal({ providers: { hanko: true, hankoApiUrl: TENANT } });
     await waitFor(() => expect(sessionListener).toHaveBeenCalled());
     const onSession = sessionListener.mock.calls[0][0] as () => Promise<void>;
     await onSession();
@@ -81,7 +87,7 @@ describe('sign-in modal', () => {
 
   it('a failed exchange surfaces the error and does not close the modal', async () => {
     const exchange = vi.spyOn(api, 'hankoExchange').mockRejectedValue(new Error('Sign-in could not be verified. Please try again.'));
-    const { onClose } = renderModal({ providers: { hanko: true, hankoApiUrl: TENANT, dev: false } });
+    const { onClose } = renderModal({ providers: { hanko: true, hankoApiUrl: TENANT } });
     await waitFor(() => expect(sessionListener).toHaveBeenCalled());
     await (sessionListener.mock.calls[0][0] as () => Promise<void>)();
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('could not be verified'));
@@ -91,16 +97,18 @@ describe('sign-in modal', () => {
 
   it('parks a ?next= destination so App can finish the navigation after sign-in', async () => {
     vi.spyOn(api, 'hankoExchange').mockResolvedValue({ user: { id: 'u1', email: 'a@b.co', name: 'A' } });
-    renderModal({ providers: { hanko: true, hankoApiUrl: TENANT, dev: false }, next: '/dashboard/stores/s1' });
+    renderModal({ providers: { hanko: true, hankoApiUrl: TENANT }, next: '/dashboard/stores/s1' });
     await waitFor(() => expect(sessionListener).toHaveBeenCalled());
     await (sessionListener.mock.calls[0][0] as () => Promise<void>)();
     const parked = JSON.parse(sessionStorage.getItem('storemap:oauth-next') || 'null');
     expect(parked?.next).toBe('/dashboard/stores/s1');
   });
 
-  it('a next= that is not an in-app path is never parked (open redirect)', () => {
-    renderModal({ providers: { hanko: false, dev: true }, next: 'https://evil.example.com' });
-    fireEvent.click(screen.getByRole('button', { name: /Sign in without a code/ }));
+  it('a next= that is not an in-app path is never parked (open redirect)', async () => {
+    vi.spyOn(api, 'hankoExchange').mockResolvedValue({ user: { id: 'u1', email: 'a@b.co', name: 'A' } });
+    renderModal({ providers: { hanko: true, hankoApiUrl: TENANT }, next: 'https://evil.example.com' });
+    await waitFor(() => expect(sessionListener).toHaveBeenCalled());
+    await (sessionListener.mock.calls[0][0] as () => Promise<void>)();
     expect(sessionStorage.getItem('storemap:oauth-next')).toBeNull();
   });
 });

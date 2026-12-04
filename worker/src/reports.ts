@@ -1,10 +1,9 @@
 /** Misplaced-item reports on D1 (port of backend/src/lib/reports.js). The
- *  abuse layers are the same: account, one open report per item, a daily
- *  cap counted from the table, and Turnstile when configured. */
+ *  abuse layers are the same: account, one open report per item, and a daily
+ *  cap counted from the table. */
 import type { Env } from './config';
 import { all, first, run } from './db';
 import { newId } from './util';
-import { verifyTurnstile } from './turnstile';
 
 export const DAILY_REPORT_CAP = 20;
 
@@ -21,15 +20,13 @@ export async function fileReport(
   env: Env,
   store: { id: string },
   user: { id: string },
-  { productId, note, turnstileToken, remoteIp }: { productId: unknown; note: unknown; turnstileToken?: unknown; remoteIp?: string }
+  { productId, note }: { productId: unknown; note: unknown }
 ): Promise<{ report?: Record<string, unknown>; error?: string; status?: number }> {
   const product = await first(env, 'SELECT id FROM products WHERE id = ? AND store_id = ?', String(productId), store.id);
   if (!product) return { error: 'Unknown product', status: 404 };
   if ((await reportsToday(env, user.id)) >= DAILY_REPORT_CAP) {
     return { error: 'You have filed the maximum number of reports for today. Thank you for helping.', status: 429 };
   }
-  const bot = await verifyTurnstile(env, turnstileToken, remoteIp);
-  if (!bot.ok) return { error: 'The bot check did not pass. Please try again.', status: 403 };
   const cleanNote = String(note ?? '').trim().slice(0, 300);
   const open = await first(
     env,

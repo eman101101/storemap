@@ -23,7 +23,7 @@ export interface AuthCtx extends AuthInfo {
   refresh: () => Promise<void>;
 }
 
-export const AuthContext = createContext<AuthCtx>({ user: null, providers: { hanko: false, dev: false }, loading: true, refresh: async () => {} });
+export const AuthContext = createContext<AuthCtx>({ user: null, providers: { hanko: false }, loading: true, refresh: async () => {} });
 export const useAuth = () => useContext(AuthContext);
 
 interface LoginModalCtrl {
@@ -34,7 +34,7 @@ export const LoginModalContext = createContext<LoginModalCtrl>({ openLogin: () =
 export const useLoginModal = () => useContext(LoginModalContext);
 
 export default function App() {
-  const [auth, setAuth] = useState<AuthInfo>({ user: null, providers: { hanko: false, dev: false } });
+  const [auth, setAuth] = useState<AuthInfo>({ user: null, providers: { hanko: false } });
   const [loading, setLoading] = useState(true);
   const [login, setLogin] = useState<{ open: boolean; next?: string; error?: string }>({ open: false });
   const openLogin = (next?: string, error?: string) => setLogin({ open: true, next, error });

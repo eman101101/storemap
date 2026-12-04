@@ -1,6 +1,5 @@
-import { Suspense, lazy, useState } from 'react';
+import { Suspense, lazy } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api } from '../api';
 import { useAuth } from '../App';
 import { Modal } from './ui';
 
@@ -9,8 +8,7 @@ import { Modal } from './ui';
  * passcodes and social sign-in in one embedded flow; it appears once the
  * instance has a Hanko tenant configured. When the widget creates a session
  * it writes a JWT to a `hanko` cookie, and the widget module exchanges it for
- * an app session. The unrestricted dev form stays available on instances that
- * enabled it (private/self-host).
+ * an app session. Hanko is the only way in — there is no built-in local login.
  */
 
 // the widget is ~165 kB — only downloaded when someone actually opens sign-in.
@@ -27,11 +25,6 @@ export default function LoginModal({
 }) {
   const { user, providers, refresh } = useAuth();
   const navigate = useNavigate();
-  const [busy, setBusy] = useState(false);
-  const [localError, setLocalError] = useState('');
-  // the dev login signs in as whatever address is typed here (empty = the
-  // demo owner) — so a self-hoster can open their own account, not just the demo
-  const [devEmail, setDevEmail] = useState('');
 
   if (!open) return null;
 
@@ -44,27 +37,15 @@ export default function LoginModal({
     } catch { /* storage unavailable */ }
   };
 
+  // a destination is only ever an in-app path — a malformed or external
+  // ?next= lands on the dashboard instead of failing the navigation
+  const destination = next && next.startsWith('/') ? next : '/dashboard';
+
   const finish = async () => {
     rememberNext();
     await refresh();
     onClose();
-    navigate(next || '/dashboard');
-  };
-
-  const devLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setLocalError('');
-    try {
-      await api.devLogin(devEmail.trim() || 'owner@example.com');
-      await refresh();
-      onClose();
-      navigate(next || '/dashboard');
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : 'Sign-in failed');
-    } finally {
-      setBusy(false);
-    }
+    navigate(destination);
   };
 
   return (
@@ -72,7 +53,7 @@ export default function LoginModal({
       <p className="muted" style={{ marginTop: -4 }}>
         Create and publish store maps. Shoppers never need an account.
       </p>
-      {(error || localError) && <div className="error-note">{error || localError}</div>}
+      {error && <div className="error-note">{error}</div>}
 
       {providers.hanko && (
         <Suspense fallback={<p className="muted">Loading sign-in…</p>}>
@@ -85,30 +66,11 @@ export default function LoginModal({
         </Suspense>
       )}
 
-      {!providers.hanko && !providers.dev && (
+      {!providers.hanko && (
         <p className="muted">
           Sign-in isn't configured on this instance yet. The operator needs to connect a Hanko
           project (see the self-host guide).
         </p>
-      )}
-
-      {providers.dev && (
-        <form onSubmit={devLogin}>
-          {providers.hanko && <div className="divider">or local instance login</div>}
-          <label className="field">
-            <span>Email <span className="muted">(local instance — no code needed)</span></span>
-            <input
-              className="input"
-              type="email"
-              placeholder="owner@example.com"
-              value={devEmail}
-              onChange={(e) => setDevEmail(e.target.value)}
-            />
-          </label>
-          <button className="btn block" disabled={busy}>
-            {busy ? 'Signing in…' : 'Sign in without a code'}
-          </button>
-        </form>
       )}
     </Modal>
   );

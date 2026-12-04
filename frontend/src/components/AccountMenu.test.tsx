@@ -25,7 +25,7 @@ beforeEach(() => {
 });
 afterEach(() => cleanup());
 
-const PROVIDERS = { hanko: false, dev: false };
+const PROVIDERS = { hanko: false };
 
 function renderMenu({ user = null, openLogin = vi.fn(), refresh = vi.fn(async () => {}) }: { user?: User | null; openLogin?: () => void; refresh?: AuthCtx['refresh'] } = {}) {
   const auth: AuthCtx = { user, providers: PROVIDERS, loading: false, refresh };

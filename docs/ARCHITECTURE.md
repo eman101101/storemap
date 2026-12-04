@@ -55,7 +55,7 @@ backend/
     config.js             env parsing (PORT, PUBLIC_BASE_URL, SESSION_SECRET, OAuth…)
     db.js                 node:sqlite open (WAL, FKs) + migrate() ledger
     auth/
-      session.js          HMAC-signed sid cookie, attachUser middleware, dev login
+      session.js          HMAC-signed sid cookie, attachUser middleware
       hanko.js            Hanko session-JWT verify (RS256, tenant JWKS) → identity
     lib/
       http.js             sendJson, asyncRoute, error helpers
@@ -189,11 +189,10 @@ no-ops without Cloudflare credentials.
   issuer optional, expiry) and requires a verified email, then
   exchanges it for the app's own `st_session`. User upsert keyed on
   `(provider, provider_sub)`.
-- **Dev login** (`POST /api/auth/dev-login`): only registered when
-  `ENABLE_DEV_LOGIN=true` (default outside production). Issues a real session for
-  the given email — same session code path, so the whole app is testable before any
-  Hanko project is connected. It refuses an email that already belongs to a Hanko
-  account. Never enable in production.
+- **No built-in local login.** Hanko is the only way in — there is no dev or
+  demo login route. Tests mint the session cookie directly
+  (`backend/test/helpers.mjs`); the `dev` provider value survives only for the
+  seeder's demo-owner accounts (`*@storemap.demo`), which nobody can sign in as.
 
 ### 4.3 REST API (owner-scoped unless noted)
 
@@ -694,7 +693,7 @@ Frontend (Vitest + jsdom, 67 tests):
 - **Docker**: multi-stage (build SPA → run backend). `docker-compose.yml` mounts a
   `storemap-data` volume at `/data` (SQLite + uploads) and passes env through.
 - **Env** (`.env.example`): `PORT`, `PUBLIC_BASE_URL`, `SESSION_SECRET`
-  (required in production), `NODE_ENV`, `TRUST_PROXY`, `ENABLE_DEV_LOGIN`,
+  (required in production), `NODE_ENV`, `TRUST_PROXY`,
   `HANKO_API_URL` (the Hanko tenant URL), `HANKO_APP_URL` (only if the App URL differs).
 - **TLS** terminates at the platform/proxy; set `TRUST_PROXY=true` so secure cookies
   and rate limiting behave. Health check: `GET /api/health`.

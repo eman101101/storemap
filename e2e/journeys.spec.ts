@@ -4,21 +4,49 @@
  * search → route → flight, editor draw → autosave → history, trip building.
  */
 import { test, expect, type Page } from '@playwright/test';
-import { startServer } from './playwright.config.js';
+import { createHmac } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import path from 'node:path';
+import { startServer, BASE, SESSION_SECRET, DATA_DIR } from './playwright.config.js';
 
 let server: Awaited<ReturnType<typeof startServer>> | null = null;
 let storeId = '';
 let slug = '';
 
+const E2E_EMAIL = 'e2e@storemap.test';
+
+/**
+ * Sign in without a login route. Hanko is the only way into the product —
+ * there is no built-in local login — so the suite creates its own account in
+ * the server's database and mints the session cookie the server itself sets
+ * at sign-in: the same claims, signed with the secret the server under test
+ * was started with.
+ */
+function sessionCookie(): string {
+  const db = new DatabaseSync(path.join(DATA_DIR, 'storemap.db'));
+  try {
+    let user = db.prepare('SELECT id FROM users WHERE email = ?').get(E2E_EMAIL) as { id: string } | undefined;
+    if (!user) {
+      const id = crypto.randomUUID();
+      db
+        .prepare("INSERT INTO users (id, email, name, avatar_url, provider, provider_sub) VALUES (?, ?, ?, '', 'dev', ?)")
+        .run(id, E2E_EMAIL, 'E2E', E2E_EMAIL);
+      user = { id };
+    }
+    const b64 = (s: string) => Buffer.from(s).toString('base64url');
+    const now = Math.floor(Date.now() / 1000);
+    const input = `${b64(JSON.stringify({ alg: 'HS256', typ: 'JWT' }))}.${b64(JSON.stringify({ sub: user.id, iat: now, exp: now + 86400 }))}`;
+    const sig = createHmac('sha256', SESSION_SECRET).update(input).digest('base64url');
+    return `st_session=${input}.${sig}`;
+  } finally {
+    db.close();
+  }
+}
+
 test.beforeAll(async () => {
   server = await startServer();
-  // dev-login + create a store with an entrance and two shelves via the API
-  const login = await fetch(`${server!.base}/api/auth/dev-login`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ email: 'e2e@storemap.test' }),
-  });
-  const cookie = login.headers.get('set-cookie')!.split(';')[0];
+  // create the suite's store, with an entrance and two shelves, via the API
+  const cookie = sessionCookie();
   const H = { 'content-type': 'application/json', cookie };
   const store = await (await fetch(`${server!.base}/api/stores`, { method: 'POST', headers: H, body: JSON.stringify({ name: 'E2E Mart' }) })).json();
   storeId = store.store.id;
@@ -103,32 +131,38 @@ test('shopper: OG meta injected', async ({ page }) => {
   expect(html).toContain('<meta property="og:title" content="E2E Mart — find it on the map">');
 });
 
-test('sign-in: the modal offers the local login, and no removed providers', async ({ page }) => {
-  // No Hanko tenant in this environment: the widget must not mount, and the
-  // retired providers (Google / Facebook / email codes) must be gone for good.
+test('sign-in: Hanko only — no local login, and no removed providers', async ({ page }) => {
+  // No Hanko tenant in this environment: the widget must not mount, and
+  // nothing may stand in for it — no local login, and the retired providers
+  // (Google / Facebook / email codes) are gone for good.
   await page.goto('/login');
   const dialog = page.getByRole('dialog', { name: 'Sign in' });
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole('button', { name: /Sign in without a code/ })).toBeVisible();
+  await expect(dialog.getByText(/isn't configured on this instance yet/)).toBeVisible();
+  await expect(dialog.getByRole('button', { name: /Sign in without a code/i })).toHaveCount(0);
+  await expect(dialog.getByLabel('Email')).toHaveCount(0);
   await expect(page.locator('hanko-auth')).toHaveCount(0);
   await expect(dialog.getByText(/Google|Facebook|email code|Email me a code/i)).toHaveCount(0);
-  // with neither Hanko nor dev login there is nothing to offer but an explanation —
-  // asserted at the unit level (Login.test.tsx); here dev login IS on
+  // and the server has no such route either
+  for (const route of ['dev-login', 'demo-login']) {
+    const res = await page.request.post(`/api/auth/${route}`, { data: { email: 'anyone@example.com' } });
+    expect(res.status(), `/api/auth/${route} must not exist`).toBe(404);
+  }
 });
 
 test('editor: opens, outline lists elements, history snapshots', async ({ page }) => {
-  // /login pops the sign-in modal over the homepage — sign in through its
-  // local-instance form as the user that owns this suite's store (dev login is
-  // on for this suite; the typed address is the account, no code needed)
-  await page.goto('/login');
-  const dialog = page.getByRole('dialog', { name: 'Sign in' });
-  await dialog.getByLabel('Email').fill('e2e@storemap.test');
-  await dialog.getByRole('button', { name: /Sign in without a code/ }).click();
-  await expect(page).not.toHaveURL(/\/login/);
+  // the suite's account, signed in by its session cookie (there is no local
+  // login form to type into — see sessionCookie)
+  const token = sessionCookie().slice('st_session='.length);
+  await page.context().addCookies([{ name: 'st_session', value: token, url: BASE }]);
   await page.goto(`/dashboard/stores/${storeId}`);
-  // first visit per device auto-opens the editor tour — get it out of the way
+  // a first visit auto-opens the editor tour a moment after the page loads —
+  // wait for it and get it out of the way (an instant check loses the race,
+  // and the tour then covers the map while the shelf is being drawn)
   const skipTour = page.getByRole('button', { name: 'Skip tour' });
-  if (await skipTour.isVisible().catch(() => false)) await skipTour.click();
+  await expect(skipTour).toBeVisible({ timeout: 10_000 });
+  await skipTour.click();
+  await expect(page.getByRole('dialog', { name: 'Editor tour' })).toHaveCount(0);
   // the side panel is a pull-out drawer (closed on a fresh device) and the
   // outline groups collapse by default — rows render only under open groups.
   // Re-expand after every remount: selecting an element swaps the outline

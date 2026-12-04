@@ -68,11 +68,6 @@ export const api = {
       method: 'POST',
       body: json({ sessionId }),
     }),
-  devLogin: (email: string, name?: string) =>
-    request<{ user: unknown }>('/api/auth/dev-login', {
-      method: 'POST',
-      body: json({ email, name }),
-    }),
   /** Exchange the Hanko session (the widget's `hanko` cookie rides along
    *  with the request) for an app session. */
   hankoExchange: (token?: string) =>
@@ -149,7 +144,7 @@ export const api = {
   updateStore: (id: string, body: Partial<Store>) =>
     request<{ store: Store }>(`/api/stores/${id}`, { method: 'PATCH', body: json(body) }),
   /** A signed-in shopper reports an item that is not where the map says. */
-  fileReport: (slug: string, body: { productId: string; note?: string; turnstileToken?: string }) =>
+  fileReport: (slug: string, body: { productId: string; note?: string }) =>
     request<{ report: { id: string; status: string; repeated: boolean } }>(`/api/public/stores/${slug}/reports`, {
       method: 'POST',
       body: json(body),

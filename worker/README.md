@@ -28,8 +28,7 @@ After the deploy you get a `https://storemap.<your-subdomain>.workers.dev`
 URL — open it: the homepage hero cycles the demo maps (**View live** opens
 the shopper viewer, **Edit a copy — free** the no-account sandbox editor).
 To sign in and publish your own maps, use the sign-in modal (Hanko,
-once `HANKO_API_URL` is set — or the passwordless dev login after setting
-`ENABLE_DEV_LOGIN="true"`; it ships disabled by default).
+once `HANKO_API_URL` is set). There is no built-in local login.
 
 ## Load the demo photos (once per database)
 
@@ -54,11 +53,9 @@ Everything has a working default; no setup is required to try it:
 | Setting | Default | Notes |
 |---|---|---|
 | `SELF_HOSTED` | *(local mode by default)* | product photos included, demo seeds on first boot; `SELF_HOSTED=false` opts out |
-| `ENABLE_DEV_LOGIN` | `false` | passwordless demo login — accepts any email, so enable deliberately (`npx wrangler deploy` after editing, or via the dashboard) and only on private URLs; use Hanko or Access for anything public |
 | `PUBLIC_BASE_URL` | *(unset → request origin)* | canonical origin for share links + printed QR codes; set it to your custom domain when you attach one |
 | `SESSION_SECRET` | *(unset → generated + stored in D1)* | auto-generated on first boot so sessions survive across isolates; override with `npx wrangler secret put SESSION_SECRET` for strict control |
-| `HANKO_API_URL` | *(unset)* | Hanko sign-in (passkeys, email passcodes, social) — the tenant URL from the Hanko console; the token audience is the App URL (= `PUBLIC_BASE_URL` or the request origin), override with `HANKO_APP_URL` |
-| `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` | *(unset)* | Cloudflare Turnstile on shopper-filed item reports; unset → reports need a signed-in account only (the secret as a secret, the site key as a plain var) |
+| `HANKO_API_URL` | *(unset)* | Hanko sign-in (passkeys, email passcodes, social) — the tenant URL from the Hanko console; the token audience is the App URL (= `PUBLIC_BASE_URL` or the request origin), override with `HANKO_APP_URL`. The only built-in way to sign in — there is no local login |
 | `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` | *(unset)* | Stripe Checkout for pay-as-you-go 200 MB photo storage packs (`npx wrangler secret put`); unset → direct free top-ups. Optional plain var `STRIPE_STORAGE_CENTS_PER_200MB` (default `50` = $0.50, Stripe's minimum charge). Point webhook to `/api/webhooks/stripe`. |
 | `CREDENTIALS_KEY` | *(unset → generated in D1)* | seals Shopify access tokens at rest (32 bytes, base64); set it to share one key across deployments |
 | `ACCESS_TEAM_DOMAIN` | *(unset)* | Cloudflare Access sign-in — see below |
@@ -89,7 +86,7 @@ Under the hood (`src/access.ts`): the assertion is checked against your team's
 public certs (`https://<team>/cdn-cgi/access/certs`), with issuer and (when
 set) audience validation — a token from a different team or application is
 rejected. Visitors without an Access token on unprotected paths behave
-exactly as before (session cookie or demo login).
+exactly as before (session cookie or Hanko sign-in).
 
 ## Circuit breaker
 

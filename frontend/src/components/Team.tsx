@@ -118,7 +118,7 @@ export function TeamModal({ storeId, onClose }: { storeId: string; onClose: () =
                   <button className="btn sm" onClick={copyLink}>{copied ? '✓ Copied' : 'Copy link'}</button>
                 </div>
                 <p className="muted" style={{ fontSize: 12, margin: '6px 0 0' }}>
-                  Send this link to the employee — it works for 48 hours and only for the invited email. They sign in with Google (or the demo login on private instances).
+                  Send this link to the employee — it works for 48 hours and only for the invited email. They sign in with the same sign-in you use, as that address.
                 </p>
               </div>
             )}

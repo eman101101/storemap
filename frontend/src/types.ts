@@ -19,13 +19,10 @@ export interface AuthInfo {
   providers: {
     hanko: boolean;
     hankoApiUrl?: string;
-    /** Turnstile site key — empty string = no bot-check widget */
-    turnstileSiteKey?: string;
     /** Stripe Checkout enabled for pay-as-you-go photo storage */
     stripe?: boolean;
     /** Price in USD cents per 200 MB storage pack (default 50 = $0.50) */
     stripeCentsPer200Mb?: number;
-    dev: boolean;
   };
 }
 

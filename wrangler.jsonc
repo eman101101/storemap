@@ -55,12 +55,8 @@
 	],
 	"vars": {
 		// Local mode: paid-tier features (product photos) included + demo maps seed
-		// themselves on first boot.
-		// Passwordless "Open the demo maps" login — accepts ANY email, so it must
-		// be enabled deliberately (set "true" only on a private/obscure URL, and
-		// switch to Hanko sign-in or Cloudflare Access below before sharing
-		// the instance with the world).
-		"ENABLE_DEV_LOGIN": "false",
+		// themselves on first boot. Sign-in is Hanko (below) — there is no
+		// built-in local login.
 		// Canonical public origin used in share links and printed QR codes.
 		// Leave "" to auto-use whatever origin the request came in on
 		// (your-app.workers.dev or your custom domain).
@@ -84,10 +80,6 @@
 		// the rest of the site keeps working. Set "0" to disable the breaker.
 		"R2_DAILY_BUDGET": "25000"
 	},
-	// Optional Cloudflare Turnstile — the bot check on shopper-filed item
-	// reports (without it, reports need a signed-in account only):
-	//   npx wrangler secret put TURNSTILE_SECRET_KEY
-	//   and set TURNSTILE_SITE_KEY as a plain var (it is public).
 	// Shopify: stores connect in the editor; the hourly cron below re-syncs
 	// them. Seals stored tokens with CREDENTIALS_KEY (unset → generated once
 	// and kept in D1):
