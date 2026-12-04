@@ -5,7 +5,14 @@ dist/
 .env
 
 # runtime data (database + uploads)
-backend/data/
 data/
 .dev.vars
 .wrangler/
+
+# the retired Node server's local database — kept on disk, never committed
+backend/data/
+
+# Playwright's own output (.last-run.json in test-results/ is tracked)
+e2e/test-results/*
+!e2e/test-results/.last-run.json
+e2e/playwright-report/

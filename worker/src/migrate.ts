@@ -1,7 +1,6 @@
 /**
- * Schema migrations + first-boot bootstrap (ports of backend/src/db.js and the
- * auto-seed branch of index.js). Runs once per isolate; guarded so concurrent
- * cold starts can't double-apply.
+ * Schema migrations + first-boot bootstrap. Runs once per isolate; guarded so
+ * concurrent cold starts can't double-apply.
  */
 import type { Env } from './config';
 import { all, count, first, run } from './db';
@@ -174,7 +173,7 @@ const MIGRATIONS: { name: string; sql: string; batch?: boolean }[] = [
     `,
   },
   {
-    // Full-text search index — same as the Node backend's migration 006.
+    // Full-text search index.
     // Rowid-based triggers stay correct through FK SET NULL and cascades.
     name: '008-product-search-fts',
     sql: `
@@ -209,7 +208,7 @@ const MIGRATIONS: { name: string; sql: string; batch?: boolean }[] = [
     `,
   },
   {
-    // Step 1 — store organization (mirror of the Node backend's 007).
+    // Step 1 — store organization.
     name: '009-store-members',
     sql: `
       CREATE TABLE IF NOT EXISTS store_members (
@@ -316,9 +315,9 @@ const MIGRATIONS: { name: string; sql: string; batch?: boolean }[] = [
   },
   {
     // Demo product photos live in the database: one row per image with its
-    // bytes (mirror of the Node backend's 012). They used to ship as static
-    // SPA assets; scripts/load-demo-photos.mjs now writes the files of
-    // backend/demo-products in here and products reference them at
+    // bytes. They used to ship as static SPA assets;
+    // scripts/load-demo-photos.mjs now writes the files of demo-products in
+    // here and products reference them at
     // /media/<file> (served by media.ts).
     name: '015-media-table',
     sql: `
@@ -334,10 +333,9 @@ const MIGRATIONS: { name: string; sql: string; batch?: boolean }[] = [
   },
   {
     // A generated catalogue stocks hundreds of thousands of facings, each
-    // placed along its shelf (meta.u — backend/scripts/demo-catalog.mjs). A
+    // placed along its shelf (meta.u — scripts/demo-catalog.mjs). A
     // shelf's planogram window asks for one shelf, one level and a run of
     // positions; this index answers it without reading the whole catalogue
-    // (mirror of the Node backend's 014).
     name: '016-bulk-catalog-index',
     sql: `
       CREATE INDEX IF NOT EXISTS idx_locations_shelf_window ON product_locations (
@@ -420,7 +418,7 @@ const MIGRATIONS: { name: string; sql: string; batch?: boolean }[] = [
     `,
   },
 
-  // ---- the 019–023 block (mirrors backend 017–021): one feature each. Plain
+  // ---- the 019–023 block: one feature each. Plain
   // CREATE/ALTER, no batch — statements run one by one and are idempotent. ----
   {
     // Search analytics: one row per settled search (and per result click).
@@ -496,6 +494,44 @@ const MIGRATIONS: { name: string; sql: string; batch?: boolean }[] = [
       );
     `,
   },
+  {
+    // Photo storage metering: which account uploaded a product's original
+    // photo and how big it is, so the bytes go back when that image is
+    // replaced or removed. The crop is derived from the original and never
+    // charged.
+    name: '024-product-photo-ledger',
+    sql: `
+      ALTER TABLE products ADD COLUMN image_bytes INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE products ADD COLUMN image_paid_by TEXT NOT NULL DEFAULT '';
+    `,
+  },
+  {
+    // The Photo plan on the account: a Stripe subscription.
+    name: '025-user-photo-plan',
+    sql: `
+      ALTER TABLE users ADD COLUMN stripe_customer_id TEXT NOT NULL DEFAULT '';
+      ALTER TABLE users ADD COLUMN stripe_subscription_id TEXT NOT NULL DEFAULT '';
+      ALTER TABLE users ADD COLUMN photo_plan_active INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE users ADD COLUMN photo_plan_renews_at TEXT NOT NULL DEFAULT '';
+      ALTER TABLE users ADD COLUMN photo_plan_cancel_at TEXT NOT NULL DEFAULT '';
+    `,
+  },
+  {
+    // Sessions: one row per sign-in. The cookie carries the session id, and a
+    // request is signed in only while that row exists and has not expired —
+    // so logging out ends that session for good, copied cookie or not.
+    name: '026-sessions',
+    sql: `
+      CREATE TABLE IF NOT EXISTS sessions (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+      CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires_at);
+    `,
+  },
 ];
 
 /**
@@ -564,11 +600,15 @@ export async function migrate(env: Env): Promise<void> {
   }
 }
 
-/** Get (or lazily create + persist) the session-signing secret. */
+/**
+ * The session-signing secret. SESSION_SECRET, when set, is used for a fresh
+ * database; a database that already generated one keeps it, so existing
+ * sign-ins survive whatever the binding says.
+ */
 async function resolveSessionSecret(env: Env): Promise<string> {
   const row = await first(env, "SELECT value FROM app_settings WHERE key = 'session_secret'");
   if (row) return row.value as string;
-  const secret = randomToken(48);
+  const secret = String(env.SESSION_SECRET || '').trim() || randomToken(48);
   await run(env, "INSERT OR IGNORE INTO app_settings (key, value) VALUES ('session_secret', ?)", secret);
   const stored = await first(env, "SELECT value FROM app_settings WHERE key = 'session_secret'");
   return (stored?.value as string) || secret;
@@ -614,9 +654,8 @@ function follow(attempt: Promise<string>): Promise<string | null> {
 }
 
 /**
- * Full first-boot bootstrap: migrations, session secret, and (in local mode,
- * when the database is empty) the demo maps — the same behavior as the Node
- * backend's SELF_HOSTED=true boot. Resolves with the session secret.
+ * Full first-boot bootstrap: migrations, the session secret, and the example
+ * stores. Resolves with the session secret.
  *
  * Once per isolate: requests that arrive while it is in flight share the one
  * run. `keepAlive` is that run's lifeline — the request that starts it hands
@@ -627,7 +666,7 @@ function follow(attempt: Promise<string>): Promise<string | null> {
  */
 export async function bootstrap(
   env: Env,
-  selfHosted: boolean,
+  seedDemo: boolean,
   keepAlive?: (pending: Promise<unknown>) => void
 ): Promise<string> {
   if (booted !== null) return booted;
@@ -643,11 +682,11 @@ export async function bootstrap(
   const attempt = (async () => {
     await migrate(env);
     const secret = await resolveSessionSecret(env);
-    // Seed on every cold start in local mode — per-store idempotency in
-    // seedExample skips present stores, so this is a handful of cheap
-    // SELECTs, and it also lets the seeder retire replaced examples
-    // (seedDemoMaps deletes stores whose slugs are no longer in the set).
-    if (selfHosted) {
+    // Seed on every cold start — per-store idempotency in seedExample skips
+    // present stores, so this is a handful of cheap SELECTs, and it also lets
+    // the seeder retire replaced examples (seedDemoMaps deletes stores whose
+    // slugs are no longer in the set). SEED_DEMO=false turns it off.
+    if (seedDemo) {
       try {
         await seedDemoMaps(env);
       } catch (err) {

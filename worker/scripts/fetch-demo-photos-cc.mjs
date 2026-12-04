@@ -5,19 +5,19 @@
  * cordless drills, which is why the Home Depot example and Walmart's
  * general-merchandise wing had no photos at all).
  *
- *   node backend/scripts/fetch-demo-photos-cc.mjs                  # fill every gap (idempotent)
- *   node backend/scripts/fetch-demo-photos-cc.mjs --only "Nail Gun 16ga,Duct Tape 50m"
- *   node backend/scripts/fetch-demo-photos-cc.mjs --force          # re-pick items that already have a photo
- *   node backend/scripts/fetch-demo-photos-cc.mjs --retry          # re-try items that fell back to a packshot
- *   node backend/scripts/fetch-demo-photos-cc.mjs --retry-weak     # re-pick photos that only just cleared the bar
- *   node backend/scripts/fetch-demo-photos-cc.mjs --leftovers       # also take over grocery items the food
+ *   node worker/scripts/fetch-demo-photos-cc.mjs                  # fill every gap (idempotent)
+ *   node worker/scripts/fetch-demo-photos-cc.mjs --only "Nail Gun 16ga,Duct Tape 50m"
+ *   node worker/scripts/fetch-demo-photos-cc.mjs --force          # re-pick items that already have a photo
+ *   node worker/scripts/fetch-demo-photos-cc.mjs --retry          # re-try items that fell back to a packshot
+ *   node worker/scripts/fetch-demo-photos-cc.mjs --retry-weak     # re-pick photos that only just cleared the bar
+ *   node worker/scripts/fetch-demo-photos-cc.mjs --leftovers       # also take over grocery items the food
  *                                                               # database couldn't serve (fetch-demo-photos.mjs)
  *
  * Sources, in order: Openverse (CC-licensed, commercial + modification
  * allowed) and Wikimedia Commons (same licence rule). Only photos whose title
  * matches the item are considered, then each candidate is scored on how
  * product-shot-like it is — flat backdrop, product filling the frame
- * (backend/scripts/packshot.py, needs Pillow) — and the best one is kept,
+ * (worker/scripts/packshot.py, needs Pillow) — and the best one is kept,
  * cropped to the product. The pick + its credit live in demo-photos-cc.json,
  * are written to ATTRIBUTION-CC.md, and demo-photos.json gets the url mapping.
  * An item with no usable photo falls back to a generated packshot.
@@ -735,9 +735,9 @@ const writeCredits = () => {
       'found through [Openverse](https://openverse.org) and [Wikimedia Commons](https://commons.wikimedia.org).',
       'Photos are cropped to the product and resized.', '',
       'Grocery photos come from a different source — see [ATTRIBUTION.md](ATTRIBUTION.md).', '',
-      'Regenerate: `node backend/scripts/fetch-demo-photos-cc.mjs` (picks live in `backend/scripts/demo-photos-cc.json`).', '',
-      'The photo files live in `backend/demo-products/` and are stored in the database',
-      '(its `media` table) by `backend/scripts/seed-demo.mjs` — nothing ships with the frontend.', '',
+      'Regenerate: `node worker/scripts/fetch-demo-photos-cc.mjs` (picks live in `worker/scripts/demo-photos-cc.json`).', '',
+      'The photo files live in `worker/demo-products/` and are stored in the database',
+      '(its `media` table) by `worker/scripts/load-demo-photos.mjs` — nothing ships with the frontend.', '',
       '| Demo product | Photo | Author | Licence | Source page |', '|---|---|---|---|---|',
       ...rows, '',
     ].join('\n')

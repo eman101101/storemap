@@ -1,61 +1,39 @@
 /**
- * End-to-end journeys over the real server (built SPA + throwaway SQLite).
- * Covers the flows this project has manually verified all session: shopper
- * search → route → flight, editor draw → autosave → history, trip building.
+ * End-to-end journeys over the real Worker: the built SPA, a local D1 and a
+ * local R2 behind the same wrangler.jsonc that is deployed. Covers the flows
+ * this project checks by hand — shopper search → route → 2D/3D on both 3D
+ * engines, the multi-stop trip, editor draw → autosave → history, the
+ * sign-in surface, and buying the Photo plan with Stripe standing in for itself.
  */
-import { test, expect, type Page } from '@playwright/test';
-import { createHmac } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
-import path from 'node:path';
-import { startServer, BASE, SESSION_SECRET, DATA_DIR } from './playwright.config.js';
-
-let server: Awaited<ReturnType<typeof startServer>> | null = null;
-let storeId = '';
-let slug = '';
+import { test, expect } from '@playwright/test';
+import http from 'node:http';
+import { startServer, type SignedIn, type TestServer } from '../worker/test/harness.ts';
 
 const E2E_EMAIL = 'e2e@storemap.test';
 
-/**
- * Sign in without a login route. Hanko is the only way into the product —
- * there is no built-in local login — so the suite creates its own account in
- * the server's database and mints the session cookie the server itself sets
- * at sign-in: the same claims, signed with the secret the server under test
- * was started with.
- */
-function sessionCookie(): string {
-  const db = new DatabaseSync(path.join(DATA_DIR, 'storemap.db'));
-  try {
-    let user = db.prepare('SELECT id FROM users WHERE email = ?').get(E2E_EMAIL) as { id: string } | undefined;
-    if (!user) {
-      const id = crypto.randomUUID();
-      db
-        .prepare("INSERT INTO users (id, email, name, avatar_url, provider, provider_sub) VALUES (?, ?, ?, '', 'dev', ?)")
-        .run(id, E2E_EMAIL, 'E2E', E2E_EMAIL);
-      user = { id };
-    }
-    const b64 = (s: string) => Buffer.from(s).toString('base64url');
-    const now = Math.floor(Date.now() / 1000);
-    const input = `${b64(JSON.stringify({ alg: 'HS256', typ: 'JWT' }))}.${b64(JSON.stringify({ sub: user.id, iat: now, exp: now + 86400 }))}`;
-    const sig = createHmac('sha256', SESSION_SECRET).update(input).digest('base64url');
-    return `st_session=${input}.${sig}`;
-  } finally {
-    db.close();
-  }
-}
+let server: TestServer;
+let owner: SignedIn;
+let storeId = '';
+let slug = '';
+/** The Worker listens on a port of its own choosing. */
+const at = (pathname: string) => server.origin + pathname;
 
 test.beforeAll(async () => {
   server = await startServer();
+  // Hanko is the only way into the product — there is no built-in local
+  // login — so the suite's account is created in the Worker's own database
+  // and signed in the way a real sign-in is: a sessions row and its token.
+  owner = await server.signIn(E2E_EMAIL, 'E2E');
   // create the suite's store, with an entrance and two shelves, via the API
-  const cookie = sessionCookie();
-  const H = { 'content-type': 'application/json', cookie };
-  const store = await (await fetch(`${server!.base}/api/stores`, { method: 'POST', headers: H, body: JSON.stringify({ name: 'E2E Mart' }) })).json();
+  const H = { 'content-type': 'application/json' };
+  const store = await owner.json('/api/stores', { method: 'POST', headers: H, body: JSON.stringify({ name: 'E2E Mart' }) });
   storeId = store.store.id;
   slug = store.store.slug;
-  const full = await (await fetch(`${server!.base}/api/stores/${storeId}/full`, { headers: H })).json();
+  const full = await owner.json(`/api/stores/${storeId}/full`);
   const floorId = full.floors[0].id;
   const el = (type: string, geom: unknown, label = '') =>
     ({ id: crypto.randomUUID(), type, shape: geom && !Array.isArray(geom) && 'w' in (geom as object) ? 'rect' : Array.isArray(geom) ? 'polyline' : 'point', geometry: geom, label });
-  const putRes = await fetch(`${server!.base}/api/floors/${floorId}/elements`, {
+  const put = await owner.fetch(`/api/floors/${floorId}/elements`, {
     method: 'PUT',
     headers: H,
     body: JSON.stringify({
@@ -67,23 +45,25 @@ test.beforeAll(async () => {
       ],
     }),
   });
-  if (putRes.status !== 200) throw new Error(`seed PUT failed: ${putRes.status} ${await putRes.text()}`);
-  const cat = await (await fetch(`${server!.base}/api/stores/${storeId}/categories`, { method: 'POST', headers: H, body: JSON.stringify({ name: 'Snacks', color: '#d4a017' }) })).json();
+  if (put.status !== 200) throw new Error(`seed PUT failed: ${put.status} ${await put.text()}`);
+  const cat = await owner.json(`/api/stores/${storeId}/categories`, { method: 'POST', headers: H, body: JSON.stringify({ name: 'Snacks', color: '#d4a017' }) });
   for (const [name, x, y] of [['Choc Bar', 8, 6], ['Popcorn', 16, 14]] as const) {
-    const p = await (await fetch(`${server!.base}/api/stores/${storeId}/products`, {
+    const p = await owner.json(`/api/stores/${storeId}/products`, {
       method: 'POST', headers: H, body: JSON.stringify({ name, category_id: cat.category.id, price: 2.5 }),
-    })).json();
-    await fetch(`${server!.base}/api/products/${p.product.id}/locations`, {
+    });
+    await owner.fetch(`/api/products/${p.product.id}/locations`, {
       method: 'POST', headers: H, body: JSON.stringify({ floor_id: floorId, x, y }),
     });
   }
-  await fetch(`${server!.base}/api/stores/${storeId}`, { method: 'PATCH', headers: H, body: JSON.stringify({ is_public: true }) });
+  await owner.fetch(`/api/stores/${storeId}`, { method: 'PATCH', headers: H, body: JSON.stringify({ is_public: true }) });
 });
 
-test.afterAll(() => server?.proc.kill());
+test.afterAll(async () => {
+  await server?.close();
+});
 
 test('shopper: search → route badge → 2D → 3D', async ({ page }) => {
-  await page.goto(`/s/${slug}`);
+  await page.goto(at(`/s/${slug}`));
   await expect(page.locator('.store-pill')).toContainText('E2E Mart', { timeout: 10_000 });
   // search and pick the item (keyboard path)
   const search = page.getByLabel('Search an item');
@@ -111,7 +91,7 @@ test('shopper: search → route badge → 2D → 3D', async ({ page }) => {
 });
 
 test('shopper: multi-stop trip', async ({ page }) => {
-  await page.goto(`/s/${slug}`);
+  await page.goto(at(`/s/${slug}`));
   const search = page.getByLabel('Search an item');
   await search.click();
   await search.fill('choc');
@@ -126,7 +106,7 @@ test('shopper: multi-stop trip', async ({ page }) => {
 });
 
 test('shopper: OG meta injected', async ({ page }) => {
-  const res = await page.request.get(`/s/${slug}`);
+  const res = await page.request.get(at(`/s/${slug}`));
   const html = await res.text();
   expect(html).toContain('<meta property="og:title" content="E2E Mart — find it on the map">');
 });
@@ -135,7 +115,7 @@ test('sign-in: Hanko only — no local login, and no removed providers', async (
   // No Hanko tenant in this environment: the widget must not mount, and
   // nothing may stand in for it — no local login, and the retired providers
   // (Google / Facebook / email codes) are gone for good.
-  await page.goto('/login');
+  await page.goto(at('/login'));
   const dialog = page.getByRole('dialog', { name: 'Sign in' });
   await expect(dialog).toBeVisible();
   await expect(dialog.getByText(/isn't configured on this instance yet/)).toBeVisible();
@@ -145,17 +125,190 @@ test('sign-in: Hanko only — no local login, and no removed providers', async (
   await expect(dialog.getByText(/Google|Facebook|email code|Email me a code/i)).toHaveCount(0);
   // and the server has no such route either
   for (const route of ['dev-login', 'demo-login']) {
-    const res = await page.request.post(`/api/auth/${route}`, { data: { email: 'anyone@example.com' } });
+    const res = await page.request.post(at(`/api/auth/${route}`), { data: { email: 'anyone@example.com' } });
     expect(res.status(), `/api/auth/${route} must not exist`).toBe(404);
   }
 });
 
+test("sign-in: signing out ends the session on the server, not just in this browser", async ({ page }) => {
+  // a second session for the same account: what happens to it is the point
+  const other = await server.signIn(E2E_EMAIL, 'E2E');
+  await page.context().addCookies([{ name: 'st_session', value: other.token, url: server.origin }]);
+  await page.goto(at('/dashboard'));
+  await expect(page.getByRole('heading', { name: 'My stores' })).toBeVisible({ timeout: 10_000 });
+  await page.getByRole('button', { name: 'Account' }).click();
+  await page.getByRole('menuitem', { name: 'Sign out' }).click();
+  await expect(page.getByRole('button', { name: 'Account' })).toHaveAttribute('title', 'Account', { timeout: 10_000 });
+  // the token itself is dead now — replaying it from anywhere gets nothing
+  const replay = await page.request.get(at('/api/auth/me'), { headers: { cookie: other.cookie } });
+  expect((await replay.json()).user).toBeNull();
+});
+
+test('3D map: WebGL draws it where the device can, and the switch hands back to the classic canvas', async ({ page }) => {
+  // this Chromium has WebGL2 through SwiftShader; a device without it keeps
+  // the classic engine on its own (see Map3D)
+  const can = await page.evaluate(() => Boolean(document.createElement('canvas').getContext('webgl2')));
+  await page.goto(at(`/s/${slug}`));
+  const map = page.locator('.viewer-map canvas[aria-label="3D store map"]');
+  await expect(map).toBeVisible({ timeout: 10_000 });
+  await expect(map).toHaveAttribute('data-engine', can ? 'webgl' : 'classic');
+  const toggle = page.locator('.viewer-map .engine-toggle');
+  if (!can) {
+    await expect(toggle).toHaveText('Classic');
+    await expect(page.locator('.viewer-map canvas.map3d-gl')).toHaveCount(0);
+    return;
+  }
+  // the raster has a canvas of its own under the interactive one
+  await expect(page.locator('.viewer-map canvas.map3d-gl')).toHaveCount(1);
+  await expect(toggle).toHaveText('WebGL');
+  // a search still routes on this engine: hit positions come from the overlay both share
+  const search = page.getByLabel('Search an item');
+  await search.click();
+  await search.fill('choc');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.route-badge')).toBeVisible();
+  await expect(map).toHaveAttribute('data-engine', 'webgl');
+  // …and back: the choice is this device's, and it lasts
+  await toggle.click();
+  await expect(map).toHaveAttribute('data-engine', 'classic');
+  await expect(toggle).toHaveText('Classic');
+  await page.reload();
+  await expect(map).toHaveAttribute('data-engine', 'classic', { timeout: 10_000 });
+  await toggle.click();
+  await expect(map).toHaveAttribute('data-engine', 'webgl');
+  await expect(toggle).toHaveText('WebGL');
+});
+
+/* ---- the Photo plan, over the browser, with Stripe standing in for itself ---- */
+
+/** The calls the plan makes on Stripe's API, plus a "Checkout" page that sends the browser straight back. */
+function stripeStub() {
+  const price = { id: 'price_photo', object: 'price', active: true, unit_amount: 200, currency: 'usd', recurring: { interval: 'month' } };
+  const MONTH = 30 * 24 * 3600;
+  const state = { cancelled: false, successUrl: '' };
+  const sessions = new Map<string, { user: string }>();
+  const app = http.createServer((req, res) => {
+    const url = new URL(req.url || '/', 'http://stripe.test');
+    const reply = (body: unknown) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
+    if (url.pathname === '/v1/prices/price_photo') return reply(price);
+    if (url.pathname === '/v1/checkout/sessions' && req.method === 'POST') {
+      let body = '';
+      req.on('data', (c) => { body += c; });
+      return req.on('end', () => {
+        const params = new URLSearchParams(body);
+        const id = `cs_test_${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`;
+        state.successUrl = (params.get('success_url') || '').replace('{CHECKOUT_SESSION_ID}', id);
+        sessions.set(id, { user: params.get('client_reference_id') || '' });
+        reply({ id, url: `${origin}/pay/${id}` });
+      });
+    }
+    const session = sessions.get(url.pathname.split('/').pop() || '');
+    if (session && url.pathname.startsWith('/v1/checkout/sessions/')) {
+      return reply({
+        id: url.pathname.split('/').pop(), mode: 'subscription', payment_status: 'paid',
+        customer: 'cus_test_e2e', subscription: 'sub_test_e2e_12345678',
+        metadata: { user_id: session.user }, client_reference_id: session.user,
+      });
+    }
+    if (url.pathname === '/v1/subscriptions/sub_test_e2e_12345678') {
+      const periodEnd = Math.floor(Date.now() / 1000) + MONTH;
+      if (req.method === 'POST') {
+        let body = '';
+        req.on('data', (c) => { body += c; });
+        return req.on('end', () => {
+          state.cancelled = new URLSearchParams(body).get('cancel_at_period_end') === 'true';
+          reply({ id: 'sub_test_e2e_12345678', status: 'active', current_period_end: periodEnd, cancel_at: state.cancelled ? periodEnd : null });
+        });
+      }
+      return reply({ id: 'sub_test_e2e_12345678', status: 'active', current_period_end: periodEnd, cancel_at: state.cancelled ? periodEnd : null });
+    }
+    // Stripe Checkout itself, as far as this suite is it: a page that completes at once
+    if (url.pathname.startsWith('/pay/')) {
+      res.writeHead(302, { location: state.successUrl });
+      return res.end();
+    }
+    res.writeHead(500, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: { message: `no stub for ${req.method} ${url.pathname}` } }));
+  });
+  let origin = '';
+  return {
+    state,
+    listen: () => new Promise<string>((resolve) => app.listen(0, '127.0.0.1', () => {
+      origin = `http://127.0.0.1:${(app.address() as { port: number }).port}`;
+      resolve(origin);
+    })),
+    close: () => new Promise<void>((resolve) => app.close(() => resolve())),
+  };
+}
+
+test.describe('the Photo plan', () => {
+  let billing: TestServer;
+  let buyer: SignedIn;
+  const stub = stripeStub();
+
+  test.beforeAll(async () => {
+    const origin = await stub.listen();
+    billing = await startServer({
+      STRIPE_SECRET_KEY: 'sk_test_e2e',
+      STRIPE_PHOTO_PRICE_ID: 'price_photo',
+      STRIPE_API_BASE: `${origin}/v1`,
+    });
+    buyer = await billing.signIn('buyer@storemap.test', 'Buyer');
+  });
+  test.afterAll(async () => {
+    await billing?.close();
+    await stub.close();
+  });
+
+  test('buy it: Subscribe → Stripe → back home with 10 GB; then cancel and resume', async ({ page }) => {
+    const at2 = (pathname: string) => billing.origin + pathname;
+    await page.context().addCookies([{ name: 'st_session', value: buyer.token, url: billing.origin }]);
+    await page.goto(at2('/dashboard'));
+    await page.getByRole('button', { name: 'Account' }).click();
+    const planItem = page.getByRole('menuitem', { name: /^Photo plan/ });
+    await expect(planItem).toContainText('200 MB free');
+    await planItem.click();
+    const dialog = page.getByRole('dialog', { name: 'Plans & photo storage' });
+    await expect(dialog.getByText('$2.00 / month', { exact: true })).toBeVisible();
+    await expect(dialog.getByText('10 GB of photo storage — 51× the free allowance')).toBeVisible();
+    // off to "Stripe", which sends the browser straight back to where it was
+    await dialog.getByRole('button', { name: 'Subscribe · $2.00 / month' }).click();
+    await expect(page).toHaveURL(/\/dashboard\?plan=success&session_id=cs_test_/, { timeout: 15_000 });
+    // the return confirms the subscription; the query is stripped and the plan modal explains
+    await expect(page.getByRole('dialog', { name: 'Plans & photo storage' })).toContainText("You're on the Photo plan — 10 GB of photo storage", { timeout: 10_000 });
+    await expect(page).toHaveURL(/\/dashboard$/, { timeout: 10_000 });
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    // the quota followed: the menu counts what is left of 10 GB
+    await page.getByRole('button', { name: 'Account' }).click();
+    await expect(planItem).toContainText('10 GB left');
+    await planItem.click();
+    await expect(dialog.getByText('Active')).toBeVisible();
+    await expect(dialog.getByText(/Renews on /)).toBeVisible();
+    await dialog.getByRole('button', { name: 'Cancel plan' }).click();
+    await expect(dialog.getByText(/^The Photo plan will end on /)).toBeVisible();
+    await expect(dialog.getByText(/Ends on /)).toBeVisible();
+    await dialog.getByRole('button', { name: 'Resume the plan' }).click();
+    await expect(dialog.getByText(/^The Photo plan will renew on /)).toBeVisible();
+    expect(stub.state.cancelled).toBe(false);
+  });
+
+  test('without Stripe the plan is explained, but not sold', async ({ page }) => {
+    await page.context().addCookies([{ name: 'st_session', value: owner.token, url: server.origin }]);
+    await page.goto(at('/dashboard'));
+    await page.getByRole('button', { name: 'Account' }).click();
+    await page.getByRole('menuitem', { name: /^Photo plan/ }).click();
+    const dialog = page.getByRole('dialog', { name: 'Plans & photo storage' });
+    await expect(dialog.getByText('Free w/ 1000 Photos')).toBeVisible();
+    await expect(dialog.getByText(/isn't on sale on this instance/)).toBeVisible();
+    await expect(dialog.getByRole('button', { name: /Subscribe/ })).toHaveCount(0);
+  });
+});
+
 test('editor: opens, outline lists elements, history snapshots', async ({ page }) => {
   // the suite's account, signed in by its session cookie (there is no local
-  // login form to type into — see sessionCookie)
-  const token = sessionCookie().slice('st_session='.length);
-  await page.context().addCookies([{ name: 'st_session', value: token, url: BASE }]);
-  await page.goto(`/dashboard/stores/${storeId}`);
+  // login form to type into — see beforeAll)
+  await page.context().addCookies([{ name: 'st_session', value: owner.token, url: server.origin }]);
+  await page.goto(at(`/dashboard/stores/${storeId}`));
   // a first visit auto-opens the editor tour a moment after the page loads —
   // wait for it and get it out of the way (an instant check loses the race,
   // and the tour then covers the map while the shelf is being drawn)

@@ -83,7 +83,7 @@ describe('validateElement', () => {
   });
 
   it('keeps string meta (the editor\'s form) and object meta', () => {
-    // parity with backend/src/lib/validate.js — string meta used to be wiped
+    // string meta used to be wiped
     const strRow = validateElement({ type: 'shelf', shape: 'rect', geometry: { x: 0, y: 0, w: 2, h: 0.55, rot: 0 }, meta: JSON.stringify({ locked: true, planWidth: 13.3 }) });
     expect(JSON.parse(strRow!.meta)).toEqual({ locked: true, planWidth: 13.3 });
     const objRow = validateElement({ type: 'shelf', shape: 'rect', geometry: { x: 0, y: 0, w: 1, h: 1, rot: 0 }, meta: { bays: 3 } });
@@ -142,8 +142,7 @@ describe('locationJson', () => {
 });
 
 describe('pinMetaJson', () => {
-  // Pinned to the Express backend's fields (see backend api.test.mjs) so pin
-  // meta round-trips identically on both engines.
+  // Field names are pinned: the editor and the planogram read exactly these.
   it('persists shelf owner, planogram placement and pin size', async () => {
     const { pinMetaJson } = await import('../src/routes/catalog');
     expect(JSON.parse(pinMetaJson({ shelfId: 's1', shelfLevel: 2, facingW: 0.4, pinW: 0.8, pinH: 0.3 }))).toEqual({
@@ -169,8 +168,8 @@ describe('pinMetaJson', () => {
 });
 
 describe('slugify', () => {
-  // Pinned to the Node backend's exact output (combining marks become dashes)
-  // so slugs stay identical across the Express and Workers deployments.
+  // Pinned exactly (combining marks become dashes): store links must never
+  // change.
   it('slugs names and falls back', () => {
     expect(slugify('Café Bäckerei & More')).toBe('cafe-ba-ckerei-more');
     expect(slugify('')).toBe('store');

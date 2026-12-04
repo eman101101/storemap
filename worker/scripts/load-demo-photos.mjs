@@ -2,7 +2,7 @@
 /**
  * Copy the demo product photos into a Worker database (D1's `media` table).
  *
- * The photos live in backend/demo-products and are stored IN the database,
+ * The photos live in worker/demo-products and are stored IN the database,
  * not shipped with the frontend (see src/media.ts). A Worker cannot bundle
  * them (the set is several MB of images), so they are loaded from here:
  *
@@ -35,8 +35,8 @@ const CONFIG = path.join(ROOT, 'wrangler.jsonc');
 /** the D1 database's name (also a binding name in wrangler.jsonc) */
 const DATABASE = 'storemap';
 
-const PHOTOS = JSON.parse(fs.readFileSync(path.join(ROOT, 'backend', 'scripts', 'demo-photos.json'), 'utf8'));
-const PHOTO_DIR = path.join(ROOT, 'backend', 'demo-products');
+const PHOTOS = JSON.parse(fs.readFileSync(path.join(WORKER, 'scripts', 'demo-photos.json'), 'utf8'));
+const PHOTO_DIR = path.join(WORKER, 'demo-products');
 const MEDIA_URL = /^\/media\/((?:gen\/)?[a-z0-9-]+\.(?:jpe?g|png|webp|svg))$/;
 
 const CHUNK_BYTES = 24 * 1024; // D1 caps a SQL statement at 100 KB, and hex doubles every byte

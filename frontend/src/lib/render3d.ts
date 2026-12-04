@@ -1385,8 +1385,11 @@ export function renderScene(
     }
   }
 
+  // markers, labels and hit positions — the screen-space pass both engines share
+  return drawOverlay(ctx, w, h, cam, elements, input, theme);
+}
 
-  /* ---------------- overlay: markers, pins, labels (always on top) ---------------- */
+/* ---------------- overlay: markers, pins, labels (always on top) ---------------- */
 
 /** Labels have a nominal size of 260 / depth px (clamped to at least 8.5).
  *  Under these nominal sizes there is no room for them: a shelf's name
@@ -1394,9 +1397,29 @@ export function renderScene(
  *  (above its disc) closer than ~58 m. */
 const SHELF_LABEL_MIN_PX = 7.2;
 const AISLE_LABEL_MIN_PX = 4.5;
+
+/**
+ * Everything that sits in screen space over the raster: place markers and
+ * aisle discs, trip stops, the route's ends, the element labels (laid out to
+ * clear one another), the searched item's name and the selection outline.
+ * Returns the pin and aisle-symbol positions for hit-testing.
+ *
+ * Both 3D engines end here. The classic one paints it straight over its own
+ * Canvas2D raster; the WebGL one (threeScene.ts) over a transparent canvas
+ * above the WebGL canvas — so taps, hover cards and labels are the same in
+ * either.
+ */
+export function drawOverlay(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  cam: Camera3D,
+  elements: MapElement[],
+  input: SceneInput,
+  theme: MapTheme
+): SceneHits {
   const hits: SceneHits = { pins: [], aisles: [] };
   const pitchSin = Math.sin(cam.pitch);
-
   // entrance / exit / POI markers: ground disc + tall pole + glyph head —
   // big enough to spot from the default overview angle
   for (const el of elements) {
@@ -1664,6 +1687,7 @@ const AISLE_LABEL_MIN_PX = 4.5;
 
   return hits;
 }
+
 
 function drawFloorDisc(
   ctx: CanvasRenderingContext2D,

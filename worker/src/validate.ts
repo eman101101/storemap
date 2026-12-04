@@ -1,4 +1,4 @@
-/** Input validation for API payloads (port of backend/src/lib/validate.js). */
+/** Input validation for API payloads. */
 
 export function str(v: unknown, { max = 500, allowEmpty = true } = {}): string | null | undefined {
   if (v === undefined || v === null) return allowEmpty ? '' : null;

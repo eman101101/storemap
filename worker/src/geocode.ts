@@ -1,5 +1,5 @@
 /** Address → coordinates via OSM Nominatim (free, 1 req/s polite tier).
- *  Port of backend/src/lib/geocode.js, for "maps in your area": results land
+ *  For "maps in your area": results land
  *  in stores.lat/lng. Best-effort and failure-safe — a lookup that fails
  *  never blocks a store save. */
 import type { Env } from './config';

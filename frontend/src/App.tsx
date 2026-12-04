@@ -6,7 +6,6 @@ import { ThemeProvider } from './theme';
 import { BlockText } from './components/GridHero';
 import Landing from './components/Landing';
 import LoginModal from './components/Login';
-import SelfHost from './components/SelfHost';
 import StoreDirectory from './components/StoreDirectory';
 import InviteAcceptPage from './components/Team';
 import Dashboard from './components/Dashboard';
@@ -32,6 +31,13 @@ interface LoginModalCtrl {
 }
 export const LoginModalContext = createContext<LoginModalCtrl>({ openLogin: () => {} });
 export const useLoginModal = () => useContext(LoginModalContext);
+
+interface PlanModalCtrl {
+  /** Open the Photo plan — from wherever the server refused a photo for lack of space. */
+  openPlan: (error?: string) => void;
+}
+export const PlanModalContext = createContext<PlanModalCtrl>({ openPlan: () => {} });
+export const usePlanModal = () => useContext(PlanModalContext);
 
 export default function App() {
   const [auth, setAuth] = useState<AuthInfo>({ user: null, providers: { hanko: false } });
@@ -85,42 +91,51 @@ export default function App() {
     hadUser.current = signedIn;
   }, [auth.user, navigate]);
 
-  // Stripe Checkout return (?storage=success&session_id=... or ?storage=cancel):
-  // confirm the paid session idempotently, refresh the quota, strip the query
-  // params, and open PricingModal with the outcome.
-  const [storageModal, setStorageModal] = useState<{ open: boolean; notice?: string; error?: string }>({ open: false });
+  // The Photo plan's Stripe Checkout return (?plan=success&session_id=… or
+  // ?plan=cancel): confirm the subscription idempotently, refresh the account,
+  // strip the query params, and open the plan modal with the outcome.
+  const [planModal, setPlanModal] = useState<{ open: boolean; notice?: string; error?: string }>({ open: false });
+  const openPlan = useCallback((error?: string) => setPlanModal({ open: true, error }), []);
+  const planCtrl = useMemo(() => ({ openPlan }), [openPlan]);
   const confirmedRef = useRef<string | null>(null);
   useEffect(() => {
     const params = new URLSearchParams(location.search);
-    const status = params.get('storage');
+    const status = params.get('plan');
     if (status !== 'success' && status !== 'cancel') return;
     const sessionId = params.get('session_id') || '';
     const cleanUrl = () => {
-      params.delete('storage');
+      params.delete('plan');
       params.delete('session_id');
       const qs = params.toString();
       navigate(location.pathname + (qs ? `?${qs}` : ''), { replace: true });
     };
     if (status === 'cancel') {
       cleanUrl();
-      setStorageModal({ open: true, notice: 'Checkout cancelled — no charge was made.' });
+      setPlanModal({ open: true, notice: 'Checkout cancelled — you were not charged.' });
       return;
     }
-    if (loading || !auth.user || !sessionId) return;
+    if (loading) return;
+    // the subscription belongs to an account: without one there is nothing to confirm
+    if (!auth.user || !sessionId) {
+      cleanUrl();
+      setPlanModal({ open: true, error: 'Sign in to see whether the Photo plan is active.' });
+      return;
+    }
     if (confirmedRef.current === sessionId) return;
     confirmedRef.current = sessionId;
     api
-      .confirmStorage(sessionId)
+      .planConfirm(sessionId)
       .then(async (r) => {
         await refresh();
         cleanUrl();
-        setStorageModal({ open: true, notice: `Added ${r.mb} MB of photo storage.` });
+        const renews = r.photo_plan.renews_at ? new Date(r.photo_plan.renews_at).toLocaleDateString(undefined, { dateStyle: 'long' }) : '';
+        setPlanModal({ open: true, notice: `You're on the Photo plan — ${r.photo_plan.gb} GB of photo storage${renews ? `, renews on ${renews}` : ''}.` });
       })
       .catch((e) => {
         cleanUrl();
-        setStorageModal({
+        setPlanModal({
           open: true,
-          error: e instanceof Error ? e.message : 'Could not verify Stripe payment',
+          error: e instanceof Error ? e.message : 'Could not confirm the subscription with Stripe',
         });
       });
   }, [location.pathname, location.search, loading, auth.user, navigate, refresh]);
@@ -131,6 +146,7 @@ export default function App() {
 
   return (
     <AuthContext.Provider value={authValue}>
+      <PlanModalContext.Provider value={planCtrl}>
       <LoginModalContext.Provider value={{ openLogin }}>
       <ThemeProvider>
         <div className={'app-shell' + (isEditorRoute ? ' has-editor' : '')}>
@@ -138,7 +154,6 @@ export default function App() {
           <Routes>
             <Route path="/" element={<Landing />} />
             <Route path="/login" element={<LoginEntry />} />
-            <Route path="/self-host" element={<SelfHost />} />
             <Route path="/invite/:token" element={<InviteAcceptPage />} />
             <Route path="/stores" element={<StoreDirectory />} />
             <Route path="/dashboard" element={<Dashboard />} />
@@ -155,15 +170,16 @@ export default function App() {
           next={login.next}
           error={login.error}
         />
-        {storageModal.open && (
+        {planModal.open && (
           <PricingModal
-            onClose={() => setStorageModal({ open: false })}
-            initialNotice={storageModal.notice}
-            initialError={storageModal.error}
+            onClose={() => setPlanModal({ open: false })}
+            initialNotice={planModal.notice}
+            initialError={planModal.error}
           />
         )}
       </ThemeProvider>
       </LoginModalContext.Provider>
+      </PlanModalContext.Provider>
     </AuthContext.Provider>
   );
 }

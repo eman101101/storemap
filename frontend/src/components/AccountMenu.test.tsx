@@ -150,7 +150,7 @@ describe('Account menu', () => {
     expect(screen.getByRole('menu')).toHaveTextContent('Ana');
     expect(screen.getByRole('menu')).toHaveTextContent('ana@shop.com');
     expect(menuItem('My maps')).toHaveAttribute('href', '/dashboard'); // a link to the dashboard
-    expect(menuItem(/Plan & storage/)).toHaveTextContent('199 MB free');
+    expect(menuItem(/^Photo plan/)).toHaveTextContent('199 MB free'); // 200 MB allowance, 1 MB used
     expect(menuItem('Sign out')).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: 'Sign in' })).toBeNull();
     // FAQ and Settings are there whichever state the account is in

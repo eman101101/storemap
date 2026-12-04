@@ -1,5 +1,5 @@
 /**
- * JWT + OIDC primitives on WebCrypto (ports of backend/src/lib/jwt.js):
+ * JWT + OIDC primitives on WebCrypto:
  * HS256 for session cookies, ES256 signing (test fixtures), and ES256
  * id_token verification against Google/Cloudflare-Access JWKS.
  */

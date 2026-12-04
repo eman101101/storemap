@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev --config ../wrangler.jsonc",
-    "deploy": "wrangler deploy --config ../wrangler.jsonc",
+    "deploy": "npm --prefix ../frontend run build && wrangler deploy --config ../wrangler.jsonc",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "photos": "node scripts/load-demo-photos.mjs"

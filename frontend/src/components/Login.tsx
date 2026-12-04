@@ -68,8 +68,7 @@ export default function LoginModal({
 
       {!providers.hanko && (
         <p className="muted">
-          Sign-in isn't configured on this instance yet. The operator needs to connect a Hanko
-          project (see the self-host guide).
+          Sign-in isn't configured on this instance yet. The site operator needs to connect a Hanko project.
         </p>
       )}
     </Modal>

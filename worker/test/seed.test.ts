@@ -1,17 +1,24 @@
 /**
  * The example maps as the Worker seeds them: every catalogue item faces on a
  * shelf (an item with no facing lists as "out of stock" in a shopper's
- * search), every photo is a stored one, and — above all — the specs describe
- * the SAME maps as the Node seeder in backend/scripts/demo-specs.mjs. The two
- * are maintained by hand; this is the check that keeps them in step.
+ * search), every photo is a stored one, and — above all — the layout in
+ * src/seed.ts describes the SAME maps as scripts/demo-specs.mjs, which the
+ * catalogue loader stocks those shelves from. The two are maintained by
+ * hand; this is the check that keeps them in step.
  */
 import { describe, it, expect } from 'vitest';
+// @ts-expect-error — Node's fs types are not in the worker's tsconfig; tests run under Node
+import { existsSync } from 'node:fs';
+// @ts-expect-error — Node's path types are not in the worker's tsconfig; tests run under Node
+import path from 'node:path';
+// @ts-expect-error — Node's url types are not in the worker's tsconfig; tests run under Node
+import { fileURLToPath } from 'node:url';
 import { walmartSpec, homeDepotSpec, cornerStoreSpec, stockEverything } from '../src/seed';
 import {
   walmartSpec as nodeWalmart,
   homeDepotSpec as nodeHomeDepot,
   cornerStoreSpec as nodeCorner,
-} from '../../backend/scripts/demo-specs.mjs';
+} from '../scripts/demo-specs.mjs';
 
 const MAPS = [
   ['walmart-example', walmartSpec, nodeWalmart],
@@ -39,9 +46,9 @@ describe('example specs', () => {
       const pins = spec.locations.filter((l) => l.groupPin);
       expect(spec.slug, 'the spec names its store').toBe(slug);
       expect(pins.length, `${slug}: one map pin per shelf group`).toBe(shelves.length);
-      // the layout version is each example's own — bumped in both engines together, so a rebuild of one store
-      // never takes the other two (and their loaded catalogues) with it
-      expect(spec.layoutVersion, `${slug}: the Worker and the Node seeder lay it out under one version`).toBe(node().layoutVersion);
+      // the layout version is each example's own — bumped here and in scripts/demo-specs.mjs together, so a rebuild
+      // of one store never takes the other two (and their loaded catalogues) with it
+      expect(spec.layoutVersion, `${slug}: the seeder and the catalogue loader lay it out under one version`).toBe(node().layoutVersion);
       expect(new Set(pins.map((l) => l.product)).size, `${slug}: each pin belongs to its own item`).toBe(pins.length);
       // nothing sits in the catalogue unstocked — that is what a search lists as "out of stock"
       expect([...new Set(spec.locations.map((l) => l.product))].sort((a, b) => a - b), `${slug}: every item faces on a shelf`).toEqual(
@@ -60,12 +67,23 @@ describe('example specs', () => {
   });
 
   it('every item references a stored photo by its database url', () => {
-    // that each of these files exists in backend/demo-products is checked
-    // against the Node specs (backend/test/media.test.mjs) — and the parity
-    // test below shows the Worker's specs are the very same
+    // the url names a row of the `media` table, which
+    // scripts/load-demo-photos.mjs fills from demo-products/
     for (const [slug, build] of MAPS) {
       for (const p of build().products) {
         expect(p.image ?? '', `${slug}: "${p.name}" → ${p.image}`).toMatch(/^\/media\/(?:gen\/)?[a-z0-9-]+\.(?:jpg|svg)$/);
+      }
+    }
+  });
+
+  it('every referenced photo is a file in demo-products (what gets loaded into the database)', () => {
+    // (import.meta.url is Node's; the Workers types don't declare it)
+    const dir = fileURLToPath(new URL('../demo-products/', (import.meta as { url: string }).url));
+    for (const [slug, build] of MAPS) {
+      for (const p of build().products) {
+        // /media/<file> or /media/gen/<file> — the path under demo-products/
+        const file = path.join(dir, (p.image ?? '').replace(/^\/media\//, ''));
+        expect(existsSync(file), `${slug}: "${p.name}" → ${p.image} has no file`).toBe(true);
       }
     }
   });
@@ -94,9 +112,9 @@ describe('example specs', () => {
   });
 });
 
-describe('parity with the Node seeder (backend/scripts/demo-specs.mjs)', () => {
+describe('parity with scripts/demo-specs.mjs (the catalogue loader\'s layout source)', () => {
   for (const [slug, worker, node] of MAPS) {
-    it(`${slug}: the same floor plan, catalogue and stocking on both engines`, () => {
+    it(`${slug}: the same floor plan, catalogue and stocking in the seeder and the catalogue loader`, () => {
       const a = worker();
       const b = node();
       expect(b.slug).toBe(slug);

@@ -21,7 +21,7 @@ import { closestFacing, facingPlace, shelfFacings, whereOnShelf } from '../lib/s
 import { buildGroupPins } from '../lib/itemGroups';
 import { parseListParam, listUrl, linesToList, fuzzyMatch } from '../lib/shopList';
 import { formatStoreHours } from '../lib/storeHours';
-import { getViewPref, setViewPref } from '../lib/prefs';
+import { getViewPref, setViewPref, getEnginePref, setEnginePref, ENGINE_EVENT, type EnginePref } from '../lib/prefs';
 import { localRect, ROTATE_EVENT } from '../lib/screenRotation';
 import { fitCamera, MODERN_THEME, DARK_THEME, DIST_MIN, DIST_MAX, type Camera3D } from '../lib/render3d';
 import { useAuth } from '../App';
@@ -191,6 +191,16 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
     setView3d(v);
     setViewPref(v ? '3d' : '2d');
   };
+
+  // which engine draws the 3D map: three.js on the GPU, or the classic canvas
+  // painter (see Map3D). Follows the switch on the map and the Settings dialog.
+  const [engine, setEngine] = useState<EnginePref>(getEnginePref);
+  useEffect(() => {
+    const sync = () => setEngine(getEnginePref());
+    window.addEventListener(ENGINE_EVENT, sync);
+    return () => window.removeEventListener(ENGINE_EVENT, sync);
+  }, []);
+  const switchEngine = () => setEnginePref(engine === 'webgl' ? 'classic' : 'webgl');
 
   useEffect(() => {
     if (preview) return; // the editor keeps its own title
@@ -1091,7 +1101,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
         {view3d ? (
             <Map3D
               floor={floor}
-              elements={elements.filter((e) => e.floor_id === floor.id)}
+              elements={floorEls}
               pins={pins}
               focusPinId={focusPinLocationId}
               focusPinIds={groupPinIds}
@@ -1103,6 +1113,10 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
               onCamera={setCam3d}
               theme={sceneTheme}
               zoomCommand={zoomCmd ?? undefined}
+              engine={engine}
+              // no WebGL2 here (or the GPU took its context back): this device
+              // keeps the classic engine from now on
+              onEngineUnavailable={() => setEnginePref('classic')}
               onElementClick={(el) => el.type === 'shelf' && tapShelf(el.id)}
               onPinClick={onPinTap}
             />
@@ -1135,6 +1149,20 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
             <CameraToggle onOpen={() => setCamPadOpen(true)} />
           ))}
           <ZoomPad onZoom={(dir) => setZoomCmd({ k: dir > 0 ? 1.3 : 0.77, seq: (zoomCmd?.seq ?? 0) + 1 })} />
+          {view3d && (
+            <button
+              type="button"
+              className="engine-toggle"
+              aria-pressed={engine === 'webgl'}
+              aria-label={`3D renderer: ${engine === 'webgl' ? 'WebGL' : 'classic canvas'}. Switch to the ${engine === 'webgl' ? 'classic' : 'WebGL'} renderer`}
+              title={engine === 'webgl'
+                ? '3D renderer: WebGL (three.js) — click for the classic canvas renderer'
+                : '3D renderer: classic canvas — click for WebGL (three.js)'}
+              onClick={switchEngine}
+            >
+              {engine === 'webgl' ? 'WebGL' : 'Classic'}
+            </button>
+          )}
         </div>
 
         <div className="viewer-ui-top" ref={topBarRef}>

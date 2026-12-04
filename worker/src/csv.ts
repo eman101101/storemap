@@ -1,4 +1,4 @@
-/** Minimal RFC-4180-ish CSV interchange (port of backend/src/lib/stocksoft/csv.js). */
+/** Minimal RFC-4180-ish CSV interchange. */
 
 interface CsvRow {
   [key: string]: string;

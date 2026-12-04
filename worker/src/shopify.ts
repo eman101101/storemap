@@ -1,4 +1,4 @@
-/** Shopify integration on the Worker (port of backend/src/lib/shopify.js):
+/** Shopify integration on the Worker:
  *  the GraphQL catalogue sync and webhook handling, with credentials sealed
  *  at rest (sealed.ts). D1 has no transactions, so each write is its own
  *  statement; the sync is idempotent, so a run cut short mid-way is safe. */

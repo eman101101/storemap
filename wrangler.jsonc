@@ -1,9 +1,21 @@
 /**
- * StoreMap on Cloudflare Workers — one-click deploy configuration.
- * The "Deploy to Cloudflare" button reads this file and provisions the D1
- * database and R2 bucket automatically (no ids needed before first deploy).
+ * StoreMap — the Cloudflare Worker that serves item.place.
+ * One deployment: the built SPA, the API (Hono + D1), media (R2) and the SEO
+ * routes all run from this Worker.
  *
- * Docs: https://developers.cloudflare.com/workers/platform/deploy-buttons
+ *   npm run deploy          from worker/ — builds the SPA first, then deploys
+ *   npx wrangler dev        from the repo root — local run on http://localhost:8787
+ *
+ * Secrets are set once (dashboard → Workers & Pages → storemap → Settings →
+ * Variables and Secrets, or `npx wrangler secret put NAME`):
+ *   HANKO_API_URL          sign-in: the Hanko tenant URL (passkeys, email codes, social)
+ *   STRIPE_SECRET_KEY      Stripe — the Photo plan
+ *   STRIPE_PHOTO_PRICE_ID  its Price: $2.00 USD, billed monthly (stripe.ts checks)
+ *   STRIPE_WEBHOOK_SECRET  for the webhook at POST /api/webhooks/stripe
+ *   CREDENTIALS_KEY        seals Shopify tokens (unset → generated once in D1)
+ *   ACCESS_TEAM_DOMAIN, ACCESS_AUD   optional Cloudflare Access sign-in
+ * SESSION_SECRET is not needed: the Worker generates one on first boot and
+ * keeps it in D1.
  */
 {
 	"$schema": "node_modules/wrangler/config-schema.json",
@@ -13,13 +25,8 @@
 	"compatibility_flags": [
 		"nodejs_compat"
 	],
-	// The deploy button (and `wrangler deploy`) builds the SPA first so the
-	// assets directory below exists.
-	"build": {
-		"command": "sh -c '[ -d worker ] || cd ..; npm install --prefix worker && npm install --prefix frontend && npm run build --prefix frontend'"
-	},
 	// The built SPA (frontend/dist) is served straight from Cloudflare's edge —
-	// only /api/*, /uploads/*, /s/* and SEO paths invoke the Worker.
+	// only /api/*, /uploads/*, /media/*, /s/* and SEO paths invoke the Worker.
 	"assets": {
 		"directory": "frontend/dist",
 		"binding": "ASSETS",
@@ -37,14 +44,7 @@
 		{
 			"binding": "DB",
 			"database_name": "storemap",
-			// placeholder — the deploy button replaces it with the real id on first deploy
 			"database_id": "f8b4e785-2540-42bb-b9a0-11b05a65628b"
-		},
-		{
-			"binding": "storemap",
-			"database_name": "storemap",
-			"database_id": "f8b4e785-2540-42bb-b9a0-11b05a65628b",
-			"remote": true
 		}
 	],
 	"r2_buckets": [
@@ -54,43 +54,19 @@
 		}
 	],
 	"vars": {
-		// Local mode: paid-tier features (product photos) included + demo maps seed
-		// themselves on first boot. Sign-in is Hanko (below) — there is no
-		// built-in local login.
 		// Canonical public origin used in share links and printed QR codes.
-		// Leave "" to auto-use whatever origin the request came in on
-		// (your-app.workers.dev or your custom domain).
+		// "" = whatever origin the request came in on (item.place or a workers.dev host).
 		"PUBLIC_BASE_URL": "",
-		// Sign in with Hanko (hanko.io) — passkeys, email passcodes and social
-		// sign-in in one widget. Create a project at cloud.hanko.io, register this
-		// site's origin as its App URL, then set the tenant URL:
-		//   npx wrangler secret put HANKO_API_URL      e.g. https://12345678-abcd.hanko.io
-		// The token audience is the App URL; it defaults to PUBLIC_BASE_URL (or
-		// the request origin), so HANKO_APP_URL is only needed if the App URL
-		// registered in Hanko differs from where the site is served.
-		// Optional Cloudflare Access (Zero Trust) sign-in — the built-in auth option.
-		// Protect the dashboard + owner API paths with an Access application (free
-		// for up to 50 users), then set as secrets:
-		//   ACCESS_TEAM_DOMAIN: "yourteam.cloudflareaccess.com"
-		//   ACCESS_AUD: the application's AUD tag (recommended — scopes the token)
-		// The worker verifies the Cf-Access-Jwt-Assertion the edge injects and maps
-		// the verified email to a user, so /dashboard works with no in-app login.
-		// Circuit breaker: max R2 operations per UTC day (reads + writes). Default
-		// ≈5× a heavy store day — past it, images/upload pause until tomorrow and
-		// the rest of the site keeps working. Set "0" to disable the breaker.
+		// Circuit breaker: max R2 operations per UTC day (reads + writes). Past
+		// it, images/upload pause until tomorrow and the rest of the site keeps
+		// working. "0" disables the breaker.
 		"R2_DAILY_BUDGET": "25000"
+		// The example stores are seeded on every cold start (demo-owned stores
+		// only; a claimed store is never touched). "SEED_DEMO": "false" turns it off.
 	},
-	// Shopify: stores connect in the editor; the hourly cron below re-syncs
-	// them. Seals stored tokens with CREDENTIALS_KEY (unset → generated once
-	// and kept in D1):
-	//   npx wrangler secret put CREDENTIALS_KEY     32 random bytes, base64
-	// Hourly Shopify re-sync of every connected store (see scheduled() in
-	// worker/src/index.ts). Nothing runs when no store is connected.
+	// Hourly: re-sync every store connected to Shopify and drop expired
+	// sign-in sessions (see scheduled() in worker/src/index.ts).
 	"triggers": {
 		"crons": ["0 * * * *"]
-	},
-	// SESSION_SECRET is intentionally NOT set here: on first boot the worker
-	// generates one and stores it in D1 (app_settings), so sessions survive
-	// across isolates without any setup. Override with a secret for strict control:
-	//   npx wrangler secret put SESSION_SECRET
+	}
 }

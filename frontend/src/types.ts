@@ -6,10 +6,22 @@ export interface User {
   name: string;
   avatar_url: string;
   provider: string;
-  /** Pay-as-you-go photo storage: bytes used vs quota (charged by the MBs
-   *  of images stored). The free plan includes ≈ 1000 photos (~200 MB). */
+  /** Photo storage: bytes used against the account's quota — 200 MB free
+   *  (about 1,000 photos), 10 GB while the Photo plan is active. */
   photo_bytes_used?: number;
   photo_bytes_quota?: number;
+  /** Present on every signed-in account: whether it is on the Photo plan. */
+  photo_plan?: PhotoPlan;
+}
+
+export interface PhotoPlan {
+  active: boolean;
+  /** ISO date the current month is paid through ('' when not on the plan). */
+  renews_at: string;
+  /** Set once the plan has been cancelled: it ends on this date instead. */
+  cancel_at: string;
+  gb: number;
+  price_cents: number;
 }
 
 export interface AuthInfo {
@@ -19,10 +31,8 @@ export interface AuthInfo {
   providers: {
     hanko: boolean;
     hankoApiUrl?: string;
-    /** Stripe Checkout enabled for pay-as-you-go photo storage */
-    stripe?: boolean;
-    /** Price in USD cents per 200 MB storage pack (default 50 = $0.50) */
-    stripeCentsPer200Mb?: number;
+    /** The Photo plan, when this instance sells it (Stripe configured). */
+    photoPlan?: { available: boolean; priceCents: number; gb: number };
   };
 }
 
@@ -47,7 +57,6 @@ export interface Store {
   verified_at?: string | null;
   /** What kind of place this is — drives the vocabulary ('store' | 'warehouse' | …). */
   kind?: string;
-  entitlements?: { productImages: boolean };
   created_at: string;
   updated_at: string;
 }

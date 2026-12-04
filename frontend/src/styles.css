@@ -848,6 +848,9 @@ html[data-mode='dark'] .tool-rail .tool-btn.danger:not(:disabled):hover { backgr
 
 /* ---------- Route overlay (shared by 2D SVG and 3D canvas views) ---------- */
 .viewer-map > canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+/* the 3D map's WebGL raster (Map3D with engine="webgl"): a see-through canvas
+   under the interactive one, which then carries only the labels and markers */
+.map3d-gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; pointer-events: none; }
 
 .route-badge {
   position: absolute; top: calc(var(--viewer-top, 66px) + 2px); left: 12px; z-index: 7;
@@ -1064,6 +1067,19 @@ html[data-mode='dark'] .store-status.live { color: #6cc180; }
   width: 48px; height: 48px; box-shadow: var(--shadow);
   font-size: 22px; font-weight: 700;
 }
+/* which engine draws the 3D map — three.js on the GPU, or the classic canvas
+   painter (see Map3D). A small switch above the zoom buttons, 3D only. */
+.engine-toggle {
+  position: absolute; right: 12px; bottom: 152px; z-index: 6;
+  width: 48px; height: 24px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--surface); color: var(--ink-soft); cursor: pointer; padding: 0;
+  font-size: 10px; font-weight: 700; letter-spacing: 0.03em; line-height: 1;
+  box-shadow: var(--shadow); touch-action: manipulation;
+  transition: right 0.25s ease;
+}
+.engine-toggle:hover { background: var(--hover); color: var(--ink); }
+.engine-toggle[aria-pressed="true"] { border-color: var(--green); color: var(--green-dark); }
+.side-open .engine-toggle { right: 332px; }
 .controls-card {
   position: absolute; top: 46px; right: 12px; z-index: 7;
   transition: right 0.25s ease;
@@ -1093,60 +1109,6 @@ html[data-mode='dark'] .store-status.live { color: #6cc180; }
   gap: 6px;
   padding-right: 2px;
 }
-
-/* ---------- Self-host tutorial (/self-host) ---------- */
-.tut { max-width: 800px; margin: 0 auto; }
-.tut-head { padding: 30px 0 6px; }
-.tut-head h1 { font-size: clamp(28px, 5vw, 40px); margin: 0 0 12px; letter-spacing: -0.03em; }
-.tut-head h1 em { color: var(--green); font-style: normal; }
-.tut-head p { color: var(--ink-soft); font-size: 16px; margin: 0; }
-
-.tut-paths { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin: 22px 0 8px; }
-.tut-path { display: flex; flex-direction: column; gap: 5px; padding: 16px; color: var(--ink); }
-.tut-path:hover { text-decoration: none; border-color: var(--green); transform: translateY(-2px); transition: transform 0.15s ease; }
-.tut-path b { font-size: 15px; }
-.tut-path span:last-child { color: var(--ink-soft); font-size: 13px; }
-.tut-path .num {
-  width: 26px; height: 26px; border-radius: 50%; background: var(--green-soft); color: var(--green-dark);
-  display: inline-flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px;
-}
-
-.tut section { margin-top: 34px; scroll-margin-top: 64px; }
-.tut section h2 { font-size: 21px; margin: 0 0 12px; letter-spacing: -0.02em; }
-.tut section h3 { font-size: 16px; margin: 22px 0 8px; }
-.tut section p { color: var(--ink-soft); margin: 10px 0; }
-.tut-steps { margin: 10px 0 18px; padding-left: 22px; display: grid; gap: 9px; }
-.tut-steps li { font-size: 13.5px; color: var(--ink-soft); line-height: 1.55; }
-.tut section p b, .tut-callout b { color: var(--ink); }
-.tut code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.88em;
-  background: var(--chip); border-radius: 6px; padding: 1.5px 6px; color: var(--ink);
-}
-
-.tut-callout {
-  border: 1px solid var(--line); border-left: 3px solid var(--green);
-  background: var(--surface); border-radius: 10px; padding: 11px 14px;
-  margin: 14px 0; font-size: 13.5px; color: var(--ink-soft);
-}
-.tut-callout ul { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; }
-.tut-callout.warn { border-left-color: var(--amber); }
-
-.tut-choose-title { margin: 24px 0 0; font-size: 15px; color: var(--ink-soft); }
-.tut-choose td:nth-child(2), .tut-choose th:nth-child(2) { white-space: nowrap; }
-.tut-table-wrap { overflow-x: auto; margin: 12px 0; }
-.tut-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
-.tut-table th {
-  text-align: left; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em;
-  color: var(--ink-soft); padding: 10px 12px 6px; border-bottom: 1px solid var(--line);
-}
-.tut-table td { padding: 8px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
-.tut-table tr:last-child td { border-bottom: none; }
-.tut-table td:first-child { white-space: nowrap; font-weight: 600; }
-
-.tut-foot { margin: 36px 0 10px; padding-top: 18px; border-top: 1px solid var(--line); color: var(--ink-soft); font-size: 13.5px; }
-
-/* main-branch self-host page: branch-link call-to-action inside path cards */
-.tut-branch-cta { color: var(--green); font-weight: 600; font-size: 13px; margin-top: 6px; }
 
 .page-head-actions { display: flex; gap: 8px; align-items: center; }
 
@@ -1672,7 +1634,7 @@ kbd {
     position: absolute; right: 8px; bottom: calc(40px + env(safe-area-inset-bottom, 0px)); z-index: 6;
     display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
   }
-  .viewer-map .pan-pad, .viewer-map .cam-toggle, .viewer-map .zoom-column { position: static; }
+  .viewer-map .pan-pad, .viewer-map .cam-toggle, .viewer-map .zoom-column, .viewer-map .engine-toggle { position: static; }
   .viewer-map .pan-pad { grid-template-columns: repeat(3, 44px); grid-auto-rows: 44px; box-shadow: var(--shadow); }
 
   /* the stack: whatever is showing, one above the other — clear of the control

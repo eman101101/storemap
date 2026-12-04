@@ -1,4 +1,4 @@
-/** Store ownership verification on the Worker (port of backend/src/lib/verify.js).
+/** Store ownership verification on the Worker.
  *
  *  The Worker has no `dns` module, so both the address check and the TXT
  *  lookup go through DNS-over-HTTPS (Cloudflare's own resolver, which the

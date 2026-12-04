@@ -1,26 +1,31 @@
 /**
- * PricingModal — the plans & photo-storage explainer. Opened from the
- * "Free w/ 1000 Photos" pill on the home page and from "Plan & storage" in
- * the account menu. Pay-as-you-go storage defaults to 200 MB packs; when
- * Stripe is configured on the server, "Pay with Stripe" opens Stripe Checkout
- * (rate anchored near Cloudflare R2 storage cost, floored at Stripe's $0.50
- * card minimum). Self-hosts without Stripe keys top up directly for free.
+ * PricingModal — the Photo plan. Every account comes with 200 MB of photo
+ * storage (about 1,000 product photos); the Photo plan is $2 a month for
+ * 10 GB, for as long as the subscription is active. Opened from the
+ * "Free w/ 1000 Photos" pill on the home page, from "Photo plan" in the
+ * account menu, and wherever the server refused a photo for lack of space
+ * (see usePlanModal in App.tsx).
  */
 import { useState } from 'react';
 import { Modal } from './ui';
 import { api } from '../api';
-import { useAuth } from '../App';
+import { useAuth, useLoginModal } from '../App';
 
-const PACK_MB = 200;
-const STRIPE_MIN_CENTS = 50;
+const MB = 1048576;
+const GB = 1024 * MB;
+/** The free allowance, for display before the server has said. */
+export const FREE_PHOTO_BYTES = 200 * MB;
 
-const mb = (bytes: number) => `${(bytes / 1048576).toLocaleString(undefined, { maximumFractionDigits: 1 })} MB`;
-const usd = (cents: number) => `$${(cents / 100).toFixed(2)}`;
-
-export function storagePriceCents(amountMb: number, centsPer200Mb = STRIPE_MIN_CENTS): number {
-  const rate = Math.max(1, Math.round(centsPer200Mb || STRIPE_MIN_CENTS));
-  return Math.max(STRIPE_MIN_CENTS, Math.round((amountMb / PACK_MB) * rate));
+/** "96 KB", "12.5 MB", "10 GB" — the unit switches at 1 GB. */
+export function photoSize(bytes: number): string {
+  if (bytes >= GB) return `${Number((bytes / GB).toFixed(1))} GB`;
+  if (bytes >= MB) return `${Number((bytes / MB).toFixed(1))} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
+
+const day = (iso: string) =>
+  iso ? new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }) : '';
+const usd = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 
 export default function PricingModal({
   onClose,
@@ -32,36 +37,64 @@ export default function PricingModal({
   initialError?: string;
 }) {
   const { user, providers, refresh } = useAuth();
-  const [amount, setAmount] = useState(PACK_MB);
-  const [busy, setBusy] = useState(false);
+  const { openLogin } = useLoginModal();
+  const [busy, setBusy] = useState<'' | 'subscribe' | 'cancel' | 'resume'>('');
   const [notice, setNotice] = useState(initialNotice || '');
   const [error, setError] = useState(initialError || '');
 
-  const stripeOn = Boolean(providers.stripe);
-  const ratePer200 = providers.stripeCentsPer200Mb ?? STRIPE_MIN_CENTS;
-  const priceCents = storagePriceCents(Math.max(10, amount || PACK_MB), ratePer200);
+  const plan = user?.photo_plan;
+  // what the server says is on sale; an account already on the plan knows its own terms
+  const gb = providers.photoPlan?.gb ?? plan?.gb ?? 10;
+  const priceCents = providers.photoPlan?.priceCents ?? plan?.price_cents ?? 200;
+  const forSale = Boolean(providers.photoPlan?.available);
 
-  const fillUp = async () => {
-    setBusy(true);
+  const subscribe = async () => {
+    setBusy('subscribe');
     setError('');
     setNotice('');
     try {
-      const res = await api.addStorage(amount, window.location.pathname);
-      if (res.checkout && res.url) {
-        window.location.assign(res.url);
-        return;
-      }
-      await refresh();
-      setNotice(`Added ${amount} MB of photo storage.`);
+      // Stripe sends the browser straight back to where it was; App.tsx
+      // confirms the Checkout Session from the return URL
+      const { url } = await api.planCheckout(window.location.pathname);
+      window.location.assign(url);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not add storage');
+      setError(e instanceof Error ? e.message : 'Could not start the checkout');
+      setBusy('');
+    }
+  };
+
+  const cancel = async () => {
+    setBusy('cancel');
+    setError('');
+    setNotice('');
+    try {
+      const { photo_plan } = await api.planCancel();
+      await refresh();
+      setNotice(`The Photo plan will end on ${day(photo_plan.cancel_at)}. Your ${gb} GB stay until then.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not cancel the plan');
     } finally {
-      setBusy(false);
+      setBusy('');
+    }
+  };
+
+  const resume = async () => {
+    setBusy('resume');
+    setError('');
+    setNotice('');
+    try {
+      const { photo_plan } = await api.planResume();
+      await refresh();
+      setNotice(`The Photo plan will renew on ${day(photo_plan.renews_at)}.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not resume the plan');
+    } finally {
+      setBusy('');
     }
   };
 
   const used = user?.photo_bytes_used ?? 0;
-  const quota = user?.photo_bytes_quota ?? 209715200;
+  const quota = user?.photo_bytes_quota ?? (plan?.active ? gb * GB : FREE_PHOTO_BYTES);
   const pct = Math.min(100, Math.round((used / quota) * 100));
 
   return (
@@ -75,56 +108,80 @@ export default function PricingModal({
             </span>
           </div>
           <p style={{ fontSize: 13, margin: '6px 0 0' }}>
-            Create maps with up to 1,000 product photos per account — free.
+            Every account comes with {photoSize(FREE_PHOTO_BYTES)} of photo storage — about 1,000 product photos.
           </p>
         </div>
 
         <div className="card" style={{ margin: 0 }}>
           <div className="row-between">
-            <h3 style={{ margin: 0 }}>Pay as you go</h3>
-            <span className="badge">
-              {stripeOn ? `${usd(ratePer200)} / ${PACK_MB} MB` : 'per 200 MB'}
-            </span>
+            <h3 style={{ margin: 0 }}>Photo plan</h3>
+            <span className="badge">{usd(priceCents)} / month</span>
           </div>
           <p style={{ fontSize: 13, margin: '6px 0 8px' }}>
-            Top up your photo storage in {PACK_MB} MB packs (~1,000 photos per pack).
-            {stripeOn
-              ? ` Priced near Cloudflare R2 storage cost (${usd(ratePer200)} per ${PACK_MB} MB, Stripe $0.50 minimum checkout).`
-              : ' Charged by the megabytes stored.'}
+            {gb} GB of photo storage — {Math.round((gb * GB) / FREE_PHOTO_BYTES)}× the free allowance —
+            for as long as you're subscribed. Cancel any time: the plan runs to the end of the month you've paid
+            for, then the account goes back to {photoSize(FREE_PHOTO_BYTES)}. Nothing is deleted.
           </p>
           {user && (
             <>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-                <input
-                  className="input"
-                  type="number"
-                  min={10}
-                  max={10240}
-                  step={PACK_MB}
-                  value={amount}
-                  onChange={(e) => setAmount(Number(e.target.value))}
-                  aria-label="Storage amount in megabytes"
-                  style={{ width: 120 }}
-                />
-                <span className="muted" style={{ fontSize: 13 }}>MB</span>
-                <button type="button" className="btn primary" disabled={busy} onClick={fillUp}>
-                  {busy
-                    ? (stripeOn ? 'Opening Stripe…' : 'Adding…')
-                    : (stripeOn ? `Pay ${usd(priceCents)} with Stripe` : 'Fill up')}
-                </button>
-              </div>
-              <div style={{ marginTop: 10, height: 6, background: 'var(--line)', borderRadius: 999, overflow: 'hidden' }}>
+              <div style={{ height: 6, background: 'var(--line)', borderRadius: 999, overflow: 'hidden' }}>
                 <div style={{ width: `${pct}%`, height: '100%', background: 'var(--green)' }} />
               </div>
               <p className="muted" style={{ fontSize: 12.5, margin: '6px 0 0' }}>
-                {mb(used)} of {mb(quota)} used ({pct}%).
+                {photoSize(used)} of {photoSize(quota)} used ({pct}%).
               </p>
             </>
           )}
+
           {!user && (
-            <p className="muted" style={{ fontSize: 12.5, margin: '4px 0 0' }}>
-              Sign in to top up.
+            <button
+              type="button"
+              className="btn primary"
+              style={{ marginTop: 10 }}
+              onClick={() => {
+                onClose();
+                openLogin(window.location.pathname);
+              }}
+            >
+              Sign in to subscribe
+            </button>
+          )}
+          {user && !plan?.active && forSale && (
+            <button type="button" className="btn primary" style={{ marginTop: 10 }} disabled={busy !== ''} onClick={subscribe}>
+              {busy === 'subscribe' ? 'Opening Stripe…' : `Subscribe · ${usd(priceCents)} / month`}
+            </button>
+          )}
+          {user && !plan?.active && !forSale && (
+            <p className="muted" style={{ fontSize: 12.5, margin: '10px 0 0' }}>
+              The Photo plan isn't on sale on this instance.
             </p>
+          )}
+          {user && plan?.active && (
+            <div style={{ marginTop: 10, display: 'grid', gap: 8 }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                <span className="badge" style={{ borderColor: 'var(--green)', color: 'var(--green)' }}>Active</span>
+                <span style={{ fontSize: 13 }}>
+                  {plan.cancel_at ? <>Ends on {day(plan.cancel_at)}</> : <>Renews on {day(plan.renews_at)}</>}
+                </span>
+                {plan.cancel_at && forSale && (
+                  <button type="button" className="btn sm" disabled={busy !== ''} onClick={resume}>
+                    {busy === 'resume' ? 'Resuming…' : 'Resume the plan'}
+                  </button>
+                )}
+              </div>
+              <p className="muted" style={{ fontSize: 12.5, margin: 0 }}>
+                {plan.cancel_at
+                  ? `Your ${gb} GB stay until the plan ends, then the account goes back to ${photoSize(FREE_PHOTO_BYTES)}.`
+                  : 'Cancelling keeps the storage until the month paid for runs out.'}
+              </p>
+              {!plan.cancel_at && forSale && (
+                <div>
+                  <button type="button" className="btn ghost" disabled={busy !== ''} onClick={cancel}>
+                    {busy === 'cancel' ? 'Cancelling…' : 'Cancel plan'}
+                  </button>
+                </div>
+              )}
+            </div>
           )}
         </div>
       </div>

@@ -1,4 +1,4 @@
-/** Stock tracking core (port of backend/src/lib/stock.js) on D1. */
+/** Stock tracking core) on D1. */
 import type { Env } from './config';
 import { all, first, run, stmt } from './db';
 import { newId, sha256Hex, randomToken } from './util';

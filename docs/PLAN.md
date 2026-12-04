@@ -1,5 +1,16 @@
 # StoreMap — In-Store Product Mapping Web App
 
+> **Historical document — note added 2026-12-04.** This plan describes StoreMap
+> as it was when it was written, when the project had **two engines**: a
+> Node.js/Express server and a Cloudflare Worker that mirrored it. The Node
+> server, its Docker deployment and with them the second engine have since been
+> removed; the Worker is the only engine. The current architecture — one
+> engine, the Photo plan, one row per sign-in, the two 3D engines — is
+> documented in [ARCHITECTURE.md](ARCHITECTURE.md) (system, data model, data
+> flow) and [CODE_REFERENCE.md](CODE_REFERENCE.md) (function by function), and
+> the deploy runbook is [DEPLOY-CLOUDFLARE.md](DEPLOY-CLOUDFLARE.md). Read
+> what follows as the record of a plan, not as a description of the code.
+
 > **Deep dive:** for implementation-level detail (camera math, clipping, painter's
 > algorithm, wayfinder internals, API shapes, seed layout), read
 > [ARCHITECTURE.md](ARCHITECTURE.md). For hosting at scale (100K maps, backups,
@@ -197,7 +208,9 @@ Layered interaction model on one SVG:
 
 ## 8. Testing & acceptance
 
-- `backend/test/api.test.mjs` (Node built-in test runner, in-memory DB):
+- backend/test/api.test.mjs — the Node server's API test at the time (Node
+  built-in test runner, in-memory DB), removed with it; the Worker's
+  equivalent is `worker/test/integration/worker.test.ts`:
   auth/session, ownership enforcement, store/floor/element/product CRUD, bulk element save,
   public endpoints not leaking non-public stores, search correctness.
 - `npm run build` must produce a clean frontend bundle; `npm run smoke` boots the real
@@ -206,8 +219,9 @@ Layered interaction model on one SVG:
 
 ## 9. Deployment
 
-- `Dockerfile` (multi-stage: build SPA → run Node service) + `docker-compose.yml`
-  (volume for SQLite DB + uploads, env passthrough).
+- Dockerfile (multi-stage: build SPA → run Node service) + docker-compose.yml
+  (volume for SQLite DB + uploads, env passthrough) — both removed with the
+  Node server; the Worker deploys from `wrangler.jsonc`.
 - `.env.example` documents every variable. `README.md` has step-by-step Google/Apple
   OAuth setup (console links, redirect URIs, Apple key creation) and deploy instructions
   for any Node host / container platform. TLS terminates at the platform; secure-cookie

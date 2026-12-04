@@ -83,14 +83,7 @@ export class LocalSession implements EditorApi {
     this.sandboxId = init.store.id ?? uid();
     this.sourceUpdatedAt = init.sourceUpdatedAt ?? null;
     this.storageKey = storageKey;
-    this.store = {
-      ...init.store,
-      id: this.sandboxId,
-      owner_id: 'sandbox',
-      is_public: false,
-      // the sandbox unlocks product photos — "uploads" become data URLs
-      entitlements: { productImages: true },
-    } as Store;
+    this.store = { ...init.store, id: this.sandboxId, owner_id: 'sandbox', is_public: false } as Store;
     this.floors = init.floors;
     this.categories = init.categories;
     this.products = init.products;
@@ -538,7 +531,7 @@ export class LocalSession implements EditorApi {
     });
     this.store = {
       ...this.store, ...(bundle.store ?? {}), id: this.sandboxId, owner_id: 'sandbox',
-      is_public: false, entitlements: { productImages: true },
+      is_public: false,
     } as Store;
     this.floors = floors;
     this.categories = categories;

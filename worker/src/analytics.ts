@@ -1,4 +1,4 @@
-/** Search analytics on D1 (port of backend/src/lib/analytics.js). */
+/** Search analytics on D1. */
 import type { Env } from './config';
 import { all, run } from './db';
 import { newId } from './util';

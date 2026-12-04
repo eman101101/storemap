@@ -1,6 +1,6 @@
 /**
  * The bulk of the example stores' catalogues, generated — shared by the Node
- * seeder (backend/scripts/demo-specs.mjs) and the Worker's (worker/src/seed.ts),
+ * seeder (worker/scripts/demo-specs.mjs) and the Worker's (worker/src/seed.ts),
  * so both engines hold the very same catalogue.
  *
  * The example stores carry realistic big-box assortments — Walmart 120,000

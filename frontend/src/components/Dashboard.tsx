@@ -4,8 +4,8 @@ import QRCode from 'qrcode';
 import { STORE_KINDS, type StoreKind, vocabFor } from '../lib/vocab';
 import { buildingTemplate } from '../lib/buildingTemplates';
 import { elementToRow } from '../types';
-import { api } from '../api';
-import { useAuth } from '../App';
+import { api, ApiError } from '../api';
+import { useAuth, usePlanModal } from '../App';
 import { Modal, Field, copyToClipboard } from './ui';
 import { TeamModal } from './Team';
 import type { StoreSummary } from '../types';
@@ -15,6 +15,7 @@ const ACCENTS = ['#2f6f3e', '#3b6fd4', '#c47f17', '#7c3aed', '#b0413e', '#2f8a7d
 
 export default function Dashboard() {
   const { user, loading } = useAuth();
+  const { openPlan } = usePlanModal();
   const navigate = useNavigate();
   const [stores, setStores] = useState<StoreSummary[] | null>(null);
   const [creating, setCreating] = useState(false);
@@ -44,6 +45,8 @@ export default function Dashboard() {
       navigate(`/dashboard/stores/${store.id}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Import failed');
+      // a 402 is the bundle needing more photo storage than the account has left
+      if (e instanceof ApiError && e.status === 402) openPlan(e.message);
       load();
     } finally {
       setImporting(false);

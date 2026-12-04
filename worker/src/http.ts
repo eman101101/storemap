@@ -1,4 +1,4 @@
-/** HTTP helpers ported from backend/src/lib/http.js (Hono-flavoured). */
+/** HTTP helpers (Hono-flavoured). */
 import type { Context } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 

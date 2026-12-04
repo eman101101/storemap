@@ -1,4 +1,4 @@
-/** Shopify webhooks: POST /api/webhooks/shopify (port of backend/src/routes/webhooks.js).
+/** Shopify webhooks: POST /api/webhooks/shopify.
  *  Authenticated by HMAC over the RAW body — Hono's arrayBuffer() is the
  *  untouched bytes; parsing first would re-serialise and break the signature. */
 import { Hono } from 'hono';

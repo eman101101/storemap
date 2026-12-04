@@ -1,81 +1,222 @@
-import { describe, it, expect } from 'vitest';
 // @ts-expect-error — Node's crypto types are not in the worker's tsconfig; tests run under Node
 import { createHmac } from 'node:crypto';
+import { describe, it, expect, vi } from 'vitest';
 import {
-  storagePriceCents, safeReturnPath, verifyStripeSignature, createStorageCheckout,
-  creditStorageSession, handleStripeWebhookEvent, MB_BYTES,
+  safeReturnPath, verifyStripeSignature, verifyPlanPrice, createPlanCheckout,
+  confirmPlanCheckout, setPlanCancellation, handleStripeWebhookEvent,
 } from '../src/stripe';
-import { makeConfig, type Env } from '../src/config';
+import { migrate } from '../src/migrate';
+import { PHOTO_PLAN } from '../src/config';
+import { FREE_PHOTO_BYTES, PLAN_PHOTO_BYTES } from '../src/photos';
 import { utf8 } from '../src/util';
+import { sqliteEnv, insertUser } from './helpers/d1';
 
 const sign = (body: string, secret: string, ts = 1_700_000_000) =>
   `t=${ts},v1=${createHmac('sha256', secret).update(`${ts}.${body}`, 'utf8').digest('hex')}`;
 
-/** Minimal in-memory fake D1 supporting users + webhook_events for creditStorageSession tests. */
-function fakeEnv(quotaStart = 200 * MB_BYTES) {
-  const users = new Map<string, { id: string; photo_bytes_used: number; photo_bytes_quota: number }>([
-    ['u1', { id: 'u1', photo_bytes_used: 0, photo_bytes_quota: quotaStart }],
-  ]);
-  const events = new Set<string>();
-  const DB = {
-    prepare(sql: string) {
-      return {
-        bind(...params: any[]) {
-          return {
-            async first() {
-              if (sql.includes('FROM users')) {
-                const u = users.get(String(params[0]));
-                return u ? { ...u } : null;
-              }
-              return null;
-            },
-            async run() {
-              if (sql.includes('INSERT OR IGNORE INTO webhook_events')) {
-                const id = String(params[0]);
-                if (events.has(id)) return { meta: { changes: 0 } };
-                events.add(id);
-                return { meta: { changes: 1 } };
-              }
-              if (sql.includes('UPDATE users SET photo_bytes_quota')) {
-                const [added, id] = params;
-                const u = users.get(String(id));
-                if (u) u.photo_bytes_quota += Number(added);
-                return { meta: { changes: u ? 1 : 0 } };
-              }
-              return { meta: { changes: 0 } };
-            },
-          };
-        },
-      };
-    },
-  };
-  return {
-    env: {
-      DB,
-      STRIPE_SECRET_KEY: 'sk_test_worker',
-      STRIPE_WEBHOOK_SECRET: 'whsec_worker',
-    } as unknown as Env,
-    users,
-  };
+const STRIPE = { STRIPE_SECRET_KEY: 'sk_test_worker', STRIPE_PHOTO_PRICE_ID: 'price_photo', STRIPE_WEBHOOK_SECRET: 'whsec_worker', STRIPE_API_BASE: 'http://stripe.test/v1' };
+const PRICE = { id: 'price_photo', object: 'price', active: true, unit_amount: 200, currency: 'usd', recurring: { interval: 'month' } };
+const MONTH = 30 * 86400;
+const T0 = 1_760_000_000; // a fixed "now" for period dates
+
+/** Stripe's API, stubbed: every call is recorded, each path answers from `routes`. */
+function stripeStub(routes: Record<string, unknown>) {
+  const calls: { path: string; method: string; body: URLSearchParams | null }[] = [];
+  const fetchImpl = (async (input: unknown, init?: { method?: string; body?: string }) => {
+    const path = new URL(String(input)).pathname.replace('/v1', '');
+    const method = init?.method || 'GET';
+    calls.push({ path, method, body: init?.body ? new URLSearchParams(init.body) : null });
+    if (!(path in routes)) return new Response(JSON.stringify({ error: { message: `no stub for ${method} ${path}` } }), { status: 500 });
+    return new Response(JSON.stringify(routes[path]), { status: 200 });
+  }) as unknown as typeof fetch;
+  return { calls, fetchImpl };
 }
 
-describe('Stripe pay-as-you-go (Worker)', () => {
-  it('computes 50¢ per 200 MB by default and enforces Stripe $0.50 floor', () => {
-    expect(storagePriceCents(200, 50)).toBe(50);
-    expect(storagePriceCents(400, 50)).toBe(100);
-    expect(storagePriceCents(50, 50)).toBe(50);
-    expect(storagePriceCents(200, 5)).toBe(50);
-    expect(storagePriceCents(4000, 5)).toBe(100);
+async function fresh(vars: Record<string, string> = {}) {
+  const { env, close } = sqliteEnv({ ...STRIPE, ...vars });
+  await migrate(env);
+  await insertUser(env, 'u1', 'owner@example.com');
+  await insertUser(env, 'u2', 'other@example.com');
+  const user = async (id = 'u1') => (await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(id).first()) as Record<string, any>;
+  return { env, close, user };
+}
+
+describe('the Photo plan — the Price it is sold by', () => {
+  it('must be the plan the site advertises, and is read from Stripe once', async () => {
+    vi.resetModules();
+    const stripe = await import('../src/stripe');
+    const { env } = sqliteEnv(STRIPE);
+    const good = stripeStub({ '/prices/price_photo': PRICE });
+    await stripe.verifyPlanPrice(env, good.fetchImpl);
+    await stripe.verifyPlanPrice(env, good.fetchImpl);
+    expect(good.calls).toHaveLength(1);
+
+    // a wrong Price refuses checkout — and the next attempt reads the Price again
+    vi.resetModules();
+    const again = await import('../src/stripe');
+    const bad = stripeStub({ '/prices/price_photo': { ...PRICE, unit_amount: 2000 } });
+    await expect(again.verifyPlanPrice(env, bad.fetchImpl)).rejects.toThrow(/not the plan's price/);
+    const fixed = stripeStub({ '/prices/price_photo': PRICE });
+    await again.verifyPlanPrice(env, fixed.fetchImpl);
+    expect(bad.calls).toHaveLength(1);
+    expect(fixed.calls).toHaveLength(1);
+  });
+});
+
+describe('the Photo plan — checkout', () => {
+  it('is a subscription on the plan\'s Price, for the account that asked', async () => {
+    const { env, close } = await fresh();
+    const stub = stripeStub({ '/prices/price_photo': PRICE, '/checkout/sessions': { id: 'cs_test_abc123def456', url: 'https://checkout.stripe.com/pay/cs_test_abc123def456' } });
+    const res = await createPlanCheckout(env, 'https://item.place', {
+      user: { id: 'u1', email: 'owner@example.com' }, returnPath: '//evil.example', fetchImpl: stub.fetchImpl,
+    });
+    expect(res.url).toBe('https://checkout.stripe.com/pay/cs_test_abc123def456');
+    const body = stub.calls[1].body!;
+    expect(stub.calls[1].method).toBe('POST');
+    expect(body.get('mode')).toBe('subscription');
+    expect(body.get('line_items[0][price]')).toBe('price_photo');
+    expect(body.get('line_items[0][quantity]')).toBe('1');
+    expect(body.get('client_reference_id')).toBe('u1');
+    expect(body.get('customer_email')).toBe('owner@example.com');
+    expect(body.get('customer')).toBeNull();
+    expect(body.get('subscription_data[metadata][user_id]')).toBe('u1');
+    // an outside return path lands on the dashboard, never on another site
+    expect(body.get('success_url')).toBe('https://item.place/dashboard?plan=success&session_id={CHECKOUT_SESSION_ID}');
+    expect(body.get('cancel_url')).toBe('https://item.place/dashboard?plan=cancel');
+    close();
   });
 
-  it('sanitizes return paths against open redirects', () => {
-    expect(safeReturnPath('/dashboard?a=1')).toBe('/dashboard');
-    expect(safeReturnPath('//evil.com')).toBe('/dashboard');
-    expect(safeReturnPath('https://evil.com')).toBe('/dashboard');
+  it('never starts when the Price is wrong, and reuses a returning customer', async () => {
+    const { env, close } = await fresh();
+    vi.resetModules();
+    const stripe = await import('../src/stripe');
+    const wrong = stripeStub({ '/prices/price_photo': { ...PRICE, recurring: { interval: 'year' } }, '/checkout/sessions': {} });
+    await expect(stripe.createPlanCheckout(env, 'https://item.place', { user: { id: 'u1' }, fetchImpl: wrong.fetchImpl })).rejects.toThrow(/billed every month/);
+    expect(wrong.calls.map((c) => c.path)).toEqual(['/prices/price_photo']); // no checkout was attempted
+
+    // the Price is read again after a failure, so a fix takes effect at once
+    const returning = stripeStub({
+      '/prices/price_photo': PRICE,
+      '/checkout/sessions': { id: 'cs_test_abc123def456', url: 'https://checkout.stripe.com/pay/cs_test_abc123def456' },
+    });
+    await stripe.createPlanCheckout(env, 'https://item.place', {
+      user: { id: 'u1', email: 'owner@example.com', stripe_customer_id: 'cus_1' }, fetchImpl: returning.fetchImpl,
+    });
+    expect(returning.calls.map((c) => c.path)).toEqual(['/prices/price_photo', '/checkout/sessions']);
+    expect(returning.calls[1].body!.get('customer')).toBe('cus_1');
+    expect(returning.calls[1].body!.get('customer_email')).toBeNull();
+    close();
+  });
+});
+
+describe('the Photo plan — confirm, cancel, resume', () => {
+  const session = { id: 'cs_test_abc123def456', mode: 'subscription', payment_status: 'paid', customer: 'cus_1', subscription: 'sub_test_xyz789abc01', metadata: { user_id: 'u1' } };
+  const subscription = { id: 'sub_test_xyz789abc01', status: 'active', current_period_end: T0 + MONTH, cancel_at: null };
+  const routes = { '/checkout/sessions/cs_test_abc123def456': session, '/subscriptions/sub_test_xyz789abc01': subscription };
+
+  it('confirm turns the plan on: 10 GB of storage, paid through the period', async () => {
+    const { env, close, user } = await fresh();
+    const before = await user();
+    expect(before.photo_bytes_quota).toBe(FREE_PHOTO_BYTES);
+    const stub = stripeStub(routes);
+    const plan = await confirmPlanCheckout(env, 'u1', 'cs_test_abc123def456', stub.fetchImpl);
+    const after = await user();
+    expect(plan).toMatchObject({ active: true, gb: PHOTO_PLAN.gb, price_cents: 200 });
+    expect(after.photo_plan_active).toBe(1);
+    expect(after.photo_bytes_quota).toBe(PLAN_PHOTO_BYTES);
+    expect(after.photo_bytes_used).toBe(0); // the plan adds room; it does not use any
+    expect(after.stripe_customer_id).toBe('cus_1');
+    expect(after.stripe_subscription_id).toBe('sub_test_xyz789abc01');
+    expect(after.photo_plan_renews_at).toBe(new Date((T0 + MONTH) * 1000).toISOString());
+    // calling it again (a refreshed return page) changes nothing
+    await confirmPlanCheckout(env, 'u1', 'cs_test_abc123def456', stub.fetchImpl);
+    expect(await user()).toEqual(after);
+    close();
   });
 
+  it("refuses another account's session, and an unpaid one", async () => {
+    const { env, close, user } = await fresh();
+    const stub = stripeStub(routes);
+    await expect(confirmPlanCheckout(env, 'u2', 'cs_test_abc123def456', stub.fetchImpl)).rejects.toThrow(/another account/);
+    await expect(confirmPlanCheckout(env, 'u1', 'cs_nope_abc123def45', stub.fetchImpl)).rejects.toThrow();
+    const unpaid = stripeStub({ '/checkout/sessions/cs_test_abc123def456': { ...session, payment_status: 'unpaid' } });
+    await expect(confirmPlanCheckout(env, 'u1', 'cs_test_abc123def456', unpaid.fetchImpl)).rejects.toThrow(/not completed/);
+    expect((await user()).photo_plan_active).toBe(0);
+    close();
+  });
+
+  it('cancel runs to the date paid for and can be taken back', async () => {
+    const { env, close, user } = await fresh();
+    await confirmPlanCheckout(env, 'u1', 'cs_test_abc123def456', stripeStub(routes).fetchImpl);
+    const stub = stripeStub({ '/subscriptions/sub_test_xyz789abc01': { ...subscription, cancel_at: T0 + MONTH } });
+    const cancelled = await setPlanCancellation(env, (await user()) as never, true, stub.fetchImpl);
+    expect(stub.calls[0].method).toBe('POST');
+    expect(stub.calls[0].body!.get('cancel_at_period_end')).toBe('true');
+    expect(cancelled).toMatchObject({ active: true, cancel_at: new Date((T0 + MONTH) * 1000).toISOString() });
+    const resumed = await setPlanCancellation(env, (await user()) as never, false, stripeStub({ '/subscriptions/sub_test_xyz789abc01': subscription }).fetchImpl);
+    expect(resumed).toMatchObject({ active: true, cancel_at: '' });
+    // still on the plan either way
+    expect((await user()).photo_bytes_quota).toBe(PLAN_PHOTO_BYTES);
+    close();
+  });
+});
+
+describe('the Photo plan — webhooks keep the account in step with Stripe', () => {
+  it('invoice.paid starts the plan and moves its end date on every renewal; a replay changes nothing', async () => {
+    const { env, close, user } = await fresh();
+    const invoice = (periodEnd: number) => ({
+      type: 'invoice.paid',
+      data: { object: { customer: 'cus_9', subscription: 'sub_9', period_end: periodEnd, parent: { subscription_details: { parent: 'sub_9', metadata: { user_id: 'u1' } } } } },
+    });
+    expect(await handleStripeWebhookEvent(env, invoice(T0 + MONTH))).toMatchObject({ handled: true, userId: 'u1' });
+    const first = await user();
+    expect(first).toMatchObject({ photo_plan_active: 1, stripe_customer_id: 'cus_9', stripe_subscription_id: 'sub_9', photo_bytes_quota: PLAN_PHOTO_BYTES });
+    expect(first.photo_plan_renews_at).toBe(new Date((T0 + MONTH) * 1000).toISOString());
+
+    await handleStripeWebhookEvent(env, invoice(T0 + 2 * MONTH)); // the renewal
+    expect((await user()).photo_plan_renews_at).toBe(new Date((T0 + 2 * MONTH) * 1000).toISOString());
+    const renewed = await user();
+    await handleStripeWebhookEvent(env, invoice(T0 + MONTH)); // an old event delivered again
+    expect(await user()).toEqual(renewed);
+    close();
+  });
+
+  it('a subscription that ends takes the extra storage back but touches nothing stored', async () => {
+    const { env, close, user } = await fresh();
+    await handleStripeWebhookEvent(env, {
+      type: 'customer.subscription.created',
+      data: { object: { id: 'sub_9', customer: 'cus_9', status: 'active', current_period_end: T0 + MONTH, metadata: { user_id: 'u1' } } },
+    });
+    await env.DB.prepare('UPDATE users SET photo_bytes_used = 500 * 1048576 WHERE id = ?').bind('u1').run();
+    // past_due keeps the plan on: Stripe is still retrying the payment
+    await handleStripeWebhookEvent(env, {
+      type: 'customer.subscription.updated',
+      data: { object: { id: 'sub_9', customer: 'cus_9', status: 'past_due', current_period_end: T0 + MONTH } },
+    });
+    expect((await user()).photo_plan_active).toBe(1);
+
+    await handleStripeWebhookEvent(env, { type: 'customer.subscription.deleted', data: { object: { id: 'sub_9', customer: 'cus_9' } } });
+    expect(await user()).toMatchObject({ photo_plan_active: 0, photo_bytes_quota: FREE_PHOTO_BYTES, stripe_subscription_id: '', photo_plan_renews_at: '' });
+    expect((await user()).photo_bytes_used).toBe(500 * 1048576); // what was uploaded is still there
+    expect((await user()).stripe_customer_id).toBe('cus_9'); // kept, so a return reuses it
+    close();
+  });
+
+  it('ignores what it does not know, and says so for a subscription of nobody', async () => {
+    const { env, close } = await fresh();
+    expect(await handleStripeWebhookEvent(env, { type: 'charge.succeeded', data: { object: {} } })).toEqual({ handled: false, ignored: 'charge.succeeded' });
+    const orphan = await handleStripeWebhookEvent(env, {
+      type: 'invoice.paid',
+      data: { object: { customer: 'cus_nobody', subscription: 'sub_nobody', period_end: T0 } },
+    });
+    expect(orphan).toMatchObject({ handled: false, reason: 'unknown_subscription' });
+    close();
+  });
+});
+
+describe('Stripe webhook signatures', () => {
   it('verifies Stripe-Signature HMAC-SHA256 with replay window and secret rotation', async () => {
-    const body = '{"id":"evt_1","type":"checkout.session.completed"}';
+    const body = '{"id":"evt_1","type":"invoice.paid"}';
     const now = 1_700_000_000;
     const header = sign(body, 'whsec_worker', now);
     expect(await verifyStripeSignature(utf8(body), header, 'whsec_worker', now)).toBe(true);
@@ -85,46 +226,9 @@ describe('Stripe pay-as-you-go (Worker)', () => {
     expect(await verifyStripeSignature(utf8(body), header, 'whsec_worker', now + 400)).toBe(false);
   });
 
-  it('builds a valid Stripe Checkout form body for 200 MB at $0.50', async () => {
-    const { env } = fakeEnv();
-    const cfg = makeConfig(env, 'https://item.place');
-    let capturedBody = '';
-    const res = await createStorageCheckout(env, cfg, {
-      user: { id: 'u1', email: 'a@b.com' },
-      mb: 200,
-      returnPath: '/dashboard',
-      fetchImpl: (async (_url: any, init: any) => {
-        capturedBody = String(init?.body || '');
-        return new Response(JSON.stringify({ id: 'cs_test_w1', url: 'https://checkout.stripe.com/pay/cs_test_w1' }), { status: 200 });
-      }) as unknown as typeof fetch,
-    });
-    expect(res).toEqual({ id: 'cs_test_w1', url: 'https://checkout.stripe.com/pay/cs_test_w1', amount_cents: 50 });
-    const params = new URLSearchParams(capturedBody);
-    expect(params.get('line_items[0][price_data][unit_amount]')).toBe('50');
-    expect(params.get('metadata[mb]')).toBe('200');
-    expect(params.get('metadata[user_id]')).toBe('u1');
-    expect(params.get('success_url')).toBe('https://item.place/dashboard?storage=success&session_id={CHECKOUT_SESSION_ID}');
-  });
-
-  it('credits a paid session exactly once across webhook + confirm', async () => {
-    const { env, users } = fakeEnv(200 * MB_BYTES);
-    const session = {
-      id: 'cs_test_idem',
-      payment_status: 'paid',
-      metadata: { kind: 'photo_storage', user_id: 'u1', mb: '200' },
-    };
-    const r1 = await handleStripeWebhookEvent(env, { type: 'checkout.session.completed', data: { object: session } });
-    expect(r1.credited).toBe(true);
-    expect(users.get('u1')!.photo_bytes_quota).toBe(400 * MB_BYTES);
-
-    const r2 = await creditStorageSession(env, session);
-    expect(r2.alreadyCredited).toBe(true);
-    expect(r2.added).toBe(0);
-    expect(users.get('u1')!.photo_bytes_quota).toBe(400 * MB_BYTES);
-
-    // unpaid session never credits
-    const r3 = await creditStorageSession(env, { ...session, id: 'cs_test_unpaid', payment_status: 'unpaid' });
-    expect(r3.credited).toBe(false);
-    expect(r3.reason).toBe('unpaid');
+  it('sanitizes return paths against open redirects', () => {
+    expect(safeReturnPath('/dashboard?a=1')).toBe('/dashboard');
+    expect(safeReturnPath('//evil.com')).toBe('/dashboard');
+    expect(safeReturnPath('https://evil.com')).toBe('/dashboard');
   });
 });

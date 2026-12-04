@@ -1,4 +1,4 @@
-/** Store organization routes (mirror of backend/src/routes/members.js). */
+/** Store organization routes. */
 import { Hono } from 'hono';
 import type { AppEnv, Env } from '../config';
 import { first, run } from '../db';

@@ -26,7 +26,6 @@ describe('LocalSession (no-account sandbox)', () => {
     expect(full.floors).toHaveLength(1);
     expect(full.elements).toEqual([]);
     expect(full.store.is_public).toBe(false);
-    expect(full.store.entitlements?.productImages).toBe(true); // photos work as data URLs
   });
 
   it('fromPublic() copies a live store and detaches it from the original', async () => {

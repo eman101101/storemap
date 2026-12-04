@@ -5,9 +5,9 @@
  */
 import { Hono, type Context } from 'hono';
 import type { Env, AppEnv } from './config';
-import { makeConfig, providersConfigured } from './config';
+import { makeConfig } from './config';
 import { bootstrap } from './migrate';
-import { attachUser } from './session';
+import { attachUser, pruneSessions } from './session';
 import { json } from './http';
 import { serveImage } from './storage';
 import { serveMedia } from './media';
@@ -48,10 +48,10 @@ function keepAlive(c: Context<AppEnvFull>, pending: Promise<unknown>): void {
 app.use('*', async (c, next) => {
   const origin = new URL(c.req.url).origin;
   const cfg = makeConfig(c.env, origin);
-  // First boot on a fresh isolate: migrations + generated session secret + demo maps.
+  // First boot on a fresh isolate: migrations + session secret + example stores.
   // The request that starts the bootstrap keeps it alive: a promise dies with
   // the request that created it (see bootstrap()).
-  cfg.sessionSecret = await bootstrap(c.env, cfg.selfHosted, (pending) => keepAlive(c, pending));
+  cfg.sessionSecret = await bootstrap(c.env, cfg.seedDemo, (pending) => keepAlive(c, pending));
   c.set('config', cfg);
   await next();
 });
@@ -121,12 +121,10 @@ app.get('/sitemap.xml', (c) => sitemap(c));
 app.get('/robots.txt', (c) => robots(c));
 app.get('/s/*', (c) => serveSpa(c));
 
-/* ---- Login provider availability for the SPA shell (cheap, cached per isolate) ---- */
-app.get('/api/boot/providers', (c) => json(c, 200, providersConfigured(c.get('config'))));
-
-/** Hourly: re-sync every store connected to Shopify. One store failing
- *  must not stop the others; each failure lands on that store's row. */
-async function syncAllConnected(env: Env): Promise<void> {
+/** Hourly: re-sync every store connected to Shopify (one store failing must
+ *  not stop the others — each failure lands on that store's row), and drop
+ *  sign-in sessions that have expired. */
+async function hourlyJobs(env: Env): Promise<void> {
   const ids = await connectedStoreIds(env);
   for (const id of ids) {
     try {
@@ -135,6 +133,7 @@ async function syncAllConnected(env: Env): Promise<void> {
       await run(env, "UPDATE integrations SET last_error = ? WHERE store_id = ? AND provider = 'shopify'", String((err as Error).message).slice(0, 500), id).catch(() => {});
     }
   }
+  await pruneSessions(env);
 }
 
 export default {
@@ -142,8 +141,8 @@ export default {
     // the same first-boot bootstrap a request gets (migrations, secret)
     const origin = env.PUBLIC_BASE_URL || 'https://cron.internal';
     const cfg = makeConfig(env, origin);
-    cfg.sessionSecret = await bootstrap(env, cfg.selfHosted, () => {});
-    if (controller.cron === '0 * * * *' || controller.cron === '* * * * *') await syncAllConnected(env);
+    cfg.sessionSecret = await bootstrap(env, false, () => {});
+    if (controller.cron === '0 * * * *' || controller.cron === '* * * * *') await hourlyJobs(env);
   },
 
   async fetch(request: Request, env: Env, ctx: unknown): Promise<Response> {

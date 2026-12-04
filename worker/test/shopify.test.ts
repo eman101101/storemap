@@ -52,8 +52,8 @@ describe('sealed credentials (Worker)', () => {
     await expect(open(env(key), 'plaintext')).rejects.toThrow('not a sealed value');
   });
 
-  it('is byte-compatible with the Node seal (the same key opens a Node-sealed value)', async () => {
-    // a value sealed by backend/src/lib/sealed.js with the same scheme: AES-GCM, 12-byte iv
+  it('opens a value sealed with the same scheme (AES-GCM, 12-byte iv)', async () => {
+    // a value sealed with the same scheme: AES-GCM, 12-byte iv
     const k = await crypto.subtle.importKey('raw', Uint8Array.from(Buffer.from(key, 'base64')), { name: 'AES-GCM' }, false, ['encrypt']);
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, utf8('from-node')));

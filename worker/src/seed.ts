@@ -9,8 +9,9 @@
  * Former examples (Freshmart Downtown, Annex Market, Harbor Warehouse,
  * Megamart Central, Maple Corner Store, Grand Mart) are retired on boot.
  *
- * Parity with backend/scripts/seed-demo.mjs + demo-specs.mjs — the same
- * floor plans, catalogue, stocking and photo urls; keep the two in step.
+ * The same floor plans as scripts/demo-specs.mjs (which the catalogue
+ * loader stocks these shelves from); keep the two in step — test/seed.test.ts
+ * checks it.
  *
  * Every catalogue item faces on a shelf: a shopper's search lists an item
  * with no facing as "out of stock". And the demo photos are stored IN the
@@ -105,7 +106,7 @@ async function ensureStore(
       .run();
     floor = { id: fid };
   } else {
-    // Keep the floor's size in sync with the spec on re-seed (backend parity).
+    // Keep the floor's size in sync with the spec on re-seed.
     await env.DB
       .prepare('UPDATE floors SET width_m = ?, height_m = ? WHERE id = ?')
       .bind(opts.w, opts.h, floor.id)
@@ -605,7 +606,7 @@ export function walmartSpec(): Spec {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   Home Depot Example — parity with backend/scripts/demo-specs.mjs
+   Home Depot Example — parity with scripts/demo-specs.mjs
    homeDepotSpec(): the same floor plan, catalogue and group stocking, expressed
    for D1. Written by a generator; edit the layout, not this.
    ═══════════════════════════════════════════════════════════════════════════ */
@@ -1173,7 +1174,7 @@ export function homeDepotSpec(): Spec {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   Convenience Store Example — parity with backend/scripts/demo-specs.mjs
+   Convenience Store Example — parity with scripts/demo-specs.mjs
    cornerStoreSpec(): the same floor plan, catalogue and group stocking, expressed
    for D1. Written by a generator; edit the layout, not this.
    ═══════════════════════════════════════════════════════════════════════════ */
@@ -1518,7 +1519,7 @@ interface Spec {
   skuPrefix: string;
   skuPad?: number;
   /** Which layout version this spec is. Bump ONE example's version (here and
-   *  in backend/scripts/demo-specs.mjs) when its layout or SKU scheme changes:
+   *  in scripts/demo-specs.mjs) when its layout or SKU scheme changes:
    *  that store alone is rebuilt on the next boot. Names none: LAYOUT_VERSION. */
   layoutVersion?: number;
 }
@@ -1527,7 +1528,7 @@ interface Spec {
 
 /**
  * The layout version of a spec that names none of its own (parity with
- * backend/scripts/demo-catalog.mjs). The version a store was laid out under is
+ * scripts/demo-catalog.mjs). The version a store was laid out under is
  * kept under `seed:layout:<slug>`; a present store laid out under another
  * version is rebuilt — which is also what retires a loaded catalogue, since
  * its rows go with the rebuild. So change a spec's own `layoutVersion`, not
@@ -1824,13 +1825,13 @@ export async function seedDemoMaps(env: Env): Promise<void> {
 
 /* ══════════════════════════════════════════════════════════════════════════
    Demo product photos: scripts/fetch-demo-photos.mjs (Open Food Facts) and
-   backend/scripts/fetch-demo-photos-cc.mjs (openly-licensed photos) write
-   the mapping to demo-photos.json — with generated packshot fallbacks. The
-   urls in it (/media/<file>) are stored images: scripts/load-demo-photos.mjs
-   copies the files of backend/demo-products into the `media` table (see
+   scripts/fetch-demo-photos-cc.mjs (openly-licensed photos) write the mapping
+   to scripts/demo-photos.json — with generated packshot fallbacks. The urls
+   in it (/media/<file>) are stored images: scripts/load-demo-photos.mjs
+   copies the files of worker/demo-products into the `media` table (see
    media.ts). An item the scripts couldn't source plans as a diagram tile.
    ══════════════════════════════════════════════════════════════════════════ */
-import photoMap from '../../backend/scripts/demo-photos.json';
+import photoMap from '../scripts/demo-photos.json';
 
 const PHOTOS = photoMap as Record<string, string>;
 

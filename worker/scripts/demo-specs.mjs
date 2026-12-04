@@ -16,7 +16,7 @@ import { readFileSync } from 'node:fs';
 /** name → demo photo url, written by scripts/fetch-demo-photos.mjs (Open
  *  Food Facts) and scripts/fetch-demo-photos-cc.mjs (openly-licensed photos),
  *  with generated packshot fallbacks — every item resolves to an image. The
- *  files live in backend/demo-products and are stored in the database by the
+ *  files live in worker/demo-products and are stored in the database by the
  *  seeder; these urls are what products reference. */
 export const PHOTOS = JSON.parse(readFileSync(new URL('./demo-photos.json', import.meta.url), 'utf8'));
 

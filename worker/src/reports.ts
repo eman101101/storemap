@@ -1,4 +1,4 @@
-/** Misplaced-item reports on D1 (port of backend/src/lib/reports.js). The
+/** Misplaced-item reports on D1). The
  *  abuse layers are the same: account, one open report per item, and a daily
  *  cap counted from the table. */
 import type { Env } from './config';

@@ -506,7 +506,7 @@ export default function Landing() {
           </Link>
           <button
             className="btn"
-            title="Free plan: maps with up to 1000 product photos per account · photo storage beyond that charged by MB used"
+            title="Free plan: every account comes with about 1,000 product photos · the Photo plan is $2 a month for 10 GB"
             onClick={() => setPricingOpen(true)}
           >
             Free w/ 1000 Photos

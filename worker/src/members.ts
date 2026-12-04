@@ -1,4 +1,4 @@
-/** Store organization on the Worker — mirror of backend/src/lib/members.js. */
+/** Store organization on the Worker. */
 import type { Context } from 'hono';
 import type { Env } from './config';
 import { all, first, run } from './db';
@@ -11,7 +11,7 @@ export const INVITE_ROLES = ['manager', 'layout', 'stock', 'viewer'];
 export const roleAtLeast = (role: string, min: string): boolean => ROLES[role] >= ROLES[min];
 
 /** The two write powers, checked by name: Layout has the map, Stock the
- *  catalogue, Manager and Owner both (backend/src/lib/members.js mirror). */
+ *  catalogue, Manager and Owner both. */
 export const canEditMap = (role: string): boolean => role === 'owner' || role === 'manager' || role === 'layout';
 export const canEditCatalog = (role: string): boolean => role === 'owner' || role === 'manager' || role === 'stock';
 

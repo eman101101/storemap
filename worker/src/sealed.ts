@@ -1,4 +1,4 @@
-/** Sealed-box credential storage on the Worker (port of backend/src/lib/sealed.js).
+/** Sealed-box credential storage on the Worker.
  *  AES-256-GCM via WebCrypto. The key is CREDENTIALS_KEY (32 bytes, base64)
  *  or, when unset, generated once into app_settings (D1) — so every isolate
  *  opens the same box. A sealed value is "v1:<iv>:<ciphertext>", base64. */

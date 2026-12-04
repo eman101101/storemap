@@ -39,8 +39,8 @@ export function Field({
 
 /**
  * Copy text, falling back to a hidden textarea + execCommand when the async
- * clipboard API is unavailable or rejected (it needs a secure context, so
- * plain-HTTP self-hosts would otherwise fail). False = could not copy.
+ * clipboard API is unavailable or rejected (it needs a secure context, which
+ * a plain-HTTP page is not). False = could not copy.
  */
 export async function copyToClipboard(text: string): Promise<boolean> {
   try {

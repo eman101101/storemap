@@ -1,4 +1,4 @@
-/** Public shopper routes (port of backend/src/routes/public.js). */
+/** Public shopper routes. */
 import { Hono } from 'hono';
 import type { AppEnv, Env } from '../config';
 import { all, first, run } from '../db';
@@ -15,7 +15,7 @@ const app = new Hono<AppEnv>();
 
 /**
  * A store's generated catalogue once one is loaded (scripts/load-demo-catalog.mjs
- * writes the record; backend/scripts/demo-catalog.mjs makes the catalogue):
+ * writes the record; scripts/demo-catalog.mjs makes the catalogue):
  * how many SKUs the store carries and the first SKU of the generated part.
  */
 interface CatalogMarker {
@@ -178,7 +178,7 @@ app.get('/stores/:slug/search', async (c) => {
   if (!q) return json(c, 200, { results: [] });
 
   // FTS5 path: inverted-index prefix match — a keystroke is an index lookup,
-  // not a catalog scan (see backend migration 006 / lib/search.js).
+  // not a catalog scan (see search.ts).
   const match = ftsExpression(q);
   // Alphabetical order is the usual one; a loaded catalogue orders by
   // relevance instead, since sorting every match of a 120,000-SKU store by

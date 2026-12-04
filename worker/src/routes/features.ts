@@ -1,4 +1,4 @@
-/** Owner-facing store features on D1 (port of backend/src/routes/storeFeatures.js):
+/** Owner-facing store features on D1:
  *  search analytics, misplaced-item reports, directory verification, Shopify. */
 import { Hono } from 'hono';
 import type { AppEnv, Env } from '../config';

@@ -1,13 +1,13 @@
-/** Catalog routes: categories, products, product images, pins (port of catalog.js). */
-import { Hono } from 'hono';
-import type { AppEnv, Env } from '../config';
+/** Catalog routes: categories, products, product images, pins. */
+import { Hono, type Context } from 'hono';
+import type { AppEnv, Config, Env } from '../config';
 import { all, first, run } from '../db';
 import { newId } from '../util';
 import { json, badRequest, notFound, rateLimit } from '../http';
 import { str, num } from '../validate';
 import { ownedStore, ownedFloor, touchStore, catalogCap } from '../ownership';
-import { productImagesEnabled } from '../entitlements';
-import { saveImage, deleteImage } from '../storage';
+import { saveImage, deleteImage, detectImage } from '../storage';
+import { photoMeter, chargePhoto, chargePhotoIfWithinQuota, refundPhoto, releaseProductPhoto, MB_BYTES, PLAN_PHOTO_BYTES, type PhotoMeter } from '../photos';
 import { reindexStoreFts } from '../search';
 import { roleForStore, roleAtLeast } from '../members';
 
@@ -15,8 +15,11 @@ const app = new Hono<AppEnv>();
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 
+/** A product as clients see it. The photo-metering ledger (who uploaded the
+ *  original and how big it is) stays internal. */
 function productJson(row: Record<string, unknown>) {
-  return { ...row, price: row.price ?? null };
+  const { image_bytes: _bytes, image_paid_by: _payer, ...rest } = row;
+  return { ...rest, price: row.price ?? null };
 }
 
 /**
@@ -151,137 +154,132 @@ app.post('/stores/:storeId/products', requireAuth, async (c) => {
   return json(c, 201, { product });
 });
 
-const IMAGE_TYPES: Record<string, { ext: string; magic: (b: Uint8Array) => boolean }> = {
-  'image/png': { ext: '.png', magic: (b) => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 },
-  'image/jpeg': { ext: '.jpg', magic: (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff },
-  'image/webp': {
-    ext: '.webp',
-    magic: (b) =>
-      b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50,
-  },
-};
-
 const imageLimiter = rateLimit({ windowMs: 60_000, max: 30 });
 
-/** Pay-as-you-go photo accounting: charged by the SIZE of the images stored
- *  (MB used), accrued per upload against the account's quota. Self-hosted
- *  (local mode) instances include photos and skip the meter entirely. */
-async function photoBytes(env: Env, userId: string): Promise<{ used: number; quota: number }> {
-  const row = await first(env, 'SELECT photo_bytes_used, photo_bytes_quota FROM users WHERE id = ?', userId) as { photo_bytes_used?: number; photo_bytes_quota?: number } | null;
-  return { used: row?.photo_bytes_used ?? 0, quota: row?.photo_bytes_quota ?? 209715200 };
-}
-async function chargePhotoBytes(env: Env, userId: string, bytes: number, selfHosted: boolean): Promise<void> {
-  if (selfHosted) return;
-  await run(env, 'UPDATE users SET photo_bytes_used = photo_bytes_used + ? WHERE id = ?', bytes, userId);
-}
-const OUT_OF_CREDITS = {
-  error: 'Out of photo storage — the free plan includes 200 MB (≈1000 photos). Add more any time from Plan & credits.',
-  upgrade: true,
-};
-
-app.post('/products/:id/image', requireAuth, imageLimiter, async (c) => {
-  const env = c.env as Env;
-  const cfg = c.get('config');
-  const product = await ownedProduct(c, env, c.req.param('id'));
-  if (product instanceof Response) return product;
-  const store = await first(env, 'SELECT * FROM stores WHERE id = ?', product.store_id);
-  if (!productImagesEnabled(cfg, store as { plan?: string })) {
-    return json(c, 402, {
-      error: 'Product photos are part of the paid plan. Self-hosted (local mode) instances have them included.',
-      upgrade: true,
-    });
-  }
-  const mb = await photoBytes(env, c.get('user').id);
-  if (!cfg.selfHosted && mb.used >= mb.quota) return json(c, 402, OUT_OF_CREDITS);
+/** The raw bytes of an image upload, once the type, size and magic-byte
+ *  checks pass. A Response means the request was refused. */
+async function readImage(c: Context<AppEnv>, cfg: Config): Promise<{ buf: Uint8Array; ext: string } | Response> {
   const type = (c.req.header('content-type') || '').split(';')[0].trim();
-  const spec = IMAGE_TYPES[type];
-  if (!spec) return badRequest(c, 'Only PNG, JPEG or WebP images are accepted');
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(type)) return badRequest(c, 'Only PNG, JPEG or WebP images are accepted');
   const buf = new Uint8Array(await c.req.arrayBuffer());
   if (!buf.length) return badRequest(c, 'Empty upload');
   if (buf.length > cfg.maxUploadBytes) return badRequest(c, 'Image exceeds 10 MB limit');
-  if (!spec.magic(buf)) return badRequest(c, 'File content does not match its image type');
+  const real = detectImage(buf);
+  if (!real || real.type !== type) return badRequest(c, 'File content does not match its image type');
+  return { buf, ext: real.ext };
+}
 
-  let url: string;
+/** Store bytes on R2, unless the day's media budget is spent. */
+async function storeImage(c: Context<AppEnv>, env: Env, buf: Uint8Array, ext: string): Promise<{ url: string } | Response> {
   try {
-    ({ url } = await saveImage(env, buf, spec.ext));
+    return await saveImage(env, buf, ext);
   } catch (err) {
     if ((err as Error).message === 'R2_DAILY_BUDGET_REACHED')
       return json(c, 503, { error: 'Daily media budget reached — uploads pause until tomorrow.', retry: true });
     throw err;
   }
-  await chargePhotoBytes(env, c.get('user').id, buf.length, cfg.selfHosted);
-  await run(env, 'UPDATE products SET image_url = ? WHERE id = ?', url, product.id);
+}
+
+function outOfStorage(meter: PhotoMeter, needBytes: number) {
+  const gb = Math.round(PLAN_PHOTO_BYTES / MB_BYTES / 1024);
+  return {
+    error: meter.planActive
+      ? `Your ${gb} GB of photo storage is full — this photo needs ${Math.ceil(needBytes / MB_BYTES)} MB more. Remove photos you no longer use to free space.`
+      : `Your free photo storage is full — the free allowance is 200 MB (about 1,000 photos) and this photo needs ${Math.ceil(needBytes / MB_BYTES)} MB more. The Photo plan adds ${gb} GB.`,
+    upgrade: !meter.planActive,
+    photo_bytes_used: meter.used,
+    photo_bytes_quota: meter.quota,
+  };
+}
+
+/** The account's photo meter, so a client can update its display. */
+async function meterJson(env: Env, userId: string) {
+  const m = await photoMeter(env, userId);
+  return { photo_bytes_used: m.used, photo_bytes_quota: m.quota };
+}
+
+type Ledger = { id: string; image_url?: string; image_bytes?: number; image_paid_by?: string };
+
+/**
+ * POST /api/products/:id/image — a product photo, metered against the
+ * UPLOADING account's storage (free allowance, raised by the Photo plan).
+ * Replacing a photo gives the old one's bytes back.
+ */
+app.post('/products/:id/image', requireAuth, imageLimiter, async (c) => {
+  const env = c.env as Env;
+  const cfg = c.get('config');
+  const uploader = c.get('user');
+  const product = await ownedProduct(c, env, c.req.param('id'));
+  if (product instanceof Response) return product;
+  const image = await readImage(c, cfg);
+  if (image instanceof Response) return image;
+
+  const stored = await storeImage(c, env, image.buf, image.ext);
+  if (stored instanceof Response) return stored;
+
+  // The old photo's bytes go back first; the new charge is conditional, so
+  // two uploads racing at the quota cannot both get past it.
+  const old = { bytes: Number(product.image_bytes ?? 0), payer: String(product.image_paid_by ?? '') };
+  await releaseProductPhoto(env, product as Ledger);
+  if (!(await chargePhotoIfWithinQuota(env, uploader.id, image.buf.length))) {
+    // over quota: the old photo stays — put its bytes and its ledger entry back, drop the new one
+    if (old.payer && old.bytes > 0) {
+      await chargePhoto(env, old.payer, old.bytes);
+      await run(env, 'UPDATE products SET image_bytes = ?, image_paid_by = ? WHERE id = ?', old.bytes, old.payer, product.id);
+    }
+    await deleteImage(env, stored.url);
+    return json(c, 402, outOfStorage(await photoMeter(env, uploader.id), image.buf.length));
+  }
+  await run(
+    env,
+    'UPDATE products SET image_url = ?, image_bytes = ?, image_paid_by = ? WHERE id = ?',
+    stored.url, image.buf.length, uploader.id, product.id
+  );
   await touchStore(c, env, product.store_id as string);
   await deleteImage(env, product.image_url); // the replaced image, if any
-  return json(c, 200, { url, product: productJson((await first(env, PRODUCT_JOIN, product.id))!) });
+  return json(c, 200, { url: stored.url, product: productJson((await first(env, PRODUCT_JOIN, product.id))!), ...(await meterJson(env, uploader.id)) });
 });
 
 app.delete('/products/:id/image', requireAuth, async (c) => {
   const env = c.env as Env;
-  const cfg = c.get('config');
   const product = await ownedProduct(c, env, c.req.param('id'));
   if (product instanceof Response) return product;
-  const store = await first(env, 'SELECT * FROM stores WHERE id = ?', product.store_id);
-  if (!productImagesEnabled(cfg, store as { plan?: string }))
-    return json(c, 402, { error: 'Product photos are a paid feature', upgrade: true });
-  await run(env, 'UPDATE products SET image_url = "" WHERE id = ?', product.id);
+  // removing a photo frees the space it used (releaseProductPhoto clears the ledger too)
+  await releaseProductPhoto(env, product as Ledger);
+  await run(env, "UPDATE products SET image_url = '' WHERE id = ?", product.id);
   await touchStore(c, env, product.store_id as string);
   await deleteImage(env, product.image_url);
-  return json(c, 200, { ok: true });
+  return json(c, 200, { ok: true, ...(await meterJson(env, c.get('user').id)) });
 });
 
 /**
  * POST /api/products/:id/image-crop — raw image bytes; sets the owner-cropped
  * variant (products.image_crop_url) that planogram tiles show by default.
  * The original image_url is kept so search thumbs and the product sheet fall
- * back to it.
+ * back to it. A crop is cut from that original and is never metered — which
+ * is why it needs one: otherwise it would be a way around the meter.
  */
 app.post('/products/:id/image-crop', requireAuth, imageLimiter, async (c) => {
   const env = c.env as Env;
   const cfg = c.get('config');
   const product = await ownedProduct(c, env, c.req.param('id'));
   if (product instanceof Response) return product;
-  const store = await first(env, 'SELECT * FROM stores WHERE id = ?', product.store_id);
-  if (!productImagesEnabled(cfg, store as { plan?: string })) {
-    return json(c, 402, {
-      error: 'Product photos are part of the paid plan. Self-hosted (local mode) instances have them included.',
-      upgrade: true,
-    });
-  }
-  const mb = await photoBytes(env, c.get('user').id);
-  if (!cfg.selfHosted && mb.used >= mb.quota) return json(c, 402, OUT_OF_CREDITS);
-  const type = (c.req.header('content-type') || '').split(';')[0].trim();
-  const spec = IMAGE_TYPES[type];
-  if (!spec) return badRequest(c, 'Only PNG, JPEG or WebP images are accepted');
-  const buf = new Uint8Array(await c.req.arrayBuffer());
-  if (!buf.length) return badRequest(c, 'Empty upload');
-  if (buf.length > cfg.maxUploadBytes) return badRequest(c, 'Image exceeds 10 MB limit');
-  if (!spec.magic(buf)) return badRequest(c, 'File content does not match its image type');
-
-  let url: string;
-  try {
-    ({ url } = await saveImage(env, buf, spec.ext));
-  } catch (err) {
-    if ((err as Error).message === 'R2_DAILY_BUDGET_REACHED')
-      return json(c, 503, { error: 'Daily media budget reached — uploads pause until tomorrow.', retry: true });
-    throw err;
-  }
-  await chargePhotoBytes(env, c.get('user').id, buf.length, cfg.selfHosted);
-  await run(env, 'UPDATE products SET image_crop_url = ? WHERE id = ?', url, product.id);
+  if (!product.image_url) return badRequest(c, 'Add the product photo first — the crop is cut from it');
+  const image = await readImage(c, cfg);
+  if (image instanceof Response) return image;
+  const stored = await storeImage(c, env, image.buf, image.ext);
+  if (stored instanceof Response) return stored;
+  await run(env, 'UPDATE products SET image_crop_url = ? WHERE id = ?', stored.url, product.id);
   await touchStore(c, env, product.store_id as string);
   await deleteImage(env, product.image_crop_url); // the replaced crop, if any
-  return json(c, 200, { url, product: productJson((await first(env, PRODUCT_JOIN, product.id))!) });
+  return json(c, 200, { url: stored.url, product: productJson((await first(env, PRODUCT_JOIN, product.id))!) });
 });
 
 app.delete('/products/:id/image-crop', requireAuth, async (c) => {
   const env = c.env as Env;
-  const cfg = c.get('config');
   const product = await ownedProduct(c, env, c.req.param('id'));
   if (product instanceof Response) return product;
-  const store = await first(env, 'SELECT * FROM stores WHERE id = ?', product.store_id);
-  if (!productImagesEnabled(cfg, store as { plan?: string }))
-    return json(c, 402, { error: 'Product photos are a paid feature', upgrade: true });
-  await run(env, 'UPDATE products SET image_crop_url = "" WHERE id = ?', product.id);
+  await run(env, "UPDATE products SET image_crop_url = '' WHERE id = ?", product.id);
   await touchStore(c, env, product.store_id as string);
   await deleteImage(env, product.image_crop_url);
   return json(c, 200, { ok: true });
@@ -319,6 +317,11 @@ app.patch('/products/:id', requireAuth, async (c) => {
       updates.category_id = cat.id;
     }
   }
+  // A photo set by URL (typed or pasted) is not an upload, so the old photo's
+  // metered bytes go back and the new one is not on the ledger.
+  if (updates.image_url !== undefined && updates.image_url !== product.image_url) {
+    await releaseProductPhoto(env, product as Ledger);
+  }
   const keys = Object.keys(updates);
   if (keys.length) {
     await run(
@@ -341,6 +344,7 @@ app.delete('/products/:id', requireAuth, async (c) => {
   const env = c.env as Env;
   const product = await ownedProduct(c, env, c.req.param('id'));
   if (product instanceof Response) return product;
+  await releaseProductPhoto(env, product as Ledger); // its photo's bytes go back
   await run(env, 'DELETE FROM products WHERE id = ?', product.id);
   await touchStore(c, env, product.store_id as string);
   return json(c, 200, { ok: true });
@@ -412,7 +416,7 @@ app.post('/products/:id/locations', requireAuth, async (c) => {
   });
   // A product can have several pins per floor (facings of the same item on a
   // shelf). With `locationId` the call MOVES that pin; without one it inserts
-  // a new facing. (Parity with backend/src/routes/catalog.js.)
+  // a new facing.
   const relocateId = typeof body?.locationId === 'string' ? body.locationId : null;
   if (relocateId) {
     const owned = await first(env, 'SELECT meta FROM product_locations WHERE id = ? AND product_id = ?', relocateId, product.id);

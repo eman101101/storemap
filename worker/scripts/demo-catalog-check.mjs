@@ -1,11 +1,11 @@
 /**
  * Looks over the example stores' product-line tables (demo-catalog-*.mjs):
  *
- *   node backend/scripts/demo-catalog-check.mjs                 each department's reach against its quota
- *   node backend/scripts/demo-catalog-check.mjs --sample DAIRY  made-up names from departments matching "DAIRY"
- *   node backend/scripts/demo-catalog-check.mjs --tidy          drop kind lines that are not whole (says which)
- *   node backend/scripts/demo-catalog-check.mjs --add walmart BLOCK   put a department block into a store's table (rolled back if it does not load)
- *   node backend/scripts/demo-catalog-check.mjs --scan               rows whose product word is printed twice ("Toothpaste Gel Toothpaste")
+ *   node worker/scripts/demo-catalog-check.mjs                 each department's reach against its quota
+ *   node worker/scripts/demo-catalog-check.mjs --sample DAIRY  made-up names from departments matching "DAIRY"
+ *   node worker/scripts/demo-catalog-check.mjs --tidy          drop kind lines that are not whole (says which)
+ *   node worker/scripts/demo-catalog-check.mjs --add walmart BLOCK   put a department block into a store's table (rolled back if it does not load)
+ *   node worker/scripts/demo-catalog-check.mjs --scan               rows whose product word is printed twice ("Toothpaste Gel Toothpaste")
  *
  * "Reach" is how many distinct products a department's rows can form at most.
  * A department that cannot form its quota makes the generator throw, so this

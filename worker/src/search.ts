@@ -1,4 +1,4 @@
-/** FTS5 search helpers for the worker (mirror of backend/src/lib/search.js). */
+/** FTS5 search helpers. */
 import type { Env } from './config';
 import { run } from './db';
 

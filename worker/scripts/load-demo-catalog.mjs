@@ -4,7 +4,7 @@
  *
  * The example stores carry big-box assortments — Walmart 120,000 SKUs, Home
  * Depot 40,000, the Convenience Store 8,000 — made by
- * backend/scripts/demo-catalog.mjs: real brands, no photos, every SKU stocked
+ * scripts/demo-catalog.mjs: real brands, no photos, every SKU stocked
  * on the shelf of its department that holds its sort of product, with the
  * facing's level and place along the shelf. A Worker cannot make that many
  * rows on a request, so the Worker seeds only each store's floor plan and its
@@ -52,7 +52,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { walmartSpec, homeDepotSpec, cornerStoreSpec } from '../../backend/scripts/demo-specs.mjs';
+import { walmartSpec, homeDepotSpec, cornerStoreSpec } from './demo-specs.mjs';
 import {
   LAYOUT_VERSION,
   STORE_TOTALS,
@@ -63,7 +63,7 @@ import {
   facingMeta,
   layoutKey,
   withRealBrands,
-} from '../../backend/scripts/demo-catalog.mjs';
+} from './demo-catalog.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const WORKER = path.resolve(here, '..');

@@ -7,7 +7,7 @@ import { AnalyticsPanel } from './AnalyticsPanel';
 import { ReportsPanel } from './ReportsPanel';
 import { DirectorySection } from './DirectorySection';
 import { ShopifyPanel } from './ShopifyPanel';
-import { api } from '../api';
+import { api, ApiError } from '../api';
 import { LocalSession, type EditorApi } from '../localStore';
 import MapCanvas, { TOOL_DEF, TYPE_COLOR, type EditorTool } from './MapCanvas';
 import Map3D from './Map3D';
@@ -28,7 +28,7 @@ import { useTheme } from '../theme';
 import { CameraCaptureModal, CameraPad, CameraToggle, Field, Modal, ZoomPad } from './ui';
 import { removeBackground } from '../lib/imageBg';
 import { defaultWeek, parseStoreHours, serializeWeek, WEEK_DAYS, type DayHours, type WeekDay, type WeekHours } from '../lib/storeHours';
-import { useLoginModal } from '../App';
+import { useLoginModal, usePlanModal } from '../App';
 import { EditorTour, GlossaryModal, type TourStep } from './EditorHelp';
 import { findFreeFacingU, MAX_PIN_LENGTH, shelfLocalToWorld, shelfLevels, worldToShelfLocal } from '../lib/shelfLayout';
 import { GROUP_FACING_W, groupPrice } from '../lib/itemGroups';
@@ -2242,7 +2242,6 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
               <ProductsPanel
                 storeId={store.id}
                 newProductName={newProductName}
-                entitlements={store.entitlements ?? { productImages: false }}
                 products={products}
                 categories={categories}
                 locations={locations}
@@ -3398,13 +3397,12 @@ function ElementOutline({
 /* ---------------- Products panel ---------------- */
 
 function ProductsPanel({
-  storeId, entitlements, products, categories, locations, onData, placingId, onStartPlacing, flashId, onQueueMany, groupFilter, onClearGroup,
+  storeId, products, categories, locations, onData, placingId, onStartPlacing, flashId, onQueueMany, groupFilter, onClearGroup,
   groupOfProduct, onSelectProduct, newProductName,
 }: {
   storeId: string;
   /** when set (from the Analytics tab), the add form opens with this name */
   newProductName?: { name: string; n: number } | null;
-  entitlements: { productImages: boolean };
   products: Product[];
   categories: Category[];
   locations: ProductLocation[];
@@ -3670,7 +3668,6 @@ function ProductsPanel({
         <ProductModal
           onCategoryAdded={(c) => onData({ categories: categories.some((x) => x.id === c.id) ? categories : [...categories, c] })}
           storeId={storeId}
-          entitlements={entitlements}
           categories={categories}
           product={editing === 'new' ? null : editing}
           initialName={editing === 'new' ? initialNameRef.current : undefined}
@@ -3689,7 +3686,7 @@ function ProductsPanel({
 }
 
 function ProductModal({
-  storeId, categories, product, onClose, onSaved, entitlements, autoPlace, onCategoryAdded, initialName,
+  storeId, categories, product, onClose, onSaved, autoPlace, onCategoryAdded, initialName,
 }: {
   storeId: string;
   categories: Category[];
@@ -3698,7 +3695,6 @@ function ProductModal({
   initialName?: string;
   onClose: () => void;
   onSaved: (p: Product, placed?: ProductLocation) => void;
-  entitlements?: { productImages: boolean };
   /** Create-from-map flow: pin the new product at this spot in the same save. */
   autoPlace?: { floorId: string; x: number; y: number; shelfId?: string };
   /** a category created inside this modal — the parent adds it to its list */
@@ -3716,20 +3712,30 @@ function ProductModal({
   const [imgBusy, setImgBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // the last photo was refused for lack of storage: the error comes with a way to the Photo plan
+  const [needPlan, setNeedPlan] = useState(false);
+  const { openPlan } = usePlanModal();
   const [cameraOpen, setCameraOpen] = useState(false);
   // the owner-cropped planogram variant — shown where the planogram shows it
   const [cropOpen, setCropOpen] = useState(false);
   const [cropUrl, setCropUrl] = useState(product?.image_crop_url ?? '');
 
+  /** Report a failed photo request. A 402 is the account's photo storage being full. */
+  const photoFailed = (err: unknown, fallback: string) => {
+    setError(err instanceof Error ? err.message : fallback);
+    setNeedPlan(err instanceof ApiError && err.status === 402);
+  };
+
   const pickImage = async (file: File | undefined) => {
     if (!file || !product) return; // images attach to saved products
     setImgBusy(true);
     setError('');
+    setNeedPlan(false);
     try {
       const { product: updated } = await api.productImage(product.id, file);
       setImageUrl(updated.image_url);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Upload failed');
+      photoFailed(err, 'Upload failed');
     } finally {
       setImgBusy(false);
     }
@@ -3740,6 +3746,7 @@ function ProductModal({
     if (!product || !imageUrl) return;
     setImgBusy(true);
     setError('');
+    setNeedPlan(false);
     try {
       const blob = await removeBackground(imageUrl);
       if (!blob) throw new Error('Could not process that image');
@@ -3747,7 +3754,7 @@ function ProductModal({
       const { product: updated } = await api.productImage(product.id, file);
       setImageUrl(updated.image_url);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Background removal failed');
+      photoFailed(err, 'Background removal failed');
     } finally {
       setImgBusy(false);
     }
@@ -3914,26 +3921,15 @@ function ProductModal({
               ) : (
                 <div style={{ width: 54, height: 54, borderRadius: 8, border: '1px dashed var(--line)', display: 'grid', placeItems: 'center', color: 'var(--ink-soft)', fontSize: 18 }}>?</div>
               )}
-              <button
-                type="button"
-                className="btn sm"
-                disabled={!entitlements?.productImages || imgBusy}
-                title={entitlements?.productImages ? 'Open the device camera' : 'Photos are limited by your account plan'}
-                onClick={() => setCameraOpen(true)}
-              >
+              <button type="button" className="btn sm" disabled={imgBusy} title="Open the device camera" onClick={() => setCameraOpen(true)}>
                 📷 Take photo
               </button>
-              <label
-                className="btn sm"
-                title={entitlements?.productImages ? 'Choose an image file' : 'Photos are limited by your account plan'}
-                style={entitlements?.productImages ? undefined : { opacity: 0.5 }}
-              >
+              <label className="btn sm" title="Choose an image file">
                 🖼 Upload
                 <input
                   type="file"
                   accept="image/png,image/jpeg,image/webp"
                   hidden
-                  disabled={!entitlements?.productImages}
                   onChange={(e) => { pickImage(e.target.files?.[0]); e.target.value = ''; }}
                 />
               </label>
@@ -3967,15 +3963,19 @@ function ProductModal({
             placeholder="Paste an image URL…"
             aria-label="Image URL"
             value={imageUrl}
-            disabled={!entitlements?.productImages}
-            title={entitlements?.productImages ? undefined : 'Photos are limited by your account plan'}
             onChange={(e) => setImageUrl(e.target.value)}
           />
-          {!entitlements?.productImages && (
-            <p className="muted" style={{ fontSize: 12, margin: '6px 0 0' }}>Photos are limited by your account plan.</p>
-          )}
         </Field>
-        {error && <div className="error-note">{error}</div>}
+        {error && (
+          <div className="error-note" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+            <span style={{ flex: 1, minWidth: 200 }}>{error}</span>
+            {needPlan && (
+              <button type="button" className="btn sm" onClick={() => { onClose(); openPlan(error); }}>
+                See the Photo plan
+              </button>
+            )}
+          </div>
+        )}
         <div className="modal-actions">
           <button type="button" className="btn" onClick={onClose}>Cancel</button>
           <button className="btn primary" disabled={busy || !name.trim()}>{busy ? 'Saving…' : 'Save product'}</button>

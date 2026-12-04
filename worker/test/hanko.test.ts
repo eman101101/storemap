@@ -4,7 +4,7 @@ import { toB64Url, utf8 } from '../src/util';
 /**
  * Hanko session tokens: RS256, `aud` is an ARRAY (the App URL), and the email
  * arrives nested as { address, is_primary, is_verified } — the shape the
- * backend's hanko.js and the worker's /api/auth/hanko route both consume.
+ * /api/auth/hanko route consumes.
  */
 const TENANT = 'https://12345678-abcd.hanko.io';
 const APP_URL = 'https://storemap.example.com';

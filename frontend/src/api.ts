@@ -1,5 +1,5 @@
 import type { StoreMember, MemberRole,
-  AuthInfo, Category, Floor, MapElementRow, Product, ProductFacings, ProductLocation, PublicStorePayload, SearchResult, ShelfWindow,
+  AuthInfo, Category, Floor, MapElementRow, Product, ProductFacings, ProductLocation, PhotoPlan, PublicStorePayload, SearchResult, ShelfWindow,
   Store, StoreFull, StoreSummary, StockRow, StockMovement, ApiKeyRow, SearchAnalytics, ItemReport, DirectoryStore,
 } from './types';
 import { compressImage } from './lib/image';
@@ -38,36 +38,24 @@ const json = (body: unknown) => JSON.stringify(body);
 
 export const api = {
   me: () => request<AuthInfo>('/api/auth/me'),
-  /** Pay-as-you-go photo storage — fill up by MB (200 MB default pack).
-   *  When Stripe is configured this returns `{ checkout: true, url }` to
-   *  redirect to Stripe Checkout; self-hosts credit immediately. */
-  addStorage: (mb: number, returnPath?: string) =>
-    request<{
-      checkout?: boolean;
-      url?: string;
-      sessionId?: string;
-      mb?: number;
-      amount_cents?: number;
-      photo_bytes_used?: number;
-      photo_bytes_quota?: number;
-      added?: number;
-    }>('/api/auth/storage', {
+  /** Start the Photo plan: a subscription, sold through Stripe Checkout.
+   *  `returnPath` is where Stripe sends the browser back to. */
+  planCheckout: (returnPath?: string) =>
+    request<{ id: string; url: string }>('/api/auth/plan/checkout', {
       method: 'POST',
-      body: json({ mb, returnPath }),
+      body: json({ returnPath }),
     }),
-  /** Confirm a completed Stripe Checkout Session on return to the app. */
-  confirmStorage: (sessionId: string) =>
-    request<{
-      ok: boolean;
-      alreadyCredited?: boolean;
-      mb: number;
-      added: number;
-      photo_bytes_used: number;
-      photo_bytes_quota: number;
-    }>('/api/auth/storage/confirm', {
+  /** Confirm the Checkout Session Stripe sent the browser back with. */
+  planConfirm: (sessionId: string) =>
+    request<{ ok: boolean; photo_plan: PhotoPlan }>('/api/auth/plan/confirm', {
       method: 'POST',
       body: json({ sessionId }),
     }),
+  /** End the plan when the month paid for runs out — and undo that. */
+  planCancel: () => request<{ ok: boolean; photo_plan: PhotoPlan }>('/api/auth/plan/cancel', { method: 'POST' }),
+  planResume: () => request<{ ok: boolean; photo_plan: PhotoPlan }>('/api/auth/plan/resume', { method: 'POST' }),
+  /** End every session of this account, on every device (see `logout`). */
+  logoutEverywhere: () => request<{ ok: true }>('/api/auth/logout', { method: 'POST', body: json({ everywhere: true }) }),
   /** Exchange the Hanko session (the widget's `hanko` cookie rides along
    *  with the request) for an app session. */
   hankoExchange: (token?: string) =>
@@ -75,7 +63,8 @@ export const api = {
       method: 'POST',
       body: json(token ? { token } : {}),
     }),
-  /** Upload a product photo (raw bytes); paid plan or local mode required. */
+  /** Upload a product photo (raw bytes). It counts against the account's
+   *  photo storage; a 402 means the quota is full. */
   productImage: async (productId: string, file: File) => {
     // same client-side shrink as uploadImage — product photos are the
     // highest-volume image type at catalog scale

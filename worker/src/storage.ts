@@ -1,5 +1,5 @@
 /**
- * Media storage on the R2 binding (port of backend/src/lib/storage.js).
+ * Media storage on the R2 binding.
  * Workers deployments are R2-only — the legacy local-disk branch doesn't apply.
  *
  * Circuit breaker: every R2 op passes r2BudgetOk(), a daily counter in D1
@@ -8,6 +8,28 @@
  * refused; the rest of the site keeps working.
  */
 import type { Env } from './config';
+
+const IMAGE_SIGNATURES = [
+  { type: 'image/png', ext: '.png', magic: (b: Uint8Array) => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 },
+  { type: 'image/jpeg', ext: '.jpg', magic: (b: Uint8Array) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff },
+  {
+    type: 'image/webp',
+    ext: '.webp',
+    magic: (b: Uint8Array) =>
+      b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50,
+  },
+];
+
+/**
+ * The image a buffer really is, read from its first bytes — or null when it
+ * is no image this app stores. This is the one gate every stored image
+ * passes, so it lives here and not in a route: product uploads and bundle
+ * imports both go through it, and neither trusts a file's claimed type.
+ */
+export function detectImage(buf: Uint8Array): { type: string; ext: string } | null {
+  for (const sig of IMAGE_SIGNATURES) if (buf.length > 12 && sig.magic(buf)) return { type: sig.type, ext: sig.ext };
+  return null;
+}
 
 const CONTENT_TYPES: Record<string, string> = {
   '.png': 'image/png',

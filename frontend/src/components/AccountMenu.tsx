@@ -12,7 +12,7 @@ import { logoutHanko } from '../lib/hankoSession';
 import { useAuth, useLoginModal } from '../App';
 import { useTheme } from '../theme';
 import { FaqModal, SettingsModal } from './Help';
-import PricingModal from './PricingModal';
+import PricingModal, { photoSize } from './PricingModal';
 import { MOON_ICON, SUN_ICON } from './ThemeSettings';
 
 const ACCOUNT_ICON = (
@@ -62,9 +62,8 @@ export default function AccountMenu() {
     await refresh(); // or the avatar stays and authed calls keep 401ing
     navigate('/');
   };
-  const freeMb = (((user?.photo_bytes_quota ?? 0) - (user?.photo_bytes_used ?? 0)) / 1048576).toLocaleString(undefined, {
-    maximumFractionDigits: 1,
-  });
+  const freeBytes = (user?.photo_bytes_quota ?? 0) - (user?.photo_bytes_used ?? 0);
+  const planLine = `Photo plan · ${photoSize(Math.max(0, freeBytes))} ${user?.photo_plan?.active ? 'left' : 'free'}`;
 
   return (
     <div className="nav-user" ref={rootRef}>
@@ -125,7 +124,7 @@ export default function AccountMenu() {
                 My maps
               </NavLink>
               <button type="button" role="menuitem" onClick={() => show('plan')}>
-                Plan &amp; storage · {freeMb} MB free
+                {planLine}
               </button>
               <button
                 type="button"

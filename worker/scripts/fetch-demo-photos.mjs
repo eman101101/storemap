@@ -1,16 +1,16 @@
 /**
  * Download real product photos from Open Food Facts for the grocery demo items.
  *
- *   node backend/scripts/fetch-demo-photos.mjs                 # idempotent — existing files are kept
- *   node backend/scripts/fetch-demo-photos.mjs --force         # re-download everything
- *   node backend/scripts/fetch-demo-photos.mjs --only "Cola 500ml,Lager 440ml Can"   # just these
- *   node backend/scripts/fetch-demo-photos.mjs --only @corner-store   # …or a whole section (@walmart, @original)
- *   node backend/scripts/fetch-demo-photos.mjs --credits       # also re-look-up the source of existing photos
- *   node backend/scripts/fetch-demo-photos.mjs --fallback-only  # no network: give every item still without a
+ *   node worker/scripts/fetch-demo-photos.mjs                 # idempotent — existing files are kept
+ *   node worker/scripts/fetch-demo-photos.mjs --force         # re-download everything
+ *   node worker/scripts/fetch-demo-photos.mjs --only "Cola 500ml,Lager 440ml Can"   # just these
+ *   node worker/scripts/fetch-demo-photos.mjs --only @corner-store   # …or a whole section (@walmart, @original)
+ *   node worker/scripts/fetch-demo-photos.mjs --credits       # also re-look-up the source of existing photos
+ *   node worker/scripts/fetch-demo-photos.mjs --fallback-only  # no network: give every item still without a
  *                                                               # photo its generated packshot (finishing a run
  *                                                               # that was cut short — a later normal run retries)
  *
- * Writes backend/demo-products/<slug>.jpg (~200px fronts, small) and
+ * Writes worker/demo-products/<slug>.jpg (~200px fronts, small) and
  * ATTRIBUTION.md (ODbL credit + source URLs), and merges the name → url map
  * into demo-photos.json (entries written by fetch-demo-photos-cc.mjs — the
  * non-grocery photos — are kept; a real photo always beats a generated one).
@@ -180,9 +180,9 @@ const saveOutputs = () => {
       '[Open Database License](https://opendatacommons.org/licenses/odbl/1-0/) (ODbL).', '',
       'Hardware, garden, electronics, apparel and toy photos come from openly-licensed sources instead —',
       'see [ATTRIBUTION-CC.md](ATTRIBUTION-CC.md).', '',
-      'Regenerate: `node backend/scripts/fetch-demo-photos.mjs`.', '',
-      'The photo files live in `backend/demo-products/` and are stored in the database',
-      '(its `media` table) by `backend/scripts/seed-demo.mjs` — nothing ships with the frontend.', '',
+      'Regenerate: `node worker/scripts/fetch-demo-photos.mjs`.', '',
+      'The photo files live in `worker/demo-products/` and are stored in the database',
+      '(its `media` table) by `worker/scripts/load-demo-photos.mjs` — nothing ships with the frontend.', '',
       '| Demo product | Source |', '|---|---|',
       ...[...kept.keys()].sort((a, b) => a.localeCompare(b)).map((k) => kept.get(k)), '',
     ].join('\n')
@@ -266,4 +266,4 @@ for (const [name] of WANTED_NAMES) {
 
 saveOutputs();
 console.log(`\n${ok} fetched/kept + ${gen} generated = ${ok + gen}/${WANTED_NAMES.length} wanted photos in ${OUT} (+${aliasedN} aliased to a photo above)`);
-console.log(`Seed mapping merged into backend/scripts/demo-photos.json`);
+console.log(`Seed mapping merged into worker/scripts/demo-photos.json`);

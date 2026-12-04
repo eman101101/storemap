@@ -1,4 +1,4 @@
-/** Store routes (port of backend/src/routes/stores.js). */
+/** Store routes. */
 import { Hono } from 'hono';
 import type { AppEnv, Env } from '../config';
 import { all, first, run, stmt } from '../db';
@@ -7,7 +7,7 @@ import { json, badRequest, slugify } from '../http';
 import { str, num } from '../validate';
 import { ownedStore, touchStore } from '../ownership';
 import { maybeGeocode } from '../geocode';
-/** The kinds of place a map can be — mirrored in the backend and frontend/src/lib/vocab.ts. */
+/** The kinds of place a map can be — mirrored in frontend/src/lib/vocab.ts. */
 const STORE_KINDS = new Set(['store', 'warehouse', 'library', 'office', 'pharmacy', 'facility']);
 
 /** Run a side-effect after the response without holding the response up
@@ -20,7 +20,7 @@ function background(c: any, p: Promise<unknown>): void {
   }
   if (!c.executionCtx) void p.catch(() => {});
 }
-import { entitlementsFor } from '../entitlements';
+import { releaseStorePhotos } from '../photos';
 import { buildExportBundle, importBundle, TransferError } from '../transfer';
 import { storesForUser, roleForStore } from '../members';
 import { locationJson } from './catalog';
@@ -59,7 +59,6 @@ function storeJson(c: any, row: Record<string, unknown>) {
     directory: Boolean(row.directory),
     verified_at: row.verified_at ?? null,
     kind: row.kind || 'store',
-    entitlements: entitlementsFor(cfg, row as { plan?: string }),
     // canonical public link — QR codes must encode THIS url, not window.origin
     shareUrl: `${cfg.publicBaseUrl}/s/${row.slug}`,
   };
@@ -100,7 +99,10 @@ app.post('/import', async (c) => {
     const created = await first(env, 'SELECT * FROM stores WHERE id = ?', storeId);
     return json(c, 201, { store: storeJson(c, created ?? {}) });
   } catch (err) {
-    if (err instanceof TransferError) return badRequest(c, err.message);
+    if (err instanceof TransferError) {
+      // 402: the bundle needs more photo storage than the account has left
+      return err.status === 402 ? json(c, 402, { error: err.message, upgrade: true }) : badRequest(c, err.message);
+    }
     throw err;
   }
 });
@@ -197,15 +199,6 @@ app.patch('/:id', async (c) => {
     if (!STORE_KINDS.has(kind)) return badRequest(c, 'Invalid kind');
     updates.kind = kind;
   }
-  // Plan changes are self-serve in local mode; hosted instances get them from billing.
-  if (body?.plan !== undefined) {
-    if ((await roleForStore(env, c.get('user').id, String(store.id))) !== 'owner')
-      return json(c, 403, { error: 'Only the owner manages the plan' });
-    if (!cfg.selfHosted) return json(c, 402, { error: 'Plan changes are managed by billing on hosted instances' });
-    const plan = String(body.plan);
-    if (!['free', 'pro'].includes(plan)) return badRequest(c, 'Invalid plan');
-    updates.plan = plan;
-  }
   // Note: slug intentionally stays stable after creation so public links never break.
   const keys = Object.keys(updates);
   if (keys.length) {
@@ -234,6 +227,8 @@ app.delete('/:id', async (c) => {
     ...(typeof store.logo_url === 'string' && store.logo_url.startsWith('/uploads/') ? [store.logo_url] : []),
   ];
   const slug = String(store.slug);
+  // the photos of its products free the space they used on their owners' accounts
+  await releaseStorePhotos(env, String(store.id));
   await run(env, 'DELETE FROM stores WHERE id = ?', store.id);
   // Purge the (now-gone) store's cached public payload — by slug, since the
   // row lookup inside purgeStoreCache would find nothing after the delete.

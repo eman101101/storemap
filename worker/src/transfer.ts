@@ -1,13 +1,18 @@
 /**
- * Store transfer on the Worker — mirrors backend/src/lib/transfer.js.
+ * Store transfer on the Worker.
  * Export: self-contained bundle with media embedded base64 (read from R2).
  * Import: fresh ids, index-remapped rows, media re-saved through R2 (respect
  * the daily budget), always a private draft, chunked atomic D1 batches.
+ *
+ * Imported images get the same gate as uploads — real PNG/JPEG/WebP bytes or
+ * nothing is stored — and a product's photo is metered to the account doing
+ * the import, exactly as if they had uploaded it.
  */
 import type { Env } from './config';
 import { all, stmt } from './db';
 import { newId } from './util';
-import { saveImage } from './storage';
+import { saveImage, detectImage } from './storage';
+import { chargePhotoIfWithinQuota, refundPhoto, MB_BYTES } from './photos';
 import { validateElement } from './validate';
 
 export const EXPORT_FORMAT = 'storemap.export/1';
@@ -38,7 +43,12 @@ function b64decode(data: string): Uint8Array {
   return out;
 }
 
-export class TransferError extends Error {}
+/** A bundle the account cannot import. `status` 402: it needs more photo storage. */
+export class TransferError extends Error {
+  constructor(message: string, readonly status: 400 | 402 = 400) {
+    super(message);
+  }
+}
 
 export async function buildExportBundle(env: Env, store: Record<string, unknown>, withMedia = true): Promise<Record<string, unknown>> {
   const floors = await all(env, 'SELECT * FROM floors WHERE store_id = ? ORDER BY level, created_at', store.id);
@@ -147,21 +157,56 @@ export async function importBundle(
   if ((bundle.locations || []).length > LIMITS.locations) throw new TransferError('Export too large: locations');
   if ((bundle.media || []).length > LIMITS.media) throw new TransferError('Export too large: media');
 
-  // Restore media first: new R2 paths, best-effort (budget misses skip a file).
-  const urlRewrite = new Map<string, string>();
+  // Decode and check every embedded image before anything is written: only
+  // real PNG/JPEG/WebP bytes are stored, and each one's extension comes from
+  // its bytes, never from what the file claims to be.
+  const images = new Map<string, { bytes: Uint8Array; ext: string }>();
   let mediaBytes = 0;
   for (const m of bundle.media || []) {
     if (!m?.path || typeof m.data !== 'string') continue;
     mediaBytes += (m.data.length * 3) / 4;
     if (mediaBytes > MAX_MEDIA_BYTES) throw new TransferError('Export too large: media');
     try {
-      const ext = typeof m.ext === 'string' && /^\.(png|jpe?g|webp)$/.test(m.ext) ? m.ext : '.png';
-      const { url } = await saveImage(env, b64decode(m.data), ext);
-      urlRewrite.set(m.path, url);
+      const bytes = b64decode(m.data);
+      const kind = detectImage(bytes);
+      if (kind) images.set(m.path, { bytes, ext: kind.ext });
+    } catch {
+      /* not decodable — not an image; skipped like any other */
+    }
+  }
+
+  // Product photos are metered like uploads: one charge per product that
+  // brings its own, to the account doing the import. Checked up front, so a
+  // bundle that does not fit is refused before a single row is written.
+  const originalOf = (p: any): number => {
+    const path = internalPath(p?.image_url);
+    return path && images.has(path) ? images.get(path)!.bytes.length : 0;
+  };
+  const originals: number[] = (bundle.products || []).map(originalOf);
+  const originalsBytes = originals.reduce((sum, n) => sum + n, 0);
+  if (!(await chargePhotoIfWithinQuota(env, userId, originalsBytes))) {
+    throw new TransferError(
+      `This import needs ${Math.ceil(originalsBytes / MB_BYTES)} MB of photo storage — more than this account has left. Remove photos you no longer use, or take the Photo plan.`,
+      402,
+    );
+  }
+
+  // Restore media first: new R2 paths, best-effort (budget misses skip a file).
+  const urlRewrite = new Map<string, string>();
+  for (const [path, image] of images) {
+    try {
+      const { url } = await saveImage(env, image.bytes, image.ext);
+      urlRewrite.set(path, url);
     } catch {
       /* R2 budget or write failure — skip this image */
     }
   }
+  // a photo that could not be stored was never stored: its charge goes back
+  let unstored = 0;
+  (bundle.products || []).forEach((p: any, i: number) => {
+    if (originals[i] > 0 && !urlRewrite.has(internalPath(p.image_url)!)) unstored += originals[i];
+  });
+  if (unstored > 0) await refundPhoto(env, userId, unstored);
   const rewrite = (u: unknown): string => {
     if (typeof u !== 'string' || !u) return '';
     if (urlRewrite.has(u)) return urlRewrite.get(u)!;
@@ -211,12 +256,15 @@ export async function importBundle(
 
   for (const p of bundle.products || []) {
     const id = newId();
+    const photoBytes = originals[prodIds.length]; // aligned with bundle.products
     prodIds.push(id);
     const catIdx = Number.isInteger(p.category) ? p.category : null;
+    // the ledger entry makes this photo give its space back when it is removed
+    const restored = photoBytes > 0 && urlRewrite.has(internalPath(p.image_url)!);
     statements.push(
       stmt(env,
-        `INSERT INTO products (id, store_id, category_id, name, brand, sku, barcode, description, price, image_url, image_crop_url)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO products (id, store_id, category_id, name, brand, sku, barcode, description, price, image_url, image_crop_url, image_bytes, image_paid_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         id, storeId,
         catIdx != null && catIdx >= 0 && catIdx < catIds.length ? catIds[catIdx] : null,
         String(p.name || 'Product').slice(0, 200), String(p.brand || '').slice(0, 100),
@@ -224,7 +272,9 @@ export async function importBundle(
         String(p.description || '').slice(0, 1000),
         Number.isFinite(p.price) && p.price >= 0 ? p.price : null,
         rewrite(p.image_url),
-        rewrite(p.image_crop_url) || '')
+        rewrite(p.image_crop_url) || '',
+        restored ? photoBytes : 0,
+        restored ? userId : '')
     );
   }
 
@@ -263,8 +313,14 @@ export async function importBundle(
     );
   }
 
-  for (let i = 0; i < statements.length; i += 50) {
-    await env.DB.batch(statements.slice(i, i + 50));
+  try {
+    for (let i = 0; i < statements.length; i += 50) {
+      await env.DB.batch(statements.slice(i, i + 50));
+    }
+  } catch (err) {
+    // nothing was imported after all: the photo charge goes back
+    await refundPhoto(env, userId, originalsBytes - unstored);
+    throw err;
   }
   return { storeId };
 }

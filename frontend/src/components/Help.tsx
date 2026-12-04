@@ -1,15 +1,19 @@
 /**
  * FAQ and Settings — the two dialogs behind the Account menu (AccountMenu.tsx).
- * Both are plain modals over whatever page is open. Settings only exposes the
- * preferences the app already keeps per device (nothing here needs an
- * account): appearance, and the view a store opens in.
+ * Both are plain modals over whatever page is open. Settings exposes the
+ * preferences the app keeps per device (appearance, and the view a store opens
+ * in — neither needs an account) and, once signed in, every session of the
+ * account at once.
  */
-import { Link } from 'react-router-dom';
 import { useState, type ReactNode } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Modal } from './ui';
 import { useTheme, type ModePref } from '../theme';
-import { getViewPref, setViewPref, type MapView } from '../lib/prefs';
+import { getViewPref, setViewPref, getEnginePref, setEnginePref, type MapView, type EnginePref } from '../lib/prefs';
 import { MOON_ICON, SUN_ICON } from './ThemeSettings';
+import { useAuth } from '../App';
+import { api } from '../api';
+import { logoutHanko } from '../lib/hankoSession';
 
 const K = ({ children }: { children: string }) => <kbd>{children}</kbd>;
 
@@ -98,11 +102,13 @@ const QUESTIONS: { q: string; a: ReactNode }[] = [
     ),
   },
   {
-    q: 'Can I host it myself?',
+    q: 'What does the Photo plan add?',
     a: (
       <p>
-        Yes, for free — see the <Link to="/self-host">self-hosting page</Link>. Self-hosted instances include
-        product photos, which are a paid-plan feature of the hosted service.
+        Every account comes with 200 MB of photo storage — about 1,000 product photos. The Photo plan is{' '}
+        <b>$2 a month</b> for <b>10 GB</b> for as long as you're subscribed; cancel any time and it runs to the
+        end of the month you've paid for. Nothing is deleted when it ends: the account simply goes back to
+        200 MB for new photos. It's under <b>Account → Photo plan</b>.
       </p>
     ),
   },
@@ -153,7 +159,26 @@ function Segmented<T extends string>({
 
 export function SettingsModal({ onClose }: { onClose: () => void }) {
   const { mode, setMode } = useTheme();
+  const { user, refresh } = useAuth();
+  const navigate = useNavigate();
   const [view, setView] = useState<MapView>(getViewPref);
+  const [engine, setEngine] = useState<EnginePref>(getEnginePref);
+  const [signingOut, setSigningOut] = useState(false);
+
+  /** End this account's sessions on every device, and leave as signed out. */
+  const signOutEverywhere = async () => {
+    setSigningOut(true);
+    try {
+      // the Hanko session goes too, or the widget signs straight back in
+      await Promise.all([api.logoutEverywhere(), logoutHanko()]);
+    } catch {
+      /* shown as still signed in by refresh() */
+    } finally {
+      await refresh();
+      navigate('/');
+    }
+  };
+
   return (
     <Modal title="Settings" onClose={onClose}>
       <section className="settings-group">
@@ -183,7 +208,34 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
         />
         <p className="muted">The view a store opens in. You can still switch with the 2D / 3D buttons.</p>
       </section>
-      <p className="muted settings-note">Settings are saved on this device — no account needed.</p>
+      <section className="settings-group">
+        <h4>3D renderer</h4>
+        <Segmented
+          label="3D renderer"
+          value={engine}
+          onPick={(v) => { setEngine(v); setEnginePref(v); }}
+          options={[
+            { value: 'webgl', label: 'WebGL' },
+            { value: 'classic', label: 'Classic' },
+          ]}
+        />
+        <p className="muted">
+          How the 3D map is drawn. WebGL (three.js) hands the drawing to the GPU; Classic is the original canvas
+          renderer. A device without WebGL2 uses Classic.
+        </p>
+      </section>
+      {user && (
+        <section className="settings-group">
+          <h4>Sign-in</h4>
+          <p className="muted">
+            Signed in as {user.email}. “Sign out” in the Account menu ends this device's session only.
+          </p>
+          <button type="button" className="btn danger" disabled={signingOut} onClick={signOutEverywhere}>
+            {signingOut ? 'Signing out…' : 'Sign out on every device'}
+          </button>
+        </section>
+      )}
+      <p className="muted settings-note">Appearance, map view and renderer are saved on this device — no account needed.</p>
     </Modal>
   );
 }

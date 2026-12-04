@@ -1,11 +1,11 @@
 /**
- * Demo product photos, stored IN the database (the `media` table — parity
- * with backend/src/lib/media.js). They used to ship as static SPA assets
+ * Demo product photos, stored IN the database (the `media` table). They
+ * used to ship as static SPA assets
  * under frontend/public/demo-products; now a product references its photo by
  * url (`/media/<file>`) and the bytes live in D1.
  *
  * A Worker cannot bundle the photo set (several MB of images), so
- * scripts/load-demo-photos.mjs writes the files of backend/demo-products into
+ * scripts/load-demo-photos.mjs writes the files of demo-products into
  * D1 — the local database of `wrangler dev`, or the deployed one.
  */
 import type { Env } from './config';
