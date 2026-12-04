@@ -1,7 +1,7 @@
 # StoreMap — Project Review & Progress Tracker
 
-**As of** 2026-12-04 · **last commit** `a406dd9` · **live on item.place** `4f14bb8`
-(shopifyuberadd) — four commits, this round's work among them, are waiting to deploy
+**As of** 2026-12-04 · **last commit** `df58c7c` · **live on item.place** `df58c7c`
+(Worker version `72dbf495`) — nothing is waiting to deploy
 
 This is a plain-language review of every system in the project, the open risks in priority
 order, and a tracker of what is built, committed, live or still open. Read §1–2 for the
@@ -25,29 +25,27 @@ pharmacy, facility) because the wording adapts to the kind of place.
 |---|---|
 | Code | `frontend/` React + Vite — 91 TypeScript files, ~26.9k lines including tests · `worker/` Hono + D1 — 41 source files, ~7.9k lines, plus 16 test files · `e2e/` Playwright |
 | Tests (2026-12-04) | worker **134/134** in 14 files (115 unit, 19 on the real runtime) + types clean · frontend **403/403** in 30 files + types clean · e2e **9 journeys** |
-| Production | Cloudflare Worker `storemap` + D1 + R2 — the only server. Hanko sign-in **on** |
-| Deployed | `4f14bb8` — the six-feature build (shop-a-list, search analytics, item reports, store directory, any-building vocabulary, Shopify) |
-| Not deployed | `95d6cec` (the 13-item batch, the seeder ownership guard) · `03a3472` (the bot check removed) · `d6c9321` (one engine) · `a406dd9` (the Photo plan, per-session sign-in rows, the photo meter, validated bundle import, the WebGL engine, the R13 fix) |
+| Production | Cloudflare Worker `storemap` + D1 + R2 — the only server. Hanko sign-in **on**. Stripe is **not configured**, so the Photo plan is explained but not sold |
+| Deployed | `df58c7c` — everything in the repo: the six features of `4f14bb8`, then one engine, the Photo plan, sessions, the photo meter, the WebGL engine, the seeder fix, and the planogram work of this round |
+| Not deployed | Nothing: the live site and `main` are the same commit |
 
-How "what is live" was determined (checked 2026-12-04): the live `/api/auth/me` still
-answers with the old provider list — no `stripe` field, so it is not `95d6cec`, and no
-`photoPlan`, so it is not this round. A Worker deploy ships code and site together, so the
-whole live deployment is `4f14bb8`.
+How "what is live" was checked (2026-12-04): `npm run deploy` reported version
+`72dbf495`; the live `/api/auth/me` answers with `photoPlan`; the live database lists
+migrations up to `026-sessions`; and the ten post-deploy checks in §6.5 were run against
+item.place (eight by script, two still need a signed-in account).
 
 **What needs your attention, in order**
 
-1. **Production is behind, and the missing commit fixes a live data-loss bug.** On every
-   cold start the deployed demo seeder deletes any store whose slug is on its retired
-   list, without checking who owns it (§5, R1).
-2. **The deploy is not a quiet one.** It ends every existing sign-in, once (sessions are
-   rows now), and from then on product photos are metered (§5, R14, R15).
-3. **The Photo plan is built but not sold until Stripe is set up**: three secrets and a
+1. **The Photo plan is built but not sold until Stripe is set up**: three secrets and a
    webhook endpoint. The Worker refuses to sell unless the Price is exactly $2.00 USD a
    month (§5, R16).
-4. **The WebGL engine is on by default wherever WebGL2 exists**, on the strength of
+2. **The WebGL engine is on by default wherever WebGL2 exists**, on the strength of
    measurements taken with software GL (§5, R17).
-5. **The mobile rotate screen has never run on a real phone** (R5).
-6. Everything else that is not built yet is ranked in
+3. **The mobile rotate screen has never run on a real phone** (R5).
+4. **One effect of today's deploy is still playing out**: it ended every existing
+   sign-in, once, so anyone who was signed in signs in again with Hanko (R14). Product
+   photos are metered from now on; photos already stored started at 0 (R15).
+5. Everything else that is not built yet is ranked in
    [IMPROVEMENTS.md](IMPROVEMENTS.md).
 
 ---
@@ -89,7 +87,7 @@ are served by the API.
 Status legend: ✅ live and solid · 🟢 built and tested, waiting to deploy · 🟡 works, with an
 open caveat · 🔴 needs action
 
-### 3.1 Sign-in and sessions ✅ sign-in · 🟢 sessions: waiting to deploy
+### 3.1 Sign-in and sessions ✅
 
 **What it does.** One sign-in method: Hanko (passkeys, email passcodes, social sign-in).
 On the Worker, Cloudflare Access is an alternative. There is no built-in local login — the
@@ -122,9 +120,9 @@ dev and demo logins, and the optional bot check, were removed this round.
   sign in as those, so a demo store is edited through its spec or after its owner is
   reassigned.
 
-**Watch-outs.** Tokens issued before this change carry no `sid`, so everyone signs in again
-once after the deploy (R14). Rate limits are kept per Worker instance, so they throttle
-bursts rather than enforce a global quota.
+**Watch-outs.** Tokens issued before this change carry no `sid`, so everyone signed in
+again once when `df58c7c` deployed (R14). Rate limits are kept per Worker instance, so
+they throttle bursts rather than enforce a global quota.
 
 ### 3.2 Teams and roles ✅
 
@@ -134,7 +132,7 @@ Five roles: **owner** and **manager** (map and catalogue), **layout** (map only)
 (catalogue only), **viewer** (read only). Ownership is always checked by walking up to the
 store, so a guessed id reaches nothing.
 
-### 3.3 The editor (2D map) ✅ core · 🟢 latest changes in `95d6cec`
+### 3.3 The editor (2D map) ✅
 
 **What it does.** The owner's workspace at `/dashboard/stores/<id>`: draw shelves, walls,
 aisles, zones, entrances and points of interest; pin products; edit the catalogue; manage
@@ -162,7 +160,7 @@ space to pan"; a pin's Length goes up to 40 m in 2D and in 3D (height stays 3 m)
 4 opens the panel on the Items tab and highlights the handle; the dashboard's store cards
 no longer duplicate the shopper-view and export buttons that the editor already has.
 
-### 3.4 The 3D view ✅ classic engine · 🟢 WebGL engine and the drag fix: waiting to deploy
+### 3.4 The 3D view ✅ classic engine · 🟡 WebGL engine: live and on by default, measured only with software GL (R17)
 
 **What it does.** A walk-around 3D view of the same floor, with stocked shelves and a
 route ribbon. The camera flight along the route is written but switched off for now
@@ -212,7 +210,7 @@ indicative only: the GL was software-rendered, so real frame rates on a phone ar
 be measured (R17). Visually both engines draw the same picture; WebGL's edge antialiasing
 is a little harsher (hairline gaps between facings show as crisper one-pixel seams).
 
-### 3.5 Products, pins and item groups ✅ · 🟢 `imgRot` and 40 m in `95d6cec`
+### 3.5 Products, pins and item groups ✅
 
 **What it does.** Categories → products → pins. A pin is one row saying "this product is
 here": a floor, an x and y, a rotation, and a `meta` JSON block.
@@ -229,7 +227,7 @@ here": a floor, an x and y, a rotation, and a `meta` JSON block.
   on the map; `imgRot` is the quarter-turn of the product photo on the planogram
   (0/90/180/270).
 
-### 3.6 Planograms ✅ · 🟢 photo frame, rotation and row fit in `95d6cec`
+### 3.6 Planograms ✅
 
 **What it does.** A front elevation of one shelf — bays and rows — with each product's
 facing where its pin puts it. Three view modes: a schematic diagram, photo plus name, and
@@ -242,10 +240,26 @@ shelf run, the width from `w`.
 The shopper's view closes gaps between facings; the editor shows true positions. Large
 catalogue stores get a shelf "window" from the API instead.
 
-**What `95d6cec` changes.** Each photo keeps its own proportions, stands on the shelf board,
-and has its border drawn around the image itself. A Rotate button turns a selected photo a
-quarter at a time, and the turn survives moving the pin. A row of facings wider than the
-shelf is scaled down together instead of piling up.
+**Photo frame and rotation (`95d6cec`).** Each photo keeps its own proportions, stands on
+the shelf board, and has its border drawn around the image itself. In the editor a Rotate
+button turns a selected photo a quarter at a time, and the turn survives moving the pin.
+The planogram editor is reached from a pin's panel: click the shelf group's pin on the map,
+then **Edit planogram**. A row of facings wider than the shelf is scaled down together
+instead of piling up.
+
+**The homepage card** (`ShelfCard` in `frontend/src/components/Landing.tsx`). The two best
+demo shelves, chosen for photo coverage and for how well their size reads on a card
+(`usePlanogramPicks`), shown stocked as runs of facings with price labels. **Edit
+planogram** is a local sandbox — drag, resize, rows, length, and since `df58c7c` a Rotate
+button, which turns the photo for the item's whole run (one sideways facing between upright
+neighbours reads as a glitch). Nothing is saved.
+
+**A planogram is only as good as its photos.** The Screwdrivers & Plier Sets shelf reached
+the homepage with a 440×97 photo of one screwdriver lying flat, which shrank to a sliver in
+every planogram. Its two weakest photos were re-picked through the same openly-licensed
+pipeline as the rest (`worker/scripts/fetch-demo-photos-cc.mjs`), credited in
+`worker/demo-products/ATTRIBUTION-CC.md`, and loaded into the live database with
+`npm run photos -- --remote`.
 
 ### 3.7 Routes and trips ✅
 
@@ -287,7 +301,7 @@ the clicked product — no IP address, no user — and the owner sees top search
 counts, click-through, and the valuable list: **searched for and not in the store**, each
 one a click away from "Add as item".
 
-### 3.10 Item reports ✅ · 🟢 bot check removed
+### 3.10 Item reports ✅
 
 A signed-in shopper can report a product as misplaced. One open report per product per
 reporter, at most 20 a day each, and the route is rate-limited. The owner resolves or
@@ -308,7 +322,7 @@ A store has a `kind` — store, warehouse, library, office, pharmacy or facility
 changes the words the editor and viewer use (shelf / rack / stack, aisle / row / corridor)
 without touching the engine, and new stores can start from a building template.
 
-### 3.13 Photos and the storage meter 🟢 built, waiting to deploy
+### 3.13 Photos and the storage meter ✅ live since 2026-12-04
 
 **How it works**
 
@@ -339,7 +353,7 @@ without touching the engine, and new stores can start from a building template.
 product form then offers "See the Photo plan"; the dashboard's import opens the plan dialog
 with that message.
 
-### 3.14 Billing: the Photo plan 🟢 built · 🟡 not sold until Stripe is configured
+### 3.14 Billing: the Photo plan 🟡 live, but not sold until Stripe is configured
 
 **What it sells.** One paid plan: **$2.00 USD a month for 10 GB of photo storage**, as a
 Stripe subscription. While it is active the account's allowance is 10 GB. Cancelling runs
@@ -374,7 +388,7 @@ With no key or no Price the plan is explained in the dialog but not sold
 sale, but Stripe's renewals and cancellations then get a 503 and never reach the account
 (R16).
 
-### 3.15 Demo seeding 🔴 live bug, fix waiting to deploy
+### 3.15 Demo seeding ✅ ownership guard live since 2026-12-04
 
 **How it works.** Three example stores — Walmart, Home Depot and a Convenience Store — are
 built from specs (`worker/scripts/demo-specs.mjs`, `worker/scripts/demo-catalog.mjs`) with
@@ -382,20 +396,22 @@ the whole catalogue stocked, priced and photographed. The seeder runs on **every
 start** unless `SEED_DEMO` is `"false"`, and brings a demo store up to date when its spec
 changed.
 
-**The live bug (R1).** Each run first retires seven slugs the seeder no longer uses:
-`sunrise-grocers`, `freshmart-downtown`, `annex-market`, `harbor-warehouse`,
-`megamart-central`, `maple-corner`, `grand-mart`. In the deployed code it deletes whatever
-store holds the slug, whoever owns it. Slugs are made from store names, so a customer who
-names their store "Grand Mart" or one of the other six gets that slug, and the store —
-floors, products, pins, everything — is deleted the next time the Worker starts cold.
+**The bug it had (R1, closed 2026-12-04).** Each run first retires seven slugs the seeder
+no longer uses: `sunrise-grocers`, `freshmart-downtown`, `annex-market`,
+`harbor-warehouse`, `megamart-central`, `maple-corner`, `grand-mart`. In the code that was
+live until then it deleted whatever store holds the slug, whoever owns it. Slugs are made
+from store names, so a customer who names their store "Grand Mart" or one of the other six
+gets that slug, and the store — floors, products, pins, everything — was deleted the next
+time the Worker started cold.
 
-**The fix in `95d6cec`.** The seeder now acts only on stores owned by a demo account
+**The fix (`95d6cec`, live in `df58c7c`).** The seeder now acts only on stores owned by a
+demo account
 (`provider = 'dev'` with an `@storemap.demo` address). A customer's store on a retired slug
 is left alone, and an example store that someone claimed under their own sign-in is never
 rebuilt or filled in. The Worker's tests cover both cases (`worker/test/rebuild.test.ts`)
 and fail on the old code.
 
-### 3.16 Import, export, stock and API keys ✅ core · 🟢 bundle import validated and metered
+### 3.16 Import, export, stock and API keys ✅
 
 - **Transfer bundle.** A store exports as one JSON file (catalogue, pins, map elements,
   stock, media) and imports elsewhere; a bundle may embed up to 60 MB of images.
@@ -449,14 +465,15 @@ success code, so Shopify will not resend it.
   and two fonts. Stripe, Shopify, R2 signing and the token logic are written by hand with
   no SDK.
 
-### 3.19 Documentation 🟡
+### 3.19 Documentation ✅
 
-IMPROVEMENTS.md is rewritten (status and ranking), and this review and the quiz are being
-brought up to date with this round. ARCHITECTURE.md is mid-rewrite, and CODE_REFERENCE.md
-is the furthest behind: most of it still documents the removed server. When that pass
-lands, check that neither still describes a second server. The one stale piece of on-screen
-copy found last time is fixed: the invite panel now tells the employee to sign in "with the
-same sign-in you use" (`frontend/src/components/Team.tsx`).
+IMPROVEMENTS.md is rewritten (status and ranking); this review and the quiz cover the
+current code; ARCHITECTURE.md, CODE_REFERENCE.md, INFRASTRUCTURE.md, the deploy runbook and
+both READMEs were refreshed for one engine (none of them cites a path under the removed
+server any more). The one stale piece of on-screen copy found last time is fixed: the
+invite panel now tells the employee to sign in "with the same sign-in you use"
+(`frontend/src/components/Team.tsx`). A read-through of every file path those documents
+cite found none missing.
 
 ---
 
@@ -508,22 +525,22 @@ boot serves `frontend/dist`.
 
 | # | Severity | Issue | What to do |
 |---|---|---|---|
-| **R1** | **Critical — live now** | The deployed seeder deletes stores by slug without checking the owner (§3.15). | Deploy. The fix is committed (`95d6cec`). |
-| **R14** | **High — once, at the deploy** | The sessions migration ends every existing sign-in. A token issued before it carries no `sid`, and `currentUser` insists on one, so it is rejected: everyone signs in again, once. Nothing else changes — stores, photos and plan state are untouched. | Expected, not a bug. Say so before deploying and pick a quiet hour. Afterwards, sign in once and reload the dashboard (§6.5). |
-| **R15** | **Medium — from this deploy on** | Product photos become metered in production. On the live build nothing is counted today. | Nobody is blocked on day one: photos already stored when the migration ran start at 0 on the ledger, so only new uploads count. Every account has 200 MB, and a full one gets a 402 with a plain explanation and a link to the plan. Show the space left before an upload fails (K4 in IMPROVEMENTS.md). |
-| **R16** | **Medium** | The Stripe setup fails safely, but it can still fail. The Worker refuses to sell unless the Price is exactly $2.00 USD billed monthly (`verifyPlanPrice`), and its plan writes are idempotent. But with no key or no Price the plan is not sold at all; a mistyped `STRIPE_PHOTO_PRICE_ID` makes every checkout answer 502, with the reason only in the Worker's log; and a missing `STRIPE_WEBHOOK_SECRET` lets a sale through, then ignores Stripe's renewals and cancellations (the webhook answers 503). | Create the Price as recurring $2.00 USD a month, set the three secrets, register the endpoint for `invoice.paid` and the three subscription events, and make one test-mode payment end to end. After deploying, `GET /api/auth/me` must report `photoPlan.available` as true. |
+| **R14** | **Happened 2026-12-04** | The sessions migration ended every existing sign-in, once. A token issued before it carried no `sid`, and `currentUser` insists on one, so it was rejected. Nothing else changed — stores, photos and plan state are untouched. | Expected, not a bug. Anyone who was signed in signs in again with Hanko and reloads the dashboard. |
+| **R15** | **Medium — live since 2026-12-04** | Product photos are metered in production. | Nobody began over their allowance: photos already stored when the migration ran started at 0 on the ledger, so only new uploads count. Every account has 200 MB, and a full one gets a 402 with a plain explanation and a link to the plan. Show the space left before an upload fails (K4 in IMPROVEMENTS.md). |
+| **R16** | **Medium** | The Stripe setup fails safely, but it can still fail. The Worker refuses to sell unless the Price is exactly $2.00 USD billed monthly (`verifyPlanPrice`), and its plan writes are idempotent. But with no key or no Price the plan is not sold at all — the state on item.place today (`photoPlan.available` is false); a mistyped `STRIPE_PHOTO_PRICE_ID` makes every checkout answer 502, with the reason only in the Worker's log; and a missing `STRIPE_WEBHOOK_SECRET` lets a sale through, then ignores Stripe's renewals and cancellations (the webhook answers 503). | Create the Price as recurring $2.00 USD a month, set the three secrets, register the endpoint for `invoice.paid` and the three subscription events, and make one test-mode payment end to end. Then `GET /api/auth/me` must report `photoPlan.available` as true. |
 | **R17** | **Medium** | The WebGL engine is new and optional. It was measured only with software GL, so real-device frame rates are unknown. Devices without WebGL2, and any lost context, fall back to the classic engine; the editor and the home-page carousel stay classic. It is a second renderer to maintain. | Keep three.js to one file (`frontend/src/lib/threeScene.ts`) plus the shared overlay, and keep `frontend/src/lib/threeScene.test.ts` pinning its camera to the classic projection. Measure on real phones, then choose the default (K1 in IMPROVEMENTS.md). |
-| **R5** | Medium | The rotate screen was tested only in a desktop browser emulating a phone. On real devices the safe-area padding (notch, home bar) is expected to sit on the wrong edges when turned (not tested), and the turned layout still uses phone-width rules. | Try it on a real phone after deploying. |
+| **R5** | Medium | The rotate screen was tested only in a desktop browser emulating a phone. On real devices the safe-area padding (notch, home bar) is expected to sit on the wrong edges when turned (not tested), and the turned layout still uses phone-width rules. | Try it on a real phone. |
 | **R18** | Low | three.js is a large second download: its chunk is ≈530 KB, 134 KB gzipped. | Already contained: the chunk is lazy-loaded, and only when a 3D view opens with WebGL chosen, so a visitor who stays in 2D never downloads it. Keep nothing in the main bundle from importing it. |
-| **R9** | Low | The reference docs are mid-refresh: CODE_REFERENCE.md still documents the removed server in most of its entries, and ARCHITECTURE.md is half rewritten (§3.19). | When that pass lands, check that neither still describes a second server. |
 | **R11** | Info | Shopify has never run against a real shop. | Connect one store when you have a custom app token. |
 | **R12** | Info | A Shopify event that fails mid-processing is not retried. | Consider recording failures on the integration and showing them in the editor. |
-| **R13** | **Resolved 2026-12-04** | Dragging the 3D view was slow on the largest example stores. Each camera move re-ran React, and because `ViewerPage` passed a fresh `elements.filter(...)` to the map on every render, the whole scene and its BSP were rebuilt and every pin's shelf anchor recomputed — although none of that depends on the camera. | Fixed for both engines: `floorEls` is memoised in `ViewerPage.tsx`, pin anchors are memoised (`pins3d`), the stocking is its own layer (`stockFacesList`), and camera moves go through `moveCam` (§3.4). Measured per pointer move under a 6× CPU slowdown, on Walmart / Home Depot: about 200–300 ms before, 2.2 / 2.5 ms on WebGL and 24.8 / 33.9 ms on classic after. |
+| **R13** | **Resolved 2026-12-04** | Dragging the 3D view was slow on the largest example stores. Each camera move re-ran React, and because `ViewerPage` passed a fresh `elements.filter(...)` to the map on every render, the whole scene and its BSP were rebuilt and every pin's shelf anchor recomputed — although none of that depends on the camera. | Fixed for both engines, and live since 2026-12-04: `floorEls` is memoised in `ViewerPage.tsx`, pin anchors are memoised (`pins3d`), the stocking is its own layer (`stockFacesList`), and camera moves go through `moveCam` (§3.4). Measured per pointer move under a 6× CPU slowdown, on Walmart / Home Depot: about 200–300 ms before, 2.2 / 2.5 ms on WebGL and 24.8 / 33.9 ms on classic after. |
 
-**Closed or retired this round**
+**Closed or retired**
 
 | # | Was | Now |
 |---|---|---|
+| R1 | The deployed seeder deleted stores by slug without checking who owns them (§3.15) | Fixed in `95d6cec`; live since the deploy of `df58c7c` on 2026-12-04 |
+| R9 | The reference docs mostly described the removed server | ARCHITECTURE.md and CODE_REFERENCE.md were rewritten for one engine (§3.19) |
 | R2 | The billing rules contradicted the pricing page | The Photo plan replaced them: one plan, one price, and photos open to every account up to its allowance (§3.14) |
 | R3 | A Stripe credit was not crash-safe | Plan writes are idempotent — there is no "record, then credit" pair left to split |
 | R4 | Photo usage never went down | The meter is a ledger with refunds (§3.13) |
@@ -548,39 +565,47 @@ Update this section after each deploy. Status legend:
 
 | Commit | Date | What it contains | Live? |
 |---|---|---|---|
-| `4f14bb8` shopifyuberadd | 2026-12-02 | Six-feature batch: shop-a-list, search analytics, item reports, store directory, any-building vocabulary, Shopify (69 files, +5,468) | Yes |
-| `95d6cec` stripeadd | 2026-12-02 | The 13-item batch and the seeder ownership guard (48 files, +2,416). Its billing code has since been replaced by the Photo plan | No |
-| `03a3472` devremove | 2026-12-04 | The bot check removed (3 files, −161) | No |
-| `d6c9321` renderchange | 2026-12-04 | One engine: the second server, its deploy kit and its in-app page removed, with the per-plan photo gate and the dev and demo logins; demo scripts and photos moved under `worker/` (837 files, +1,477 / −10,483) | No |
-| `a406dd9` efdfdf | 2026-12-04 | The Photo plan, the photo meter, sessions, validated bundle import, the WebGL engine and the R13 fix; the test harness, the integration suite, new e2e journeys and CI; IMPROVEMENTS.md (83 files, +3,845 / −1,141) | No |
+| `4f14bb8` shopifyuberadd | 2026-12-02 | Six-feature batch: shop-a-list, search analytics, item reports, store directory, any-building vocabulary, Shopify (69 files, +5,468) | Yes, since 2026-12-02 |
+| `95d6cec` stripeadd | 2026-12-02 | The 13-item batch and the seeder ownership guard (48 files, +2,416). Its billing code has since been replaced by the Photo plan | Yes, since 2026-12-04 |
+| `03a3472` devremove | 2026-12-04 | The bot check removed (3 files, −161) | Yes, since 2026-12-04 |
+| `d6c9321` renderchange | 2026-12-04 | One engine: the second server, its deploy kit and its in-app page removed, with the per-plan photo gate and the dev and demo logins; demo scripts and photos moved under `worker/` (837 files, +1,477 / −10,483) | Yes, since 2026-12-04 |
+| `a406dd9` efdfdf | 2026-12-04 | The Photo plan, the photo meter, sessions, validated bundle import, the WebGL engine and the R13 fix; the test harness, the integration suite, new e2e journeys and CI; IMPROVEMENTS.md (83 files, +3,845 / −1,141) | Yes, since 2026-12-04 |
+| `df58c7c` planogramrotate | 2026-12-04 | The documentation pass for one engine; Rotate on the homepage planogram card and its header fix; two demo photos re-picked (20 files, +3,077 / −1,568) | Yes — deployed 2026-12-04 as Worker version `72dbf495` |
+
+All five commits went live in one deploy. On its first request the live database ran
+migrations 024–026; its six stores (the three examples and three customer stores) and
+1,965 products were the same before and after. The demo photos were then loaded into it:
+20 written (the 18 the live database lacked and the 2 re-picked below), none removed.
 
 ### 6.2 Feature tracker
 
 | What | Status | To finish it |
 |---|---|---|
-| One engine: the second server and its mirroring rule removed; demo scripts and photos moved under `worker/` | 🟢 committed in `d6c9321` | Deploy |
-| Seeder ownership guard (fixes the live deletion bug) | 🟢 committed in `95d6cec` | Deploy |
-| Sign-in sessions: one row per sign-in; Sign out ends it; "Sign out on every device" | 🟢 committed in `a406dd9` | Deploy — everyone signs in again once (R14) |
-| Photo meter as a ledger: charged on upload, swapped on replace, returned on remove | 🟢 committed in `a406dd9` | Deploy (R15) |
-| Photo plan: $2.00 a month for 10 GB — checkout, return confirmation, cancel at period end, resume, webhooks | 🟡 committed in `a406dd9`; tested against a Stripe stand-in only | The three secrets and the webhook endpoint, then one test-mode payment (§6.6) |
-| Bundle import: every image validated, product photos metered, before a row is written | 🟢 committed in `a406dd9` | Deploy |
-| WebGL engine for the 3D map, with a per-device switch and a classic fallback | 🟢 committed in `a406dd9` | Deploy; then measure on real phones (R17) |
-| 3D drag speed on the largest stores (R13) | 🟢 fixed in `a406dd9` | Deploy |
-| Dev login and demo login removed | 🟢 committed in `d6c9321` | Deploy |
-| Bot check removed | 🟢 committed in `03a3472` | Deploy |
-| Test harness, Worker integration suite, new e2e journeys, CI rebuilt around one engine | 🟢 committed in `a406dd9` | — |
-| Docs: IMPROVEMENTS.md rewritten; this review and the quiz updated for this round | 🟡 IMPROVEMENTS.md committed; the review and quiz are in this pass | Finish the pass, and bring ARCHITECTURE.md and CODE_REFERENCE.md in line (R9) |
-| Dashboard: shopper-view and export buttons removed from store cards | 🟢 | Deploy |
-| Mobile rotate screen (button under the zoom controls) | 🟡 in `95d6cec` | Deploy, then check on a real phone |
-| Pin Length up to 40 m (2D and 3D) | 🟢 | Deploy |
-| Product tool renamed "Add item group" | 🟢 | Deploy |
-| Hints: no arrow-key text; "lock items or drag empty space to pan" | 🟢 | Deploy |
-| Lock button renamed "Lock" | 🟢 | Deploy |
-| 3D pinch direction | 🟢 | Deploy |
-| Tour step 4 opens the panel and highlights its handle | 🟢 | Deploy |
-| Analytics and Reports moved under the Store tab | 🟢 | Deploy |
-| Planogram: border around the photo, Rotate button, rows that fit | 🟢 | Deploy |
-| Homepage planogram example that looks stocked, with price labels | 🟢 | Deploy |
+| One engine: the second server and its mirroring rule removed; demo scripts and photos moved under `worker/` | ✅ | — |
+| Seeder ownership guard (fixes the live deletion bug) | ✅ | — |
+| Sign-in sessions: one row per sign-in; Sign out ends it; "Sign out on every device" | ✅ | — |
+| Photo meter as a ledger: charged on upload, swapped on replace, returned on remove | ✅ | Show the space left before an upload fails (K4 in IMPROVEMENTS.md) |
+| Photo plan: $2.00 a month for 10 GB — checkout, return confirmation, cancel at period end, resume, webhooks | 🟡 live, but tested against a Stripe stand-in only, and not sold while Stripe is unconfigured | The three secrets and the webhook endpoint, then one test-mode payment (§6.6) |
+| Bundle import: every image validated, product photos metered, before a row is written | ✅ | — |
+| WebGL engine for the 3D map, with a per-device switch and a classic fallback | 🟡 live and on by default; measured only with software GL | Measure on real phones, then settle the default (R17) |
+| 3D drag speed on the largest stores (R13) | ✅ | — |
+| Dev login and demo login removed | ✅ | — |
+| Bot check removed | ✅ | — |
+| Test harness, Worker integration suite, new e2e journeys, CI rebuilt around one engine | ✅ | — |
+| Docs: IMPROVEMENTS.md rewritten; the reference docs, the deploy runbook, both READMEs, this review and the quiz updated for one engine | ✅ | — |
+| Planogram on the homepage card: Rotate in its edit mode, and a long shelf name no longer pushes the button off its line | ✅ | — |
+| Demo photos for the Screwdrivers & Plier Sets shelf: a cased screwdriver set and a fanned set of hex keys, both openly licensed | ✅ | — |
+| Dashboard: shopper-view and export buttons removed from store cards | ✅ | — |
+| Mobile rotate screen (button under the zoom controls) | 🟡 live | Check it on a real phone (R5) |
+| Pin Length up to 40 m (2D and 3D) | ✅ | — |
+| Product tool renamed "Add item group" | ✅ | — |
+| Hints: no arrow-key text; "lock items or drag empty space to pan" | ✅ | — |
+| Lock button renamed "Lock" | ✅ | — |
+| 3D pinch direction | ✅ | — |
+| Tour step 4 opens the panel and highlights its handle | ✅ | — |
+| Analytics and Reports moved under the Store tab | ✅ | — |
+| Planogram: border around the photo, Rotate button, rows that fit | ✅ | — |
+| Homepage planogram example that looks stocked, with price labels | ✅ | — |
 | Shop-a-list links (`?list=`) and list builder | ✅ | — |
 | Search analytics | ✅ | — |
 | Item reports | ✅ | — |
@@ -600,30 +625,39 @@ measurement of the WebGL engine (K1).
 One item the previous review could not verify is now confirmed: imported media goes
 through the same image-bytes check as uploads (§3.16).
 
-### 6.4 What deploying this round changes
+### 6.4 What this round changed on the live site (deployed 2026-12-04)
 
-**Shoppers and owners will see**
+**Shoppers and owners see**
 
 - Editor: "Add item group" tool, a "Lock" button, new hint wording, Analytics and Reports
   inside the Store tab, tour step 4 opening the panel, pin Length up to 40 m.
-- Planograms: a border around each photo, a Rotate button, and rows that fit the shelf.
-- Homepage: a stocked-looking planogram example with price labels.
+- Planograms: a border around each photo, a Rotate button in the editor's planogram and
+  on the homepage card's edit mode, and rows that fit the shelf.
+- Homepage: a stocked-looking planogram example with price labels, whose Screwdrivers &
+  Plier Sets shelf now shows a cased screwdriver set and a fanned set of hex keys instead
+  of a flat sliver and a pale wash.
 - Dashboard: store cards without the duplicated buttons.
 - Phones: a rotate button under the zoom controls, and pinching in 3D zooms the right way.
 - The 3D map: a WebGL / Classic switch above the zoom buttons, and "3D renderer" in
   Settings.
 - Account menu: "Photo plan" — 200 MB free, and $2.00 a month for 10 GB, sold only once
   Stripe is configured.
-- Everyone is signed out once and signs in again with Hanko.
+- Everyone who was signed in was signed out once, and signs in again with Hanko.
 
 **Behind the scenes**
 
 - The seeder only touches demo-owned stores.
-- Three migrations run: the photo ledger, the plan, sessions.
-- Product photos are metered from then on; photos already stored start at 0.
+- Three migrations ran: the photo ledger, the plan, sessions.
+- Product photos are metered from then on; photos already stored started at 0.
 - The "any email" login route is gone for good, and so is the bot check.
 
 ### 6.5 Checks after deploying
+
+**Run against item.place on 2026-12-04, after the deploy of `df58c7c`.** Checks 1–6, 9 and
+10 passed (1 and 10 by `curl`, the rest by a scripted browser — 2, 3, 4, 5, 6 and 9). Checks
+7 and 8 need a signed-in account, so they are still to do. Two further checks passed: the
+two re-picked photos are served byte-for-byte as committed, and the Worker's log showed 35
+requests, all answered, with no error.
 
 About five minutes, all read-only:
 
@@ -649,37 +683,51 @@ About five minutes, all read-only:
 
 ### 6.6 Decisions needed from you
 
-1. **When to deploy.** This round is committed and tested, and none of it is live.
-   Deploying signs everyone out once and starts the photo meter.
-2. **Stripe.** Whether to sell the Photo plan from the first day: it takes three secrets
-   and one webhook endpoint (§3.14). Test-mode keys first; live keys after one test
-   payment.
-3. **The default 3D engine.** WebGL is the default wherever WebGL2 exists, on the strength
+1. **Stripe.** Whether to sell the Photo plan from today: it takes three secrets and one
+   webhook endpoint (§3.14). Test-mode keys first; live keys after one test payment.
+2. **The default 3D engine.** WebGL is the default wherever WebGL2 exists, on the strength
    of software-GL numbers. Keep it until real phones are measured (K1), or start on the
    classic engine until then?
-4. **The rotate screen on a real phone**, after the deploy (R5).
-5. **What to build next.** The ranking is in IMPROVEMENTS.md; say which item to pick up.
+3. **The rotate screen on a real phone** (R5).
+4. **What to build next.** The ranking is in IMPROVEMENTS.md; say which item to pick up.
 
 ### 6.7 Next actions, in order
 
-1. **Deploy** — your call: `npm run deploy` in `worker/` (it builds the site first). This
-   closes the live deletion bug. Before deploying the login removal, check who owns the
-   three example stores on item.place: if one still belongs to a demo account, nobody will
-   be able to edit it in the browser afterwards. Look:
-   `npx wrangler d1 execute storemap --remote --command "SELECT s.slug, u.email FROM stores s JOIN users u ON u.id = s.owner_id"`.
-   To move one to your own account:
-   `UPDATE stores SET owner_id = '<your user id>' WHERE slug = '<slug>'`.
-2. Tell anyone who signs in that they will do it once more after the deploy (R14).
-3. Run the checks in §6.5.
-4. Set the three Stripe secrets and the webhook endpoint; make one test-mode payment and
+1. Sign in once with Hanko (the deploy ended every session), then run checks 7 and 8 in
+   §6.5 — the Photo plan dialog, and Sign out followed by Back.
+2. Set the three Stripe secrets and the webhook endpoint; make one test-mode payment and
    watch the allowance rise to 10 GB (R16).
-5. Try the rotate screen on a real phone (R5).
-6. Measure the WebGL engine on real phones, then settle the default (R17, K1).
-7. Pick the next item from the ranked list in IMPROVEMENTS.md.
+3. Try the rotate screen on a real phone (R5).
+4. Measure the WebGL engine on real phones, then settle the default (R17, K1).
+5. Pick the next item from the ranked list in IMPROVEMENTS.md.
 
 ---
 
 ## 7. Change log
+
+**2026-12-04 — deployed; Rotate on the homepage planogram; two demo photos re-picked**
+
+- **Deployed.** `df58c7c` is live on item.place (Worker version `72dbf495`), closing the
+  live deletion bug (R1). On the first request the live database ran migrations 024–026;
+  its six stores and 1,965 products were unchanged. The demo photos were loaded into it:
+  20 written, none removed. Everyone signs in again once (R14), and product photos are
+  metered from now on (R15).
+- **Homepage planogram card.** Its edit mode has a Rotate button, next to the photo-width
+  slider: a quarter-turn at a time for the item's whole run, back to upright on the fourth.
+  A long shelf name used to push the "Edit planogram" button onto a line of its own; it now
+  wraps beside it.
+- **Screwdrivers & Plier Sets.** The demo photo for "Screwdriver Set 12pc" was a single
+  screwdriver lying flat, 440×97 pixels — on every planogram it shrank to a sliver, and it
+  was the second card on the homepage. It is now a cased screwdriver set (CC BY-SA 4.0,
+  Dnyaneshwari Dalvi); the hex keys, a pale landscape shot, are now a fanned set on white
+  (public domain, Scott Ehardt). Both were picked through the photo pipeline's own rules
+  and are credited in `worker/demo-products/ATTRIBUTION-CC.md`. The fetcher now searches
+  "screwdriver set" for that item.
+- **Tests.** Frontend 403 (new: the homepage card, and the editor's Rotate), Worker 134,
+  e2e 9.
+- **Risks.** R1 and R9 closed; R14 happened as expected; R15 is live. Still open: Stripe
+  (R16) and the two real-phone checks (R5, R17).
+- **Committed** as `df58c7c`, with the documentation pass for one engine.
 
 **2026-12-04 — one engine, the Photo plan, sessions, two 3D engines**
 
@@ -700,9 +748,9 @@ About five minutes, all read-only:
   frontend 400, e2e 9; CI rebuilt around one engine. The Node server's 95 tests went with
   it.
 - **Risks.** R13 resolved; R2, R3, R4, R8 and R10 closed by this work; R6 and R7 retired;
-  R14–R18 added. R1 is still live until the deploy.
-- **Committed** as `d6c9321` (one engine) and `a406dd9` (the rest). Not deployed when this
-  was written.
+  R14–R18 added. R1 stayed live until the deploy later the same day.
+- **Committed** as `d6c9321` (one engine) and `a406dd9` (the rest); deployed, with
+  `df58c7c`, on 2026-12-04.
 
 **2026-12-03 — previous review.** Found the live deletion bug (R1), the billing
 contradiction (R2) and the slow 3D drag (R13).
