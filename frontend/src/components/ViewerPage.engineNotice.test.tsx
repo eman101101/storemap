@@ -20,7 +20,7 @@ vi.mock('../lib/threeScene', () => ({
   },
 }));
 
-const NOTICE = 'Switched to the classic 3D engine — WebGL ran slowly on this device. You can switch it back in Settings.';
+const NOTICE = 'Switched to the classic 3D engine — WebGL ran slowly on this device. The WebGL button on the map switches it back.';
 
 const payload = (): PublicStorePayload => ({
   store: {

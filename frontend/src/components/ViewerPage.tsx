@@ -1326,7 +1326,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
               role="status"
               style={{ pointerEvents: 'auto', width: 'max-content', maxWidth: 'calc(100% - 24px)', ...(offline ? { top: 'calc(var(--viewer-top, 66px) + 44px)' } : null) }}
             >
-              Switched to the classic 3D engine — WebGL ran slowly on this device. You can switch it back in Settings.
+              Switched to the classic 3D engine — WebGL ran slowly on this device. The WebGL button on the map switches it back.
               <button className="route-badge-x" style={{ color: 'inherit', verticalAlign: 'middle' }} onClick={() => setEngineNotice(false)} aria-label="Dismiss">
                 ✕
               </button>
