@@ -59,7 +59,10 @@ with **Hanko**
   face.
 - **Pick your renderer** — a toggle above the zoom buttons (or Settings →
   **3D renderer**) switches between WebGL and classic; the choice is kept per
-  device.
+  device. If WebGL draws too slowly on a device, the map switches itself to
+  classic once and says so.
+- **Big catalogues** — a store with more than 2,000 items opens with its first
+  2,000 and fetches the rest a page at a time ("Show more products").
 - **Themes** — light/dark/system appearance for the whole app via the
   **Account** menu in the top bar (which also holds sign-in, FAQ and Settings),
   saved per device. Dark mode restyles the whole UI **and the 3D map**
@@ -87,6 +90,9 @@ with **Hanko**
   read-only), *Stock* (adjust stock, edit products — maps stay read-only),
   *Viewer* (read-only). Invite links work 48h and only for the invited email;
   the owner keeps billing & deletion and can change anyone's role later.
+- **Activity log** — who invited, removed or changed the role of a member,
+  connected Shopify, created an API key or deleted a store, in the Team modal
+  (managers and owners).
 - **Move a store** — export it as one file (floors, map, catalogue, pins,
   stock and its images) and import it into another account. Every embedded
   image is verified before anything is written, and the photos it brings
@@ -124,79 +130,28 @@ with **Hanko**
 - Storage is metered by the bytes a product's original photo takes. Replacing
   a photo swaps the charge; removing a photo, a product or a whole store gives
   the space back.
+- **Manage payment** — from the plan dialog, a subscriber opens Stripe's
+  Customer Portal to change card or see an invoice.
 
 **Stock**
 - Built-in stock tracking: per-product levels, adjust/set counts, full movement log
-- CSV interchange: paste-import products/stock, export `catalog.csv`
-- CSV interchange: paste-import products and stock counts from any spreadsheet or
-  system, and export the catalog any time (`catalog.csv`)
-- CSV export (`/api/stores/:id/catalog.csv`) in a standard interchange format
+- **CSV import** — under Products in the editor (and on the Stock page): drop or
+  paste a file, check which column feeds what, and get a row-by-row report of
+  what was saved; export `catalog.csv` any time
 - **StockTrack API** — an independent, key-based tracking API (`/api/v1`) any third party
   (POS, e-commerce, scripts, even another StoreMap store) can use to read and update stock
 
-## Quick start (local)
-
-Requirements: **Node.js** (CI runs 24) and npm.
-
-```bash
-# 1. install
-npm install --prefix worker && npm install --prefix frontend
-
-# 2. build the SPA — the Worker serves frontend/dist
-npm --prefix frontend run build
-
-# 3. run the Worker (the only engine) on http://localhost:8787
-cd worker && npm run dev            # = wrangler dev --config ../wrangler.jsonc
-```
-
-`npx wrangler dev` from the repo root is the same thing; it uses a Wrangler
-installed on the machine or fetches one, while `worker/` pins the version the
-project is tested with. For hot-reloading UI work run the Vite dev server
-beside it: `cd frontend && npm run dev` (port 5173, proxying `/api`,
-`/uploads` and `/media` to 8787).
-
-To put it online, `npm run deploy` from `worker/` builds the SPA and deploys
-the Worker — see [docs/DEPLOY-CLOUDFLARE.md](docs/DEPLOY-CLOUDFLARE.md).
-
-Sign-in is Hanko only — there is no built-in local login. Until a Hanko project
-is connected (step 2 of "Deploying online" below) the login page says so; the
-editor can still be tried without an account — on the homepage, **Edit a copy —
-free** opens a demo map in the no-account sandbox.
-
-The three homepage example stores — **Walmart Example** (`/s/walmart-example`,
-a 96×62 m big-box plan), **Home Depot Example** (`/s/home-depot-example`) and
-**Convenience Store Example** (`/s/convenience-store-example`, a 15.9×13.2 m
-convenience-store plan). The Worker seeds them on every cold start (`SEED_DEMO`,
-on by default; `"false"` turns it off), under demo accounts nobody can sign
-in as.
-
-Every shelf in them is one titled item group — a single map pin, with the items
-living inside its planogram — and every catalogue item faces on a shelf (an item
-with no facing would list as "out of stock" in a search). Every item carries a
-photo, looked up from `scripts/demo-photos.json` (both scripts run from
-`worker/`):
-
-```bash
-node scripts/fetch-demo-photos.mjs        # grocery items — Open Food Facts
-node scripts/fetch-demo-photos-cc.mjs     # everything else — openly-licensed photos
-```
-
-Both are resumable and rate-limit aware (the sources
-allow a few hundred look-ups a day), so running one again on a later day
-upgrades the items still showing a generated packshot.
-
-**The photos live in the database, not in the frontend.** The files sit in
-`worker/demo-products/` (photo credits: the `ATTRIBUTION*.md` files there);
-`npm run photos` in `worker/` loads them into the `media` table and products
-reference them at `/media/<file>`. A present store is updated in place when its
-photos change — it is never rebuilt for a photo — so product ids stay stable.
-The Worker can't bundle the set, so load it into its database by hand:
-`npm run photos` for `wrangler dev`, `npm run photos -- --remote` for a
-deployment.
+**Under the hood**
+- **Backups** — the hourly cron writes a compressed database dump to the media
+  bucket when the newest is over 20 hours old, keeps the last 14, and
+  `/api/health` says whether one exists
+- **Error tracking** — Worker and app errors can be reported to Sentry or GlitchTip once a
+  DSN is set; nothing is sent without one
 
 ## Tests
 
-Three suites guard the mapping functionality so it won't break:
+Three suites guard the mapping functionality so it won't break. Each runs
+from its own folder once that package's dependencies are installed:
 
 **Worker** (Vitest — the server):
 
@@ -204,20 +159,22 @@ Three suites guard the mapping functionality so it won't break:
 cd worker
 npm run typecheck     # tsc --noEmit
 npm run lint          # ESLint (flat config)
-npm test              # 193 tests in 19 files
+npm test              # 486 tests in 44 files
 ```
 
-173 unit tests in 18 files run over a SQLite-backed D1 double
+422 unit tests in 34 files run over a SQLite-backed D1 double
 (`worker/test/helpers/d1.ts`), so the real SQL runs: crypto and sessions,
 Hanko and Access token verification, element validation, CSV, the photo meter,
-the Photo plan against a stand-in for Stripe, Shopify, the example specs — and
-the routes themselves, called in process through the real Hono app
+the Photo plan against a stand-in for Stripe, Shopify, the example specs,
+backups, the audit log, error reports, the deploy chain — and the routes
+themselves, called in process through the real Hono app
 (`worker/test/helpers/api.ts`): who may do what, what each field accepts,
-deleting and duplicating a store, the public search and its limit, the
-transfer bundle. The
-other 20 (`worker/test/integration/worker.test.ts`) run the **real Worker
+deleting and duplicating a store, the public search and its limit, the public
+pager, the cross-site check, the transfer bundle. The
+other 64, in 10 files under `worker/test/integration/`, run the **real Worker
 runtime** through Wrangler's test harness (`worker/test/harness.ts`) — a local
-D1, a local R2, the built SPA and real HTTP — so they need the SPA built first
+D1, a local R2, the built SPA, real HTTP and the declared rate-limit
+bindings — so they need the SPA built first
 (`npm --prefix frontend run build`).
 
 **Frontend** (Vitest + Testing Library, jsdom):
@@ -225,13 +182,15 @@ D1, a local R2, the built SPA and real HTTP — so they need the SPA built first
 ```bash
 cd frontend
 npm run lint           # ESLint (flat config); react-hooks/exhaustive-deps is an error
-npm test               # 484 tests in 37 files: coordinate transforms, hit-testing, resize/translate,
+npm test               # 666 tests in 53 files: coordinate transforms, hit-testing, resize/translate,
                        # shelf planogram computation, element parse/serialise,
                        # ShelfDetail component (bays, levels, facings, interactions),
                        # wayfinding (nav grid, A* around shelves, unreachable goals,
                        # routes ending in the aisle at the full clearance, trips),
                        # 3D projection, box/route mesh building, the shared overlay,
-                       # the WebGL camera, the Account menu, the Photo plan dialog,
+                       # the WebGL camera, the BSP's idle build and the frame guard,
+                       # the paged viewer, the CSV import, the error reporter,
+                       # the Account menu, the Photo plan dialog,
                        # the editor hooks (pins, autosave, side panel, product
                        # placement, planogram edits), the editor tour, types
 ```
@@ -259,55 +218,6 @@ dependencies too (`npm ci --prefix ../worker`). CI runs all three suites on
 every push (`.github/workflows/ci.yml`): `frontend`, `worker` (builds the SPA
 first, then typecheck + tests) and `e2e`.
 
-## Deploying online
-
-**Cloudflare Workers (recommended — free tier, ~20 min):** follow the ordered
-runbook in [docs/DEPLOY-CLOUDFLARE.md](docs/DEPLOY-CLOUDFLARE.md) — deploy
-(D1 + R2 + edge assets), then lock-down, sign-in, selling the Photo plan,
-custom domain and rate limiting. The scale plan behind it lives in
-[docs/INFRASTRUCTURE.md](docs/INFRASTRUCTURE.md).
-
-StoreMap on your own hardware is a separate project: the `storemaplocal` branch
-follows `eman101101/storemaplocal.git`.
-
-### 1. Configure environment
-
-Deploy config is `wrangler.jsonc` at the repo root (bindings, the hourly cron
-and the plain vars); secrets are set with `npx wrangler secret put NAME` or in
-the dashboard:
-
-| Setting | Notes |
-|---|---|
-| `PUBLIC_BASE_URL` | Plain var. Your public HTTPS origin once it is fixed, e.g. `https://map.myshop.com`; empty = the request origin |
-| `HANKO_API_URL` | Secret. The Hanko tenant URL (step 2) |
-| `STRIPE_SECRET_KEY` · `STRIPE_PHOTO_PRICE_ID` · `STRIPE_WEBHOOK_SECRET` | Secrets. Sell the Photo plan (runbook, step 4b); unset, the plan is explained but not sold |
-| `CREDENTIALS_KEY` | Optional secret. Seals stored Shopify tokens; generated for you when unset |
-
-### 2. Hanko sign-in
-
-1. Create a free project at [cloud.hanko.io](https://cloud.hanko.io) and set its **App URL**
-   to `https://YOUR-DOMAIN` (exactly — the sign-in token's audience must match it)
-2. Copy the project's **API URL** (`https://<tenant>.hanko.io`) into `HANKO_API_URL`
-
-Passkeys and email passcodes work with no further setup. To offer Google / GitHub /
-Microsoft sign-in too, add them as providers *inside* the Hanko console — no change here.
-
-The hourly Shopify re-sync is part of the Worker's cron (`triggers.crons` in
-`wrangler.jsonc`) and runs only for stores that are connected.
-
-### 3. Run it
-
-```bash
-cd worker && npm run deploy   # builds the SPA, then `wrangler deploy`
-```
-
-The first request to the deployed Worker migrates the database and lays out
-the example stores.
-
-### Health check
-
-`GET /api/health` → `{"ok":true,…}`.
-
 ## Security notes
 
 - Sessions: one row per sign-in. The `st_session` cookie is an HMAC-signed
@@ -329,27 +239,40 @@ the example stores.
   5-minute replay window), and the Photo plan's Price is checked against the
   advertised terms before anything is sold
 - Every nested resource is ownership- and role-checked server-side
+- Cross-site requests: a mutating `/api` route that can carry the session
+  cookie is refused with 403 when the browser says `Sec-Fetch-Site: cross-site`,
+  or when `Origin` names another site — unless the browser says `same-origin`
+  (a proxy in front). Webhooks (verified by signature) and `/api/v1/*`
+  (opened with an API key) are exempt
 - Parameterized SQL only; uploads limited to PNG/JPEG/WebP ≤ 10 MB
   with magic-byte validation (the same gate applies to every image inside an
-  imported store bundle); login endpoints rate-limited; standard hardening headers
+  imported store bundle); the open and expensive routes rate-limited on five
+  shared Rate Limiting bindings (in memory where a binding is absent); standard hardening headers
+- A failed request, a failed webhook and a failed cron are reported to Sentry
+  or GlitchTip when `SENTRY_DSN` is set — no request body, and emails, IP
+  addresses and query strings stripped out first
 - No built-in local login: the only ways in are Hanko and Cloudflare Access
 
 ## Project layout
 
 ```
 wrangler.jsonc     the Worker's deploy config: D1 binding DB, R2 binding MEDIA,
-                   the SPA's assets, vars, the hourly cron
+                   the SPA's assets, vars, five Rate Limiting bindings, the hourly cron
 worker/            the only engine — a Cloudflare Worker (Hono + D1 + R2)
   src/index.ts     entry point: middleware, route mounting, the hourly cron
   src/routes/      auth, stores, floors, catalog, public, uploads, stock,
                    data (CSV + StockTrack v1), features, members, webhooks
   src/photos.ts    the photo meter  ·  src/stripe.ts  the Photo plan
   src/session.ts   one row per sign-in  ·  src/transfer.ts  store export/import
+  src/backup.ts    the hourly backup  ·  src/audit.ts  the activity log
+  src/errors.ts    error reports to Sentry or GlitchTip
   src/migrate.ts   migrations + first-boot bootstrap  ·  src/seed.ts  the example stores
   demo-products/   the example maps' photo files (loaded into the `media` table)
-  test/            173 unit tests + 20 integration tests over the real runtime
+  test/            422 unit tests + 64 integration tests over the real runtime
   scripts/         demo-specs.mjs — the three example stores as specs
                    load-demo-catalog.mjs / load-demo-photos.mjs — load them
+                   deploy.mjs — the deploy chain  ·  restore-drill.mjs — restore a backup
+                   upload-sourcemaps.mjs — give a release its source maps
 frontend/           React + TypeScript + Vite SPA
   src/App.tsx       routes, each page lazy-loaded behind an ErrorBoundary
   src/contexts.ts   the shared React contexts  ·  src/types.ts  rows, elements, meta
@@ -366,6 +289,8 @@ frontend/           React + TypeScript + Vite SPA
                     faces, pickFixture) behind a short barrel
                     threeScene (three.js, on demand)
                     prefs (the per-device 2D/3D and renderer choice)
+                    frameGuard (switches a slow device to classic) ·
+                    reporter (error reports)
 e2e/                Playwright journeys against the real Worker
 docs/PLAN.md        the original design plan (a historical document)
 docs/ARCHITECTURE.md deep technical reference — data model, API, both 3D engines,
@@ -385,14 +310,14 @@ docs/IMPROVEMENTS.md  the prioritized improvement backlog — review of every pa
 | Area | Endpoints |
 |---|---|
 | Auth | `POST /api/auth/hanko` (exchange the Hanko session) · `GET /api/auth/me` (the user with their photo meter and plan, plus `providers`) · `POST /api/auth/logout` (the body `{ "everywhere": true }` ends every session of the account) |
-| Photo plan | `POST /api/auth/plan/{checkout,confirm,cancel,resume}` · webhook `POST /api/webhooks/stripe` — HMAC-verified |
+| Photo plan | `POST /api/auth/plan/{checkout,confirm,cancel,resume,portal}` (the last opens Stripe's Customer Portal) · webhook `POST /api/webhooks/stripe` — HMAC-verified |
 | Stores | `GET /api/stores/mine` · `POST /api/stores` · `PATCH/DELETE /api/stores/:id` · `GET /api/stores/:id/full` · `POST /api/stores/:id/duplicate` |
 | Store transfer (owner) | `GET /api/stores/:id/export` (a bundle with its images embedded) · `POST /api/stores/import` (restores one as a new draft store) |
 | Floors & map | `POST /api/stores/:id/floors` · `PATCH/DELETE /api/floors/:id` · `PUT /api/floors/:id/elements` (bulk autosave) · `GET /api/floors/:id/snapshots[/:id]` (autosave history) |
 | Catalog | `POST /api/stores/:id/{categories,products}` · `PATCH/DELETE /api/{categories,products}/:id` · `POST /api/products/:id/locations` · `DELETE /api/locations/:id` |
 | Product images (owner) | `POST/DELETE /api/products/:id/image` (raw bytes; metered against the account's photo storage — 402 when it is full) · `POST/DELETE /api/products/:id/image-crop` (free, but needs an original) |
-| Team (owner) | `GET /api/stores/:id/members` · `POST /api/stores/:id/members/invite` · `PATCH/DELETE /api/stores/:id/members/:userId` · `GET /api/invitations/:token` · `POST /api/invitations/:token/accept` |
-| Public | `GET /api/public/stores?q=` or `?lat=&lng=&radius=` · `GET /api/public/geocode?q=` · `GET /api/public/stores/:slug` · `GET /api/public/stores/:slug/search?q=` · `POST /api/public/stores/:slug/search/events` (analytics beacon) · `POST /api/public/stores/:slug/reports` (signed in) |
+| Team (owner) | `GET /api/stores/:id/members` · `POST /api/stores/:id/members/invite` · `PATCH/DELETE /api/stores/:id/members/:userId` · `GET /api/invitations/:token` · `POST /api/invitations/:token/accept` · `GET /api/stores/:id/audit` (the activity log; managers and owners) |
+| Public | `GET /api/public/stores?q=` or `?lat=&lng=&radius=` · `GET /api/public/geocode?q=` · `GET /api/public/stores/:slug` · `GET /api/public/stores/:slug/products?cursor=&limit=` (a page of a big store's items) · `GET /api/public/stores/:slug/search?q=` · `POST /api/public/stores/:slug/search/events` (analytics beacon) · `POST /api/public/stores/:slug/reports` (signed in) |
 | Analytics (owner) | `GET /api/stores/:id/analytics/search?days=` |
 | Item reports (owner) | `GET /api/stores/:id/reports` · `PATCH /api/reports/:id` |
 | Directory (owner) | `POST /api/stores/:id/verify/token` · `POST /api/stores/:id/verify` · `DELETE /api/stores/:id/directory` |
@@ -401,8 +326,8 @@ docs/IMPROVEMENTS.md  the prioritized improvement backlog — review of every pa
 | Media | `POST /api/uploads?store=<id>` (raw image bytes) · served at `/uploads/*` |
 | Demo photos | `GET /media/<file>` — the example maps' product photos, kept in the database |
 | Stock (owner) | `GET /api/stores/:id/stock` · `POST /api/stores/:id/stock/{adjust,set}` · `GET/POST /api/stores/:id/keys` · `DELETE /api/stores/keys/:keyId` |
-| CSV (owner) | `POST /api/stores/:id/integrations/csv` · `GET /api/stores/:id/catalog.csv` |
-| StockTrack v1 (API key) | `GET /api/v1/store` · `GET /api/v1/products` · `GET /api/v1/stock` · `POST /api/v1/products` · `POST /api/v1/stock/{adjust,set}` · `GET /api/v1/map` |
+| CSV (owner) | `POST /api/stores/:id/integrations/csv` (answers `{ imported, total, errors, errors_more }`) · `GET /api/stores/:id/catalog.csv` (streamed) |
+| StockTrack v1 (API key) | `GET /api/v1/store` · `GET /api/v1/products` · `GET /api/v1/stock` (both paged: `limit`, `cursor`) · `POST /api/v1/products` · `POST /api/v1/stock/{adjust,set}` · `GET /api/v1/map` |
 
 ### StockTrack v1 — independent tracking API
 

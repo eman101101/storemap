@@ -15,8 +15,42 @@ checkout:
 
 ```bash
 npm install --prefix worker && npm install --prefix frontend
-cd worker && npm run deploy     # builds the SPA (frontend/dist), then `wrangler deploy`
+cd worker && npm run deploy     # the whole chain, below — then the Worker is live
 ```
+
+`npm run deploy` is `node scripts/deploy.mjs`, and deploys one release — the
+commit in the working tree:
+
+1. **The release** is the full commit sha; a tree with uncommitted changes is
+   stamped with the build time instead.
+2. **The SPA is built** with the release baked in (`VITE_RELEASE`) and with
+   hidden source maps (`VITE_SOURCEMAPS=1`) — a plain `npm run build`, the
+   test harness and CI's test jobs emit none.
+3. **Source maps are uploaded** when `SENTRY_AUTH_TOKEN` is set: the Worker
+   bundle is built locally (`wrangler deploy --dry-run --outdir`) and
+   `scripts/upload-sourcemaps.mjs` sends its map and the SPA's to the tracker.
+   A failure there warns and goes on. Without the token the step is skipped
+   (CI uploads them for `main`).
+4. **The maps leave `frontend/dist`**, so the source is never published.
+5. **`wrangler deploy`** runs, with the same release defined as
+   `__RELEASE__` for `src/errors.ts`.
+
+`npm run deploy -- --dry-run` runs everything above but the deploy itself.
+The `ratelimits` bindings need a Wrangler that knows them — `package.json`
+pins `^4.40.0`, the version `scripts/deploy.mjs` runs.
+
+**The tracker's variables.** The deploy and CI's "Source maps" step read
+`SENTRY_AUTH_TOKEN` (a token allowed to create releases and upload their files:
+the `project:releases` scope, or `org:ci`, with `org:read` and `project:read`),
+`SENTRY_ORG`, `SENTRY_PROJECT` and `SENTRY_DSN` (only its host is read, to find
+the API). `VITE_SENTRY_DSN` is the DSN the SPA reports to: it is baked into
+the bundle at build time, so it goes to the build — the environment of
+`npm run deploy`, or an env file for the production build committed under
+`frontend/` — not to the Worker. CI must be given the very same value, or the
+maps it uploaded will not fit the build: with a DSN, without one, and with an
+empty one are three different bundles. Deploy from a clean tree: a tree with
+uncommitted changes is stamped with the build time, and maps uploaded from CI
+do not fit it either.
 
 `wrangler.jsonc` names everything the deployment needs:
 
@@ -25,11 +59,21 @@ cd worker && npm run deploy     # builds the SPA (frontend/dist), then `wrangler
   the Worker; every other path is answered straight from the assets.
 - **D1 database** `storemap` — schema migrations + the three example stores
   (Walmart, Home Depot, Convenience Store) apply automatically on first request.
-  No manual migration step.
+  No manual migration step. `MIGRATIONS` runs to `029`; on item.place all 29
+  are applied.
 - **R2 bucket** `storemap-media` — floor-plan images, logos, product photos
-  uploaded by owners.
-- **An hourly cron** (`0 * * * *`) — re-syncs every store connected to Shopify
-  and drops expired sign-in sessions.
+  uploaded by owners, and `backups/` (below).
+- **Five Rate Limiting bindings** (`ratelimits`) — `RL_API` 300, `RL_SIGNIN`
+  60, `RL_SEARCH` 120, `RL_IMAGE` 30, `RL_STRICT` 20 requests a minute per
+  address, one binding per budget. Cloudflare keeps the count, so a limit
+  holds across the isolates serving a location — it is per location and
+  approximate, and the limiters on one binding share its budget. `limit` and
+  `period` must equal the `max` and `windowMs` of the limiters using the
+  binding (`test/rate-limit.test.ts` checks that they agree); without a
+  binding `rateLimit` counts in memory, per isolate.
+- **An hourly cron** (`0 * * * *`) — three jobs: re-sync every store connected
+  to Shopify, drop expired sign-in sessions, and take a backup when the newest
+  is over 20 hours old.
 
 With the CLI the database and the bucket are created once
 (`npx wrangler d1 create storemap`, `npx wrangler r2 bucket create
@@ -77,6 +121,9 @@ Everything has a working default; no setup is required to try it:
 | `STRIPE_SECRET_KEY` / `STRIPE_PHOTO_PRICE_ID` | *(unset)* | the Photo plan, sold as a Stripe subscription. The Price must be $2.00 USD billed monthly — `src/stripe.ts` checks it before the first checkout. Unset → the plan is explained but not sold (`providers.photoPlan.available` is false) |
 | `STRIPE_WEBHOOK_SECRET` | *(unset)* | signing secret of the endpoint at `/api/webhooks/stripe`, listening to `invoice.paid` and `customer.subscription.created`, `.updated`, `.deleted`; without it webhook events are refused |
 | `CREDENTIALS_KEY` | *(unset → generated in D1)* | seals Shopify access tokens at rest (32 bytes, base64); set it to share one key across deployments |
+| `SENTRY_DSN` | *(unset)* | error tracking (`src/errors.ts`): a Sentry or GlitchTip project's DSN. With none, errors are only logged. Nothing in production is sent until the project exists |
+| `VITE_SENTRY_DSN` | *(unset)* | the same project's DSN for the SPA (`frontend/src/lib/reporter.ts`) — a build variable, not a Worker secret: it is baked into the bundle when `npm run deploy` builds the site, and CI must build with the same value |
+| `SENTRY_AUTH_TOKEN` · `SENTRY_ORG` · `SENTRY_PROJECT` | *(unset)* | source maps for a release: set in the environment of `npm run deploy` and among the repository's variables and secrets for CI. Without the token no maps are uploaded and errors show bundled frame names |
 | `ACCESS_TEAM_DOMAIN` | *(unset)* | Cloudflare Access sign-in — see below |
 | `ACCESS_AUD` | *(unset)* | the Access application's AUD tag (recommended) |
 | `R2_DAILY_BUDGET` | `25000` | max R2 operations per UTC day — a plain var, see Circuit breaker |
@@ -121,6 +168,19 @@ account in step with Stripe (`src/stripe.ts`; the terms are `PHOTO_PLAN` in
 `src/config.ts`). Cancelling runs to the end of the month paid for; when a
 plan ends the account goes back to 200 MB and **nothing is deleted**.
 
+`POST /api/auth/plan/portal` (signed in, 20/min) opens Stripe's **Customer
+Portal** — change card, see an invoice — for an account on the plan
+(`createPortalSession` in `src/stripe.ts`): one Stripe call makes a
+short-lived link, and the dialog's **Manage payment** sends the browser there.
+It answers 400 when the plan is not for sale, 409 for an account with no
+billing history (never through Checkout), and 502 when Stripe refuses — which
+it does until the portal is activated in its dashboard (test mode and live
+mode are separate; no redeploy is needed). One more switch lives in Stripe's
+dashboard too: "Send emails when card payments fail" decides whether Stripe
+mails the owner when a renewal fails. As far as this pass knows neither has
+been switched for item.place, and the portal link has never run against real
+Stripe.
+
 What is metered (`src/photos.ts`): a product's **original** photo only, charged
 to the uploading account at upload, by the stored bytes. Crops (`image-crop`)
 are free but need an original; floor backgrounds and store logos are not
@@ -143,6 +203,26 @@ expired rows (`pruneSessions`). Tokens issued before the `sessions` table
 existed carry no `sid` and stop working — after the deploy that introduced it,
 everyone signs in again.
 
+## The activity log
+
+`src/audit.ts` keeps `audit_log` (migration `027-audit`): one row per recorded
+action — who did what to which store — written only after the action has
+succeeded, and best-effort (a log that cannot be written is reported, and the
+request goes on). Twelve actions, `AUDIT_ACTIONS`: `member.invite`,
+`member.role`, `member.remove`, `member.join`, `store.delete`,
+`store.duplicate`, `store.import`, `shopify.connect`, `shopify.disconnect`,
+`shopify.sync` (a sync started by hand, never the hourly one), `apikey.create`
+and `apikey.revoke` — an API key's entry names its label and prefix, never the
+key. The table has no foreign key to `stores`, so a deleted store's history
+outlives it. Migration 027 also adds `invited_by` to invitations and members.
+
+`GET /api/stores/:id/audit?limit=&before=` lists a store's log newest first —
+`{ entries, more }`, `limit` 1..200 (default 50), `before` the id of the last
+entry listed. Managers and owners only: a member below manager gets 403, a
+stranger the 404 of a store that does not exist, an anonymous caller 401. The
+Team modal in the dashboard shows it ("recent activity", the latest 30) and
+who invited each member.
+
 ## Circuit breaker
 
 Every R2 read/write passes a daily budget counter in D1
@@ -152,36 +232,107 @@ the next UTC day — the map itself (D1-backed) keeps working. D1 write cost:
 one counter write per R2 op while under budget; once tripped, the isolate
 stops re-checking for the rest of the day.
 
+## Backups
+
+`src/backup.ts`. The hourly cron takes a backup when the newest one is over 20
+hours old (`BACKUP_EVERY_MS`), so a missed run catches up the next hour.
+
+- **What is written:** one gzipped SQLite script per dump, streamed (gzipped
+  as it is read, in 5 MiB parts) to `backups/storemap-<UTC timestamp>.sql.gz`
+  in the MEDIA bucket, with a manifest — `takenAt`, each table's row count and
+  what was left out — in the object's custom metadata and on the dump's last
+  line.
+- **What a dump holds:** every table except `media` (the demo photos, reloaded
+  with `npm run photos`), with indexes, triggers and views. `products_fts` is
+  created empty and rebuilt from `products`. It REPLACES every table it names,
+  so it applies to an empty, a migrated or a populated database. **Treat a dump
+  like the database**: it holds `app_settings`, the session secret and the
+  Shopify credential key included.
+- **Fitting one invocation:** the dump is planned before a row is read, then
+  read in at most 40 batches (`DUMP_LIMITS.readBudget`), none heavier than
+  8 MiB or 20,000 rows — 3 queries for the schema and the plan, 43 at the
+  most, inside the Free plan's 50. A table that does not fit is left out whole
+  and named in the manifest; a referenced table is never dumped in part.
+- **Retention:** the 14 newest are kept (`KEEP_BACKUPS`), about two weeks.
+  Nothing older is deleted unless the new dump was stored whole — any failure
+  aborts the upload, so no half-written object is ever listed. A failed backup
+  is logged and reported through `src/errors.ts`, and never stops the hour's
+  other jobs (it runs last).
+- **To see from outside that they run:** `GET /api/health` carries
+  `backup: { newest, taken_at, age_hours, kept }` (`backupStatus` in
+  `src/backup.ts`) — `newest` is the object's key, `age_hours` its age to a
+  tenth of an hour, `kept` how many the bucket holds. It is `null` while the
+  bucket holds none, and left out when the bucket cannot be asked.
+- **To restore** (operator, by hand — the dump's header says the same):
+
+  ```bash
+  npx wrangler r2 object get storemap-media/backups/<key>.sql.gz --remote --file dump.sql.gz
+  gunzip dump.sql.gz
+  npx wrangler d1 execute storemap --remote --file=dump.sql     # replaces every table it names
+  ```
+
+  The key is in the line the Worker logs when it writes a backup
+  (`[backup] backups/storemap-….sql.gz — …`).
+- **The drill** — a backup nobody has restored is a hope. From `worker/`:
+  `node scripts/restore-drill.mjs --file dump.sql.gz`, or
+  `--remote --key backups/<key>.sql.gz` for one still in the bucket (one read;
+  `--key` is needed because Wrangler cannot list a bucket). The dump goes into
+  a throwaway local D1 in a temporary directory; the exit is 0 only if every
+  table is at its manifest count and no foreign key dangles. Nothing else is
+  touched.
+- **Still to do once:** `npx wrangler r2 bucket versioning enable
+  storemap-media` — not run yet.
+
+## Error tracking
+
+`src/errors.ts` reports an error to Sentry or GlitchTip, in
+Sentry's event format and with no SDK. Opt-in: with no `SENTRY_DSN` nothing is
+sent, and errors are only logged as before. `reportError` never throws and
+never holds a request up (`waitUntil`, a 10 s timeout), and sends at most 20
+reports a minute per isolate. It is called from `handleError` (the 500
+branch — a deliberate `HTTPException` is not news), from both webhook routes
+when an event fails mid-processing, and from `scheduled()` before the error
+is re-thrown. What is sent: the error, its stack, the request's path and
+method and the signed-in account's opaque id — never a body, a cookie, a
+query string, an email or an IP address (all stripped wherever they hide in a
+string). The release is the commit `npm run deploy` defines as
+`__RELEASE__`. The SPA has its twin in `frontend/src/lib/reporter.ts`
+(`VITE_SENTRY_DSN`). Source maps: `scripts/upload-sourcemaps.mjs`.
+
 ## Verify locally
 
 ```bash
 # from the repo root (the wrangler.jsonc lives there)
 npm install --prefix worker && npm install --prefix frontend
 npm run build --prefix frontend                                  # the Worker serves frontend/dist
-npm run typecheck --prefix worker && npm run lint --prefix worker && npm test --prefix worker   # 193 tests — see Tests
+npm run typecheck --prefix worker && npm run lint --prefix worker && npm test --prefix worker   # 486 tests — see Tests
 cd worker && npm run dev            # = wrangler dev --config ../wrangler.jsonc
 # first request migrates + seeds: open http://localhost:8787
 ```
 
 ## Tests
 
-`npm test` in this directory runs **193 tests in 19 files** (Vitest):
+`npm test` in this directory runs **486 tests in 44 files** (Vitest):
 
-- **173 unit tests in 18 files**, over a D1 double backed by a real in-memory
+- **422 unit tests in 34 files**, over a D1 double backed by a real in-memory
   SQLite (`test/helpers/d1.ts`) — the Worker's SQL runs exactly as written.
   Crypto and sessions, Hanko and Access token verification, element
   validation, CSV, the photo meter, the Photo plan against a stand-in for
   Stripe's API, Shopify sync and webhooks, the example specs (and that they
   describe the same maps as `scripts/demo-specs.mjs`), bootstrap and example
-  rebuilds, the stored demo photos. The routes are tested in process through
-  the real Hono app (`test/helpers/api.ts`): who may do what, what each field
-  accepts, deleting and duplicating a store, the public search and its limit,
+  rebuilds, the stored demo photos, backups (a dump round-trips a database and
+  the restore drill), the audit log, error reports, the deploy chain and the
+  source-map upload. The routes are tested in process through the real Hono
+  app (`test/helpers/api.ts`): who may do what, what each field accepts,
+  deleting and duplicating a store, the public search and its limit, the
+  public pager and its cursor, the CSV import's report, the cross-site check,
   the transfer bundle.
-- **20 integration tests** (`test/integration/worker.test.ts`) through the
+- **64 integration tests in 10 files** (`test/integration/`) through the
   **real Worker runtime**: `test/harness.ts` (`startServer()`) boots Wrangler's
   test harness with the deployed `wrangler.jsonc` — a local D1, a local R2,
-  the built SPA and real HTTP — and a local stand-in for Stripe's API, selected
-  by `STRIPE_API_BASE`. They need `frontend/dist` built first.
+  the built SPA, real HTTP and the declared rate-limit bindings — and a local
+  stand-in for Stripe's API, selected by `STRIPE_API_BASE`. They need
+  `frontend/dist` built first.
 
 The same harness drives the Playwright suite in `e2e/` (9 journeys).
 `npm run typecheck` (`tsc --noEmit`) is clean, and `npm run lint` (ESLint, flat
@@ -205,15 +356,59 @@ config) reports no errors.
 - **First boot** (`src/migrate.ts`) — migrations, a generated-and-persisted
   session secret, and demo seeding run once per fresh database, guarded
   against concurrent cold starts (unique slugs make a racing seed fail
-  harmlessly).
+  harmlessly). `splitStatements` (exported — the backup and the restore use
+  it) splits SQL on `;` with string literals and comments blanked out, so a
+  trigger is never cut in two and a `;` inside a value stays data.
 - **The edge cache instead of a purge API.** Public store payloads are served
-  through `caches.default` for 5 minutes (`src/cache.ts`); every public-data
-  mutation calls `touchStore`, which drops that store's cached payload.
+  through `caches.default` for 5 minutes (`src/cache.ts`); a public-data
+  mutation calls `touchStore`, which drops that store's cached payload — most
+  of them do: adding, moving or deleting a pin, the CSV import, the v1 API
+  and the transfer import do not yet, so a shopper can see those up to 5
+  minutes late. A store too big for one payload pages its items
+  (`GET /api/public/stores/:slug/products?cursor=&limit=`,
+  `INLINE_PRODUCT_CAP` 2000 in `src/routes/public.ts`), and those pages are
+  cached apart from the map, for 60 s — a Worker can only delete from the
+  cache by exact address, and each cursor is an address of its own. So a
+  cursor carries the store's `updated_at`: a page asked for after an edit
+  answers 409 (`stale: true`, `no-store`) and the viewer reloads the map.
+- **Bulk writes.** `importCsvRows` (`src/stock.ts`) plays a whole CSV import
+  out in a handful of D1 batches instead of six round trips a row
+  (`IMPORT_BATCH_STATEMENTS` 560), and `GET /api/stores/:id/catalog.csv`
+  streams 5,000 rows a page. The v1 API's two lists page too
+  (`limit` up to 2000, `cursor`).
 - **Address geocoding** goes through OSM Nominatim over `fetch`
   (`src/geocode.ts`) — best-effort, after the store is saved.
-- **Rate limiting** is per-isolate (best-effort burst control), not global.
-- **Point-in-time recovery is built in.** D1 has Time Travel;
-  `wrangler d1 export` gives scheduled dumps if you want file backups.
+- **Rate limiting** is on Cloudflare's Rate Limiting bindings (`ratelimits`
+  in `wrangler.jsonc`, one per budget): the count is the platform's, kept per
+  location, so a limit holds across isolates — approximate, and shared by
+  every limiter on the same binding. Without a binding it falls back to a
+  per-isolate counter (`rateLimit` in `src/http.ts`).
+- **Cross-site requests are refused.** `csrfGuard` (`src/http.ts`) stands in
+  front of every mutating `/api` route that can carry the session cookie:
+  `Sec-Fetch-Site: cross-site` is a 403 whatever else the request says, and
+  so is an `Origin` that is neither the request's own origin nor
+  `PUBLIC_BASE_URL` — unless the browser says `same-origin` (a proxy in
+  front). `/api/webhooks/*` (verified by signature) and `/api/v1/*` (an API
+  key) are exempt. A request carrying neither header is not a browser and
+  passes.
+- **D1's limits shape the code.** 50 queries per invocation on the Free plan
+  (1,000 on Paid) and a batch is one of them; 30 s for a batch; 100 KB per
+  statement; 50 MB per result; five terms in a compound `SELECT`; 100 bound
+  values a statement (hence `json_each`). Every paged, batched and streamed
+  path above is sized by them.
+- **Backups are the cron's own job** (`src/backup.ts`, above); D1's Time
+  Travel remains the point-in-time restore.
+
+## Limits
+
+| Where | Limit | What the code does about it |
+|---|---|---|
+| D1 queries | 50 an invocation (Free), 1,000 (Paid); a batch counts as one | the backup plan (3 + at most 40), the CSV import (batches of 560 statements), the streamed export (pages of 5,000 rows) |
+| D1 statement | 100 KB; 100 bound values; 2 MB to one bound string | oversized values are written in pieces (`CHUNK_BYTES` 48,000; `INSERT_BYTES` 96,000); lookups go through `json_each` |
+| D1 result | 50 MB | no read brings back a whole catalogue: a backup batch is ≤ 8 MiB, a page ≤ 200 items |
+| Worker | 128 MB of memory | the backup is streamed through `CompressionStream` to a multipart upload, a page at a time in memory |
+| R2 | a multipart part from 5 MiB; custom metadata ≤ 8,192 bytes | parts are cut to exactly 5 MiB; the manifest is about 400 bytes today and is not checked against the cap |
+| Edge cache | a page per address; 60 s for item pages, 300 s for the map | the cursor's version rule (409 on a stale one) |
 
 ## Run the SPA against it during development
 

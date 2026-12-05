@@ -23,7 +23,8 @@ Companion docs: [README](../README.md) (product) · [ARCHITECTURE.md](ARCHITECTU
 | App hosting | **Cloudflare Workers** — one Worker, `storemap` | nothing to run: one deployment, no machines, no containers |
 | Database | **D1** (SQLite, binding `DB`) | the app's SQL runs on it as written, behind an async API; no server to operate |
 | Media (floor plans, logos, product photos) | **Cloudflare R2** (binding `MEDIA`) | $0.015/GB-mo, **$0 egress** — images are served straight through Cloudflare |
-| Backups | D1 Time Travel + scheduled `d1 export`; R2 copied out; per-store export bundles | pennies — see §7 |
+| Backups | the Worker's own dump of the database into that bucket — every 20 hours on the hourly cron, the last 14 kept — beside D1 Time Travel and per-store export bundles | pennies: the bucket's storage — see §7 |
+| Rate limiting | five **Rate Limiting bindings** (`RL_API`, `RL_SIGNIN`, `RL_SEARCH`, `RL_IMAGE`, `RL_STRICT`) | Cloudflare keeps the count; there is nothing to run and no store to pay for |
 
 **Cost curve (see §13 for the math):** R2 storage is the only line with a unit
 price this document commits to. Workers and D1 fit the free tier at launch and
@@ -49,7 +50,7 @@ until the per-database ceiling of §5.
 | Requirement | Answer |
 |---|---|
 | Up to 100 K maps | §3 traffic model, §5 data layer phases, §13 scale stage |
-| Online backup | §7 D1 Time Travel + exports, R2 copies |
+| Online backup | §7 the cron's dumps into R2, D1 Time Travel, R2 copies |
 | Worldwide hosting | §6 the edge cache in front of one Worker |
 | Cheapest price | §13 cost model per stage |
 | A managed platform that scales (nothing of our own to run) | §4 platform decision — Cloudflare Workers (+ compared alternatives) |
@@ -91,7 +92,7 @@ is an atomic D1 batch.
 
 | Option | Fit | Verdict |
 |---|---|---|
-| **Cloudflare Workers + D1 + R2** ✅ | the whole app in one Worker (`worker/src/index.ts`): Hono routes, the SPA as static assets, a SQLite database and an object store by binding, an hourly cron, an edge cache — nothing to provision but the database and the bucket | **What runs.** Deploys and rollbacks are Wrangler commands; the scale path is "shard the database" (§5) |
+| **Cloudflare Workers + D1 + R2** ✅ | the whole app in one Worker (`worker/src/index.ts`): Hono routes, the SPA as static assets, a SQLite database and an object store by binding, an hourly cron, an edge cache, Rate Limiting bindings — nothing to provision but the database and the bucket | **What runs.** `npm run deploy` ships the Worker and the site as one release; deploys and rollbacks are Wrangler commands; the scale path is "shard the database" (§5) |
 | A long-lived app server on a VM (Fly.io, Railway, Render) | a process to keep alive with its own TLS, backups and deploys | Rejected: nothing of our own to run |
 | Hetzner + Coolify | best raw €/vCPU, but self-managed machines and a 2026 price hike that made US/Asia locations 2–3× EU pricing | Budget alternative for one region only |
 | Neon Postgres, AWS (ECS/Fargate, Lightsail) | powerful, but cost and complexity overkill until ≫100 K stores | Later options, if a SQLite shard is ever not enough |
@@ -103,16 +104,46 @@ Cloudflare edge — DNS · TLS · WAF / rate-limiting rules
 │
 ├─ Static assets (frontend/dist) — the built SPA; these paths never invoke the Worker
 │
-├─ Edge cache (caches.default) — the public map JSON, 5 min, purged per store on an edit
+├─ Edge cache (caches.default) — the public map JSON, 5 min, purged per store on an
+│  edit; the item pages of a store too big for its map, 1 min each, on an address
+│  of their own
 │
-└─ Worker `storemap` (worker/src/index.ts) — Hono routes, per-isolate rate limits,
-   │  security headers; invoked for /api, /uploads, /media, /s, sitemap and robots
+└─ Worker `storemap` (worker/src/index.ts) — Hono routes, the cross-site check on
+   │  every /api route that changes something, security headers; invoked for /api,
+   │  /uploads, /media, /s, sitemap and robots
    │
-   ├─ D1 `storemap` (binding DB) — maps, catalogue, sessions, the photo meter, the demo photos
-   ├─ R2 `storemap-media` (binding MEDIA) — uploaded images, behind the daily media budget
-   ├─ Outbound — Hanko (sign-in tokens), Stripe (Checkout + webhooks), Shopify (Admin API)
-   └─ Hourly cron (0 * * * *) — Shopify re-sync, session prune
+   ├─ D1 `storemap` (binding DB) — maps, catalogue, sessions, the photo meter, the
+   │  demo photos, the activity log
+   ├─ R2 `storemap-media` (binding MEDIA) — uploaded images, behind the daily media
+   │  budget; backups/ under it
+   ├─ Five Rate Limiting bindings — RL_API, RL_SIGNIN, RL_SEARCH, RL_IMAGE, RL_STRICT
+   ├─ Outbound — Hanko (sign-in tokens), Stripe (Checkout, the Customer Portal,
+   │  webhooks), Shopify (Admin API), Sentry or GlitchTip (error reports)
+   └─ Hourly cron (0 * * * *) — Shopify re-sync, session prune, a backup when the
+      newest is over 20 hours old
 ```
+
+### 4.1 The platform's limits, and where the code keeps to them
+
+The code is written against D1's limits as Cloudflare documents them; the page
+changes more often than this file, so re-check it before relying on a number.
+
+| Limit | Value | How the code keeps to it |
+|---|---|---|
+| D1 queries per invocation | 50 on the Free plan, 1,000 on the Paid; a batch counts as one | a backup spends 3 on the schema and the plan and at most 40 on reads; the CSV import sends the largest request in about 40 batches; the catalog export and a big store's item pages are paged so each request stays well inside 50 |
+| D1 time per batch | 30 s, whatever the batch carries | the same batches are sized to finish well inside it |
+| One D1 statement | 100,000 bytes | a dump splits a long value into pieces of 48,000 bytes and packs its INSERTs under 96,000; the demo loaders keep their statements under 100 KB |
+| Bound values per statement | 100 | the import's lookups hand their keys to `json_each` in one bound value instead of one each |
+| One bound value | 2 MB | the import's lookups are grouped so that no bound list comes near it |
+| One D1 result | 50 MB | a dump's read batches are at most 8 MiB or 20,000 rows each |
+| A compound SELECT | five terms | the backup's schema lookups are sent as a batch, not one union |
+| Worker memory | 128 MB | a dump is gzipped and uploaded as it is read, never held whole |
+| R2 multipart upload | a part is 5 MiB at the least, and every part but the last the same size | the dump is cut into parts of exactly 5 MiB (the local R2 of the test runtime refuses unequal parts; the real one is untried) |
+| R2 custom metadata | 8,192 bytes | a dump's manifest is about 400 bytes today; nothing checks it against the cap |
+| Edge cache | 300 s for a store's map, 60 s for its item pages | the map is purged on an edit; a page cannot be purged, so a stale cursor is answered 409, a status no cache keeps |
+
+The Free plan's cap on rows written a day is the reason the example catalogues
+are loaded from a machine and not by the Worker (§5).
 
 ---
 
@@ -123,10 +154,15 @@ Cloudflare edge — DNS · TLS · WAF / rate-limiting rules
 `worker/src/db.ts`. In practice:
 
 - A **D1 batch is atomic** on its own, and nothing holds across separate
-  batches, so a large write (element autosave, store duplication, a bundle
-  import) is sent as consecutive 50-statement batches — each atomic on its
-  own, and the caller designed to heal a partial apply (the editor re-sends
-  the whole floor).
+  batches, so a large write is sent as consecutive batches — the floor's
+  elements in 50-statement batches, a CSV import in batches of up to 560
+  statements — each atomic on its own, and the caller designed to heal a
+  partial apply (the editor re-sends the whole floor; an import's earlier
+  batches stay written).
+- **Reading at catalogue size is paged, not whole.** A store's public payload
+  carries its first 2,000 items and the rest is fetched a page at a time (§6);
+  the catalog export streams 5,000 rows a page; the `v1` lists page by cursor,
+  2,000 at a time. The editor's own boot request does not page yet.
 - **Rows written are the metered quantity.** The free plan allows a database
   100,000 rows written a day (00:00 UTC to 00:00 UTC) and nothing can write
   once past that until the next day; the paid plan has no daily cap. A store's
@@ -134,6 +170,7 @@ Cloudflare edge — DNS · TLS · WAF / rate-limiting rules
   per catalogue row).
 - **Migrations run at boot** (`worker/src/migrate.ts`), idempotent and safe to
   race with another cold start — there is no migration step to run by hand.
+  There are 29; on item.place all 29 are applied.
 
 One D1 is fine to ~8–10K stores; shard by store when approaching it.
 
@@ -167,22 +204,31 @@ day. The example maps' own photos are the exception by design: they sit in D1
   - `/api/public/stores/:slug` (the shopper's map JSON): 5 minutes in the
     Worker's edge cache (`caches.default`, `worker/src/cache.ts`) — shoppers get
     ≤ 5-min-old maps without touching D1, and D1 sees only cache misses.
+  - `/api/public/stores/:slug/products?cursor=…` (the items of a store too big
+    for its map): 1 minute each, on an address of their own. A page cannot be
+    purged, so its cursor carries the store's version: asked for the store as
+    it was before an edit, the page answers 409 and the map reloads.
   - `/uploads/*` (R2 media): immutable keys, 1 year. `/media/*` (the example
     maps' photos): 1 day, revalidated by ETag.
   - Everything else under `/api/*`: `no-store` (already the default on every
     API response).
-- **Invalidation on publish/edit**: after a successful elements autosave or
-  publish toggle — every public-data mutation — `touchStore` drops that
-  store's cached payload from the edge cache (`worker/src/cache.ts`), so
-  shoppers see the change within seconds. No purge API is involved.
+- **Invalidation on publish/edit**: after the map, catalogue, photo, floor and
+  plan routes — `touchStore` drops that store's cached payload from the edge
+  cache (`worker/src/cache.ts`), so shoppers see the change within seconds. No
+  purge API is involved. Not every write does it yet: adding or removing a pin,
+  a CSV import and the `v1` API's writes leave the cached map as it is for up
+  to five minutes.
+- **A big store's map stays small**: the payload carries a store's first 2,000
+  items and a cursor for the rest; the search box of such a store asks the
+  server, as a catalogue store's does.
 - **Offline on the shopper's phone**: the service worker (`frontend/public/sw.js`)
   keeps the app shell and the last public payloads for 30 days and shows the
   saved map first — the QR flow works with no signal after the first view
   (§11.1).
 - **Edit latency worldwide**: an edit is one request to the Worker and a
-  handful of database queries, wherever the owner is. The Worker's own rate
-  limiting is per isolate (§8) — a burst limit per location, not a global
-  quota.
+  handful of database queries, wherever the owner is. The rate limits are
+  counted by Cloudflare's bindings, per location (§8) — a burst limit per
+  location, not a global quota.
 
 ---
 
@@ -191,19 +237,29 @@ day. The example maps' own photos are the exception by design: they sit in D1
 | Layer | Mechanism | RPO / retention |
 |---|---|---|
 | D1 | **Time Travel** — built-in point-in-time restore: `npx wrangler d1 time-travel restore storemap --timestamp "<ISO>"` | point-in-time |
-| D1 (file copy) | `npx wrangler d1 export storemap --remote --output backup.sql` on a schedule, kept off Cloudflare | as often as it runs |
-| R2 media | the bucket holds the only copy of owners' images: copy the objects out with any S3-compatible client against the bucket's S3 endpoint (an R2 API token) — Wrangler's `r2 object get` fetches them one at a time | as often as it runs |
-| Per store | `GET /api/stores/:id/export` — a bundle with the store's images embedded; `POST /api/stores/import` restores it as a draft | on demand |
-| Code | every deploy is a version; roll back from the dashboard or with Wrangler (the runbook's §8) | every deployment |
+| D1 (file copy) | the Worker dumps its own database (`worker/src/backup.ts`): on the hourly cron, when the newest dump is over 20 hours old, one gzipped SQLite script goes to `backups/` in the media bucket with a manifest of row counts in its metadata. A dump holds every table but the demo photos, and the session secret with it — treat it like the database | at most 20 hours between dumps; the 14 newest kept, about two weeks |
+| R2 media | the bucket holds the only copy of owners' images: copy the objects out with any S3-compatible client against the bucket's S3 endpoint (an R2 API token) — Wrangler's `r2 object get` fetches them one at a time. Versioning on the bucket, one command, is not switched on yet | as often as it runs |
+| Per store | `GET /api/stores/:id/export` — a bundle with its store's images embedded; `POST /api/stores/import` restores it as a draft | on demand |
+| Code | every deploy is a version, stamped with its commit; roll back from the dashboard or with Wrangler (the runbook's §8) | every deployment |
 
 **RTO targets:** there is no machine to lose — a Worker has no local state, so
 "the app died" has no equivalent. A bad deploy is undone with a rollback
-(seconds); data is undone with a Time Travel restore or by re-importing the
-last export. What deserves a drill is the data side: quarterly, restore the
-newest `backup.sql` into a scratch database
-(`npx wrangler d1 execute <scratch-db> --remote --file backup.sql`, the way the
-runbook's test copy is loaded) and diff row counts against production. Add
-that as a scheduled job, and an alarm on the age of the newest export.
+(seconds); data is undone with a Time Travel restore or by applying the newest
+dump. What deserves a drill is the data side, and the drill exists:
+`worker/scripts/restore-drill.mjs` puts a dump into a throwaway local database
+and exits 0 only if every table is at its manifest count and no foreign key
+dangles — from a file in hand, or read straight from the bucket (`--remote
+--key`). A restore by hand is three commands: fetch the object with
+`wrangler r2 object get`, unzip it, apply it with `wrangler d1 execute …
+--remote --file`; it replaces every table the dump names. Run the drill after a
+deployment's first dump, and now and then after that.
+
+State on item.place (2026-12-05): the first dump was written at 17:00 UTC, and
+`GET /api/health` reports it (`backup: { newest, taken_at, age_hours, kept }`).
+Still open: the drill has never been run on a dump read from the bucket, R2
+versioning is not switched on (`npx wrangler r2 bucket versioning enable
+storemap-media`), and nothing alerts on the age of the newest dump — a pinger
+can watch `/api/health` for a `backup` that turns `null` or old.
 
 ---
 
@@ -216,32 +272,51 @@ that as a scheduled job, and an alarm on the age of the newest export.
   is never to let the test Worker bind the live database.
 - **Secrets**: `npx wrangler secret put NAME` (or the dashboard) — never in the
   repo: `HANKO_API_URL`, `STRIPE_SECRET_KEY`, `STRIPE_PHOTO_PRICE_ID`,
-  `STRIPE_WEBHOOK_SECRET`, and the optional `CREDENTIALS_KEY`,
+  `STRIPE_WEBHOOK_SECRET`, `SENTRY_DSN`, and the optional `CREDENTIALS_KEY`,
   `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`. The session secret is generated on first
   boot and kept in D1 — `SESSION_SECRET` only seeds a fresh database — and no
-  rotation step is wired (changing it would end every sign-in).
+  rotation step is wired (changing it would end every sign-in). Not Worker
+  secrets, because they are baked in when the site is built: `VITE_SENTRY_DSN`
+  (the DSN the browser reports to) and, for the source maps of a release,
+  `SENTRY_AUTH_TOKEN`, `SENTRY_ORG` and `SENTRY_PROJECT`, which go to the
+  machine that deploys and to CI.
 - **The R2 daily budget** (`R2_DAILY_BUDGET`, default 25,000 operations a
   day — reads, writes and deletes): the circuit breaker that keeps media cost
   bounded. Past it, images answer with a labelled placeholder and uploads
   pause until the next UTC day, while the map itself keeps working. Raise it
   in `wrangler.jsonc` as stores grow; `0` switches the breaker off.
-- **The hourly cron** (`0 * * * *`): re-syncs every Shopify-connected store and
-  drops expired sign-in sessions. With no store connected it is one read and
-  one delete.
-- **Rate limiting**: Cloudflare's WAF rate-limiting rules in front of `/api/*`
-  (runbook step 5) — before the Worker, so blocked bots never touch the
-  database — plus the Worker's own fixed-window limits on every sensitive
-  route (sign-in, uploads, image uploads, reports, the v1 API). Those are per
-  isolate: burst control, not a global quota.
+- **The hourly cron** (`0 * * * *`), three jobs in order: re-sync every
+  Shopify-connected store, drop expired sign-in sessions, and take a backup
+  when the newest is over 20 hours old (§7). The backup runs last, and a
+  failure in it is logged and reported without failing the cron. With no store
+  connected and a dump under 20 hours old, the hour is one read, one delete and
+  one look at the bucket.
+- **Rate limiting** on two layers. Cloudflare's WAF rate-limiting rules in
+  front of `/api/*` (runbook step 5) — before the Worker, so blocked bots never
+  touch the database. And the Worker's own limits on every sensitive route,
+  counted since December 2026 by five **Rate Limiting bindings** declared in
+  `wrangler.jsonc` rather than by each isolate: `RL_API` (the `v1` API, 300 a
+  minute), `RL_SIGNIN` (60), `RL_SEARCH` (the public search and its beacon,
+  120), `RL_IMAGE` (product photos and the geocoder, 30) and `RL_STRICT` (the
+  Photo plan, floor-plan uploads, item reports, 20). The count is Cloudflare's,
+  so a limit holds across the isolates serving a location — but it is per
+  location and approximate, and the limiters on one binding share its budget.
+  Where no binding is declared, as in a test run, the count is kept in memory.
 - **Monitoring**: dashboard → Workers & Pages → storemap → Metrics; D1 and R2
   have their own usage tabs. Set a billing notification as an alarm bell, and
   watch the two things that bite first — rows written against the free plan's
   daily allowance, and the R2 budget tripping. The Worker says so in its logs
   (`[boot] demo seed failed`, `[media] no stored photos …`, a failed Shopify or
-  Stripe webhook). UptimeRobot (or any pinger) on `/api/health`.
-- **Deploys and rollbacks**: `npm run deploy` in `worker/` builds the SPA and
-  runs `wrangler deploy`; pushes to `main` redeploy automatically if the
-  repository is connected to Workers Builds. To preview a change, `npx wrangler versions
+  Stripe webhook), and since December 2026 reports the same failures to Sentry
+  or GlitchTip when `SENTRY_DSN` is set — with request bodies, cookies, query
+  strings, email addresses and IP addresses stripped out. No project exists yet,
+  so for now a failure is a log line. UptimeRobot (or any pinger) on
+  `/api/health`, which also says whether a backup exists.
+- **Deploys and rollbacks**: `npm run deploy` in `worker/` builds the site and
+  ships it with the Worker as one release, stamped with the commit;
+  `-- --dry-run` runs everything but the deploy. Pushes to `main` redeploy
+  automatically if the repository is connected to Workers Builds; CI itself
+  never deploys. To preview a change, `npx wrangler versions
   upload` gives a URL on the same Worker, to promote or discard; to undo a
   deploy, Dashboard → storemap → Deployments → Rollback. A preview shares the
   production database, so schema-changing migrations deserve a rehearsal on
@@ -253,14 +328,20 @@ that as a scheduled job, and an alarm on the age of the newest export.
 
 ## 9. Employee logins & editing permissions (spec)
 
-> **Status (2026-12-04): built.** Teams ship — roles `owner`, `manager`,
+> **Status (2026-12-05): built.** Teams ship — roles `owner`, `manager`,
 > `layout`, `stock`, `viewer` (`worker/src/members.ts`), invitations by email
 > as 48-hour single-use links, and every owner route gated server-side on the
 > caller's role (`worker/src/ownership.ts`). Sign-in is Hanko (or Cloudflare
-> Access), not the OIDC providers this spec assumed. Not built from the spec
-> below: `audit_log` and `floor_snapshots.edited_by`. The spec is kept as the
-> design record; the permission matrix in force is the code's (`ROLES`,
-> `canEditMap`, `canEditCatalog`).
+> Access), not the OIDC providers this spec assumed. Built since, in another
+> shape than the spec: the activity log (`audit_log`, migration `027-audit`,
+> `worker/src/audit.ts`) records twelve team, store, integration and API-key
+> actions and the Team modal lists them, and `invited_by` is on both members
+> and invitations. Still not built from the spec below:
+> `floor_snapshots.edited_by`, per-role session lengths, and an entry per
+> autosave. The spec is kept as the design record; the permission matrix in
+> force is the code's (`ROLES`, `canEditMap`, `canEditCatalog`) — with one
+> known difference from the matrix below: a `stock`-role member may create API
+> keys.
 
 A store has one `owner_id`. The spec below adds teams on top of it without
 breaking anything.
@@ -318,7 +399,11 @@ public-only unless granted).
    minimum role, and every route declares it.
 3. Not built: autosave writes `floor_snapshots.edited_by`; History tab shows
    "by ⟨name⟩".
-4. Not built: audit-log inserts piggyback on the same transactions.
+4. ✅ Built, in its own shape (migration `027-audit`, `worker/src/audit.ts`):
+   twelve team, store, integration and key actions are each recorded in a
+   statement of their own, after the action has succeeded — not inside its
+   transaction — and managers and owners read them in the Team modal. Not
+   built: an entry per elements PUT, as the spec sketched.
 
 ---
 
@@ -436,8 +521,8 @@ Full CRDT/offline-collab editing is rejected as over-engineering for v1. Instead
 
 | Stage | Trigger | Actions |
 |---|---|---|
-| **0 — Launch** (≤1 K stores) | now | ✅ **running on this stack** — one Worker on Cloudflare (D1 + R2 + static assets), the edge cache, the R2 daily budget, the hourly cron. Runbook: [DEPLOY-CLOUDFLARE.md](DEPLOY-CLOUDFLARE.md) |
-| **1 — Growth** (≤10 K) | more stores, or the free plan's daily limits | ✅ built: teams and roles (§9); PWA offline (§11.1); export/import (§11.2). Next: a scheduled `d1 export` and R2 copy kept off-site, and the restore drill of §7 |
+| **0 — Launch** (≤1 K stores) | now | ✅ **running on this stack** — one Worker on Cloudflare (D1 + R2 + static assets), the edge cache, the R2 daily budget, the hourly cron, and since 2026-12-05 the cross-site check, the Rate Limiting bindings, backups and error reporting (PROJECT-REVIEW.md §3.20). Runbook: [DEPLOY-CLOUDFLARE.md](DEPLOY-CLOUDFLARE.md) — not yet updated for that round |
+| **1 — Growth** (≤10 K) | more stores, or the free plan's daily limits | ✅ built: teams and roles (§9) with the activity log; PWA offline (§11.1); export/import (§11.2); the cron's backups and the restore drill of §7. Next: run the drill on the first dump (in the bucket since 2026-12-05), switch on R2 versioning, and a tracking project for the error reports; then the editor at catalogue scale (IMPROVEMENTS.md K6) |
 | **2 — Scale** (≤100 K) | approaching ~10 K stores in one database | shard by store (Phase B §5); warehouse sites (§10) if enterprise accounts demand |
 | **3 — Beyond** | >100 K or write spikes | more shards; revisit the data layer if a SQLite shard is not enough |
 
@@ -489,10 +574,13 @@ which change more often than this file.
 1. **One D1 is the Phase-A ceiling** — fine at ~10 writes/s, but the Phase-B
    trigger should be codified: the rule of thumb is 8–10 K stores per database,
    and a p95 autosave latency above ~500 ms is the signal to watch.
-2. **Only public data may be cached.** The Worker puts one payload in the edge
-   cache — the public store map (`cachedJson`) — and every other `/api`
-   response leaves with `no-store`. A CI check that hits owner endpoints with
-   a warm cache and asserts they are never served from it is still to add.
+2. **Only public data may be cached.** The Worker puts two kinds of response
+   in the edge cache — the public store map, and the item pages of a store too
+   big for it (both through `cachedJson`) — and every other `/api` response
+   leaves with `no-store`. A CI check that hits owner endpoints with a warm
+   cache and asserts they are never served from it is still to add. And the
+   purge is not on every write yet: pin changes, CSV imports and `v1` writes
+   leave a map up to five minutes stale (§6).
 3. **Offline edit conflicts** (§11.3) choose LWW by default — acceptable while
    editing is per-store and rare; revisit if chains have many simultaneous
    editors per store.

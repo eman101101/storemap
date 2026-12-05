@@ -5,10 +5,12 @@ This document is the deep, implementation-level companion to [README.md](../READ
 document). For function-by-function documentation of every file see [CODE_REFERENCE.md](CODE_REFERENCE.md);
 for the prioritized backlog see [IMPROVEMENTS.md](IMPROVEMENTS.md); for scale, backups
 and cost see [INFRASTRUCTURE.md](INFRASTRUCTURE.md). It explains **how
-every part of StoreMap actually works**: the data model, the Worker, the 2D SVG map
-engine, the two 3D engines (the classic painter with the full camera and clipping
-math, and the WebGL engine beside it), the wayfinder, the editor, the photo meter
-and the Photo plan, the demo seeder, and the test suites.
+every part of StoreMap actually works**: the data model, the Worker (its
+cross-site check, rate limits, error tracking, audit log and backups among
+it), the 2D SVG map engine, the two 3D engines (the classic painter with the
+full camera and clipping math, and the WebGL engine beside it), the wayfinder,
+the editor, the photo meter and the Photo plan, the demo seeder, and the test
+suites.
 
 ---
 
@@ -23,12 +25,12 @@ and the Photo plan, the demo seeder, and the test suites.
 │  │ Shopper viewer /s/:slug │  │◀───────│ ├─ REST API (JSON)                     │
 │  │  · 2D SVG map engine    │  │        │ ├─ StockTrack v1 key API               │
 │  │  · 3D: Canvas2D + WebGL │  │        │ ├─ Photo meter + Photo plan (Stripe)   │
-│  │  · A* wayfinder         │  │        │ └─ /s/:slug share pages, sitemap       │
-│  │ Editor /dashboard/...   │  │        │                                        │
+│  │  · A* wayfinder         │  │        │ ├─ /s/:slug share pages, sitemap       │
+│  │ Editor /dashboard/...   │  │        │ └─ CSRF check · rate-limit bindings    │
 │  └─────────────────────────┘  │        │ D1 (SQLite) ── maps, catalogue,        │
 └───────────────────────────────┘        │               sessions, the meter,     │
                                          │               the demo photos          │
-                                         │ R2 bucket  ── uploaded images          │
+                                         │ R2 bucket  ── uploaded images, backups │
                                          │ Assets     ── the built SPA            │
                                          └────────────────────────────────────────┘
 ```
@@ -43,28 +45,37 @@ and the Photo plan, the demo seeder, and the test suites.
    `makeConfig(c.env, origin)` and gets the session secret from `bootstrap()`.
    On a fresh isolate `bootstrap` also runs the migrations and seeds the
    example stores — once, shared by every request that arrives while it runs.
-3. **Identity.** `attachUser` resolves the `st_session` cookie — or a Cloudflare
+3. **Cross-site check.** `csrfGuard` (`worker/src/http.ts`) runs for all of
+   `/api/*` before anything touches the database: a POST, PUT, PATCH or
+   DELETE that a browser says is cross-site, or that names a foreign
+   `Origin`, is refused with 403. `/api/webhooks/*` and `/api/v1/*` are
+   exempt (§4.3).
+4. **Identity.** `attachUser` resolves the `st_session` cookie — or a Cloudflare
    Access assertion — into `c.get('user')`, or leaves it null (§4.3).
-4. **Routes**, mounted in order: `/api/auth`, `/api/stores` (stores, then
-   stock, CSV and the store features on the same prefix), `/api/floors`,
-   `/api/public`, `/api/v1`, `/api/webhooks`, then the catalogue and team
-   routers at `/api`, and `/api/uploads` (§4.4).
-5. **Headers on the way out.** `nosniff`, a strict referrer policy,
+5. **Routes**, mounted in order: `/api/health`, `/api/auth`, `/api/stores`
+   (stores, then stock, CSV and the store features on the same prefix),
+   `/api/floors`, `/api/public`, `/api/v1`, `/api/webhooks`, then the catalogue
+   and team routers at `/api` — the activity log is one of the team routes —
+   and `/api/uploads` (§4.4). Each open or expensive route carries its own
+   limiter, backed by a Rate Limiting binding (§4.3).
+6. **Headers on the way out.** `nosniff`, a strict referrer policy,
    `X-Frame-Options: DENY`, a locked-down Permissions-Policy, and
    `Cache-Control: no-store` on `/api` responses unless the handler set its
-   own — the public store payload does (5 minutes at the edge, §4.2).
+   own — the public store payload does (5 minutes at the edge for the map, 1
+   for its item pages, §4.2).
 
 Design principles:
 
 1. **One Worker, one origin.** The Worker serves both the API and the built
    SPA, so session cookies are first-party and deployment is a single
-   `wrangler deploy`.
+   release — `npm run deploy` in `worker/` builds the SPA and the Worker
+   together (§13).
 2. **Few heavy dependencies.** The classic 3D view is first-party TypeScript on
    Canvas2D; three.js — the other 3D engine — is a lazy chunk fetched only when
    a 3D map opens with WebGL chosen (§8.3.1). The database is D1, a managed
    SQLite reached through a binding; media is an R2 binding. The main bundle
-   gzips to ~210 kB; the sign-in widget (~47 kB gzipped) and three.js
-   (~134 kB gzipped) load on demand.
+   is 464 kB and gzips to about 156 kB (the build of `1b99782`); the sign-in
+   widget (~47 kB gzipped) and three.js (~134 kB gzipped) load on demand.
 3. **Meters are the universal unit.** Every coordinate in the database, the API, both
    renderers, and the wayfinder is in meters. Origin is the floor's top-left corner
    with **y increasing downward** (screen convention) and **z increasing upward**
@@ -78,13 +89,14 @@ Design principles:
 ## 2. Repository layout
 
 ```
-wrangler.jsonc           deploy config: bindings (DB, MEDIA, ASSETS), vars, the hourly cron
+wrangler.jsonc           deploy config: bindings (DB, MEDIA, ASSETS), vars, five Rate
+                         Limiting bindings, the hourly cron
 worker/                  the only engine — a Cloudflare Worker
   src/
     index.ts             entry: middleware, route mounting, /uploads + /media, SEO, cron
     config.ts            Env bindings + per-request Config; the Photo plan's terms (PHOTO_PLAN)
     db.ts                first / all / run / count / stmt over D1
-    migrate.ts           MIGRATIONS (001–026) + bootstrap(), once per isolate
+    migrate.ts           MIGRATIONS (001–029) + bootstrap(), once per isolate
     seed.ts              builds the example stores — their plans live in one place,
                          scripts/demo-specs.mjs, which this imports (§11)
     session.ts           one row per sign-in: currentUser, attachUser, upsertUser
@@ -93,15 +105,19 @@ worker/                  the only engine — a Cloudflare Worker
     transfer.ts          store export / import bundles (§4.8)
     storage.ts           R2 media + the daily budget  ·  media.ts  demo photos from D1
     cache.ts             edge cache for public payloads  ·  ownership.ts  the role gates
+    backup.ts            the hourly backup: dump, gzip, store, prune (§4.11)
+    audit.ts             the activity log (§4.10)  ·  errors.ts  error reports (§4.9)
     stock.ts csv.ts shopify.ts sealed.ts members.ts analytics.ts reports.ts
     verify.ts geocode.ts search.ts seo.ts http.ts validate.ts crypto.ts util.ts
     routes/
       auth.ts stores.ts floors.ts catalog.ts public.ts uploads.ts stock.ts
       data.ts (CSV + StockTrack v1) features.ts members.ts webhooks.ts
   scripts/               demo-specs.mjs, demo-catalog.mjs, load-demo-catalog.mjs,
-                        load-demo-photos.mjs …
+                        load-demo-photos.mjs …; deploy.mjs (the deploy chain, §13),
+                        upload-sourcemaps.mjs, restore-drill.mjs (§4.11)
   demo-products/         the example maps' photo files
-  test/                  unit tests, the D1 double, the Wrangler harness, integration tests
+  test/                  unit tests, the D1 double, the Wrangler harness; integration/
+                        the tests that boot the real runtime
 frontend/
   src/
     main.tsx App.tsx      router (each page lazy-loaded behind ErrorBoundary), auth
@@ -119,8 +135,14 @@ frontend/
       classicRenderer.ts overlay.ts labels.ts
                           the classic 3D engine, one module per concern (§8);
                           render3d.ts is the barrel the components import
+      idleWork.ts         a generator run a slice at a time in idle time (§8.5)
       threeScene.ts       WebGL engine: the same faces as three.js meshes (§8.3.1)
-      prefs.ts            per-device 2D/3D and renderer choice
+      prefs.ts            per-device 2D/3D and renderer choice, and whether the
+                          frame guard may switch it (§8.3.1)
+      frameGuard.ts       counts WebGL frames while a shopper drags (§8.3.1)
+      productPage.ts      a paged store's items: merge a page, list them (§9)
+      csvPreview.ts       the CSV import's preview — a mirror of the server's parser
+      reporter.ts         error reports from the browser (§4.9)
     components/
       Landing.tsx Login.tsx Dashboard.tsx StockPage.tsx
       ViewerPage.tsx      shopper experience (state owner for route + camera)
@@ -131,6 +153,8 @@ frontend/
       editor/             its panels (element, floor, history, pins, products, store)
                           and its hooks: usePinStore, useAutosave, useSidePanel,
                           useProductPlacement, usePlanogramEditor, tourSteps
+      CsvImportModal.tsx  the one CSV import dialog (§10)
+      Team.tsx            the Team modal (roster, invites, recent activity) · InviteAcceptPage
       PricingModal.tsx    the Photo plan dialog  ·  ui.tsx  Field/Modal primitives
 docs/                     PLAN.md (design plan) · ARCHITECTURE.md (this file)
 e2e/                      Playwright journeys over the real Worker
@@ -150,11 +174,12 @@ D1 tables (see the `MIGRATIONS` list in `worker/src/migrate.ts`; ids are UUID st
 | `floors` | one per store level | `width_m`, `height_m` (the floor slab size), `level`, `background_url` (tracing image) |
 | `map_elements` | every drawn fixture | `type`, `shape`, `geometry` (JSON, meters), `label`, `color` ('' = type default), `z_index` |
 | `categories` | product groupings | `name`, `color` (drives marker/stocking colors), `icon` |
-| `products` | catalog | `category_id → categories SET NULL`, `name`, `brand`, `sku` (unique per store), `barcode`, `price`, `image_url`, `image_crop_url`; the photo ledger `image_bytes`, `image_paid_by` — who uploaded the original and how big it is (§4.7) |
+| `products` | catalog | `category_id → categories SET NULL`, `name`, `brand`, `sku` (unique per store), `barcode`, `price`, `image_url`, `image_crop_url`; the photo ledger `image_bytes`, `image_paid_by` — who uploaded the original and how big it is (§4.7); `external_id` (a Shopify variant's gid) and `inventory_item_id` (reserved for the resumable Shopify sync — no code writes it yet) |
 | `product_locations` | a pin: "this product is here" | `product_id`, `floor_id`, `x`, `y`, `rot`, `meta` (the owning shelf, planogram placement, group flags) |
-| `stock_levels` / `stock_movements` | built-in stock tracking | per-product quantity + full delta log |
+| `stock_levels` / `stock_movements` | built-in stock tracking | per-product quantity + full delta log — a movement is written only when the count changes (§4.5) |
 | `store_api_keys` | StockTrack v1 credentials | `key_hash` (SHA-256), `key_prefix` shown in UI |
-| `store_members` / `invitations` | teams | role is one of `owner`, `manager`, `layout`, `stock`, `viewer`; an invitation stores a `token_hash` and expires 48 h after it is made |
+| `store_members` / `invitations` | teams | role is one of `owner`, `manager`, `layout`, `stock`, `viewer`; an invitation stores a `token_hash` and expires 48 h after it is made; both carry `invited_by` — who sent the invitation that brought the member in (migration 027) |
+| `audit_log` | the activity log (§4.10) | `store_id`, `actor_user_id`, `action` (one of `AUDIT_ACTIONS`), `target`, `detail` (≤ 500 chars), `created_at` (whole seconds, from the database clock). No foreign key to `stores`, so a deleted store's history outlives it; indexed on `(store_id, created_at)` and `(actor_user_id, created_at)` |
 | `integrations` | a store's Shopify connection | `credentials` sealed AES-256-GCM, `config` (shop domain, item→product ids), `last_sync_at`, `last_error` |
 | `webhook_events` | Shopify webhook dedupe | `id` = `X-Shopify-Webhook-Id`, recorded before the event is handled |
 | `search_events` | search analytics | `store_id`, `q`, `hits`, `clicked_product_id` — no IP, no user |
@@ -165,6 +190,15 @@ D1 tables (see the `MIGRATIONS` list in `worker/src/migrate.ts`; ids are UUID st
 | `app_settings` | key/value store for the Worker | the generated `session_secret` and `credentials_key`; the seeder's `seed:layout:<slug>`, `seed:building:<slug>`, `seed:catalog:<slug>`, `seed:photos:<slug>` |
 | `r2_budget` | the media circuit breaker | `day`, `used` — one row per UTC day |
 | `migrations` | applied-script ledger | `name UNIQUE` — `migrate()` records each script with `INSERT OR IGNORE`, so a concurrent cold start is harmless |
+
+Three of this round's details live in indexes and columns rather than tables:
+`028-catalog-order` adds `idx_products_store_name` on
+`products(store_id, name COLLATE NOCASE, id)` — the public pager, the CSV
+export and the v1 lists all order a store's items by name (ignoring case),
+then by id, so with the index the order comes out a page at a time instead of
+a sort of the whole store; `029-shopify-inventory-item` adds
+`products.inventory_item_id` and its index, kept for the resumable Shopify
+sync (§4.6).
 
 **Element geometry JSON** (parsed by `types.parseElement` into `MapElement.geom`):
 
@@ -202,17 +236,17 @@ else to the `ASSETS` binding — the same list as `run_worker_first` in
 and a `Permissions-Policy` that disables camera and microphone (geolocation
 stays allowed — "maps in your area" asks the shopper where they are). `/api`
 responses get `Cache-Control: no-store` unless the handler set its own — the
-edge-cached public store payload sets `public, s-maxage=300`. There is
-deliberately no CSP: `index.html` carries an inline pre-paint script a strict
-CSP could break.
+edge-cached public store payload sets `public, s-maxage=300`, and its item
+pages `s-maxage=60` (§4.2). There is deliberately no CSP: `index.html` carries
+an inline pre-paint script a strict CSP could break.
 
 Router order matters: `/api/auth`, `/api/stores` (stores, then stock, CSV and
 the store features mounted on the same prefix), `/api/floors`, `/api/public`
 and `/api/v1` (both reachable without a cookie by design), `/api/webhooks`,
 **then** the routers mounted at bare `/api` — the catalogue and the team
 routes — followed by `/api/uploads`; a JSON 404 (`Unknown API endpoint`)
-catches the rest of `/api`. `attachUser` runs for all of `/api/*` first.
-Unknown `/api` paths never return an HTML stack.
+catches the rest of `/api`. For all of `/api/*`, `csrfGuard` runs first and
+`attachUser` after it (§4.3). Unknown `/api` paths never return an HTML stack.
 
 Handlers follow Hono's own conventions rather than hand-rolled equivalents.
 The app is `new Hono<AppEnv>()` (`config.ts` types the bindings), so `c.env`
@@ -222,7 +256,8 @@ loader — `ownedStore`, `ownedFloor`, `floorOf(rank)`, `featureStore`,
 404 as an `HTTPException` and returns the row; nothing is unwrapped with
 `instanceof Response`. `app.onError(handleError)` (`http.ts`) turns those into
 JSON `{ error }` (an `HTTPException` keeps its status, anything else is a 500
-plus a log), so a router mounted on a bare `new Hono()` would answer with text.
+plus a log and — when `SENTRY_DSN` is set — a report to the error tracker,
+§4.9), so a router mounted on a bare `new Hono()` would answer with text.
 The loaders are registered per route, never with a router-wide `use`: a
 router-wide one would also catch the member and catalogue routes mounted under
 the same `/api/stores` prefix. Cookies go through `hono/cookie` and base64
@@ -243,10 +278,21 @@ store (name, logo) instead of the generic SPA tag. `/sitemap.xml` and
 path with the SPA, falling back to `index.html` so deep links like
 `/dashboard/stores/xyz` work on hard refresh.
 
-`scheduled()` runs the hourly cron (`0 * * * *` in `wrangler.jsonc`):
-`hourlyJobs` re-syncs every store connected to Shopify — one store failing is
-recorded on that store's row and does not stop the others — then
-`pruneSessions` drops expired sign-in rows.
+`scheduled()` runs the hourly cron (`0 * * * *` in `wrangler.jsonc`): the
+same first-boot bootstrap a request gets, then `hourlyJobs` — three jobs, in
+this order:
+
+1. **Shopify.** Re-sync every store connected to Shopify — one store failing is
+   recorded on that store's row and does not stop the others.
+2. **Sessions.** `pruneSessions` drops expired sign-in rows.
+3. **Backup.** When the newest backup is over 20 hours old (or there is
+   none), `writeBackup` dumps the database to R2 (§4.11). It runs last, so
+   everything before it has changed the database for the last time this hour;
+   a failure is logged and reported, never thrown, and the next hour simply
+   tries again.
+
+An error that escapes the cron itself is reported the same way and then
+re-thrown, so the platform still sees the failure.
 
 ### 4.2 Media, the daily budget and the edge cache
 
@@ -273,12 +319,28 @@ and a flood cannot turn into a bill. `0` disables the breaker.
 the shopper's map payload — goes through `cachedJson`: a hit is served from
 Cloudflare's cache (`caches.default`) and never touches D1; a miss is built,
 stored for 5 minutes (`s-maxage=300`) and returned with `X-Cache: MISS`.
-`touchStore` (`worker/src/ownership.ts`) — the choke-point every public-data
-mutation already calls — bumps `stores.updated_at` and calls
-`purgeStoreCache`, which drops that store's cached payload under both the
-request origin and `PUBLIC_BASE_URL`; a deleted store is purged by slug
-(`purgeStoreSlug`). **Write first, then purge**: purging before the write lets
-a concurrent miss re-cache the stale payload for the whole TTL.
+`touchStore` (`worker/src/ownership.ts`) — the choke-point most public-data
+mutations call — bumps `stores.updated_at` and calls `purgeStoreCache`, which
+drops that store's cached payload under both the request origin and
+`PUBLIC_BASE_URL`; a deleted store is purged by slug (`purgeStoreSlug`).
+**Write first, then purge**: purging before the write lets a concurrent miss
+re-cache the stale payload for the whole TTL. Not every mutation calls it yet:
+adding, moving or deleting a pin (`worker/src/routes/catalog.ts`), the CSV
+import, the v1 API and the transfer import do not, so a shopper can see those
+up to 5 minutes late (§14).
+
+**Item pages are cached apart** (`cachedJson` takes a `ttlSeconds`, 60 here).
+A store with more than `INLINE_PRODUCT_CAP` (2,000) products cannot ship whole
+(§4.4), and the rest is fetched a page at a time from
+`GET /api/public/stores/:slug/products?cursor=&limit=`. A Worker can only
+delete from the cache by exact address, and every cursor is an address of its
+own, so those pages cannot be purged — they are kept for a minute instead,
+under a key that includes the cursor. The cursor carries the store's
+`updated_at` as its version: a page asked for after an edit answers **409**
+`{ error: 'This store just changed — reload its map', stale: true }` with
+`no-store`, because the map — which is purged on every edit — always carries a
+fresh cursor. The service worker does not keep item pages: its rule matches
+only the map's address.
 
 **Example photos** live in D1, not R2 (`worker/src/media.ts`): the `media`
 table holds one row per image with its bytes, written by `npm run photos` in
@@ -339,6 +401,61 @@ uploads depend on.
   provider value survives for the seeder's demo-owner accounts
   (`*@storemap.demo`), which nobody can sign in as, and for Access identities.
 
+#### 4.3.1 The cross-site check (`csrfGuard`)
+
+The `SameSite=Lax` cookie is the first layer against cross-site request
+forgery; `csrfGuard` (`worker/src/http.ts`, mounted on `/api/*` ahead of
+`attachUser`, so a refusal costs no database round trip) is the second. A
+POST, PUT, PATCH or DELETE under `/api/` must prove it comes from the site,
+and the proof is two headers a browser sets and page script cannot forge:
+
+- `Sec-Fetch-Site: cross-site` is refused whatever else the request says.
+- An `Origin` that is neither the request's own origin nor `PUBLIC_BASE_URL`
+  is refused too — this is what stops a sibling subdomain, whose page is
+  same-site, so the Lax cookie does travel with the request. A mismatching
+  `Origin` still passes when the browser says `same-origin`: a reverse proxy or
+  dev server in front (the Vite dev proxy forwards the header untouched) can
+  make the request URL's origin differ, and the browser's own word is the
+  stronger evidence. `Origin: null` is treated like any other foreign value.
+- A request carrying neither header is not a browser (curl, a script) and
+  passes — the residual risk, and the reason this is a second layer rather
+  than the whole defence.
+
+A refusal is 403 `{ error: 'Cross-site request refused' }`. `/api/webhooks/*`
+is server-to-server and verified by signature, and `/api/v1/*` opens with an
+API key, not a cookie: the gate is not for them, and it never inspects a GET.
+The unit tests (`worker/test/csrf.test.ts`) run the matrix in process and the
+integration tests (`worker/test/integration/csrf.test.ts`) send a real
+cross-site POST through the Worker runtime.
+
+#### 4.3.2 Rate limits (five shared bindings)
+
+`rateLimit({ binding, max, windowMs })` (`worker/src/http.ts`) reads a Rate
+Limiting binding off the env by name and asks it `limit({ key })`; the key is
+`cf-connecting-ip`, then the first `x-forwarded-for`, then `unknown`. With a
+binding the count is Cloudflare's, so a limit holds across the isolates
+serving a location; without one (the unit tests, an older config) it is a
+fixed window in memory per isolate — burst control, not a quota. Either way a
+refusal is 429 with `Retry-After`. The bindings are declared in
+`wrangler.jsonc` (`ratelimits`, one namespace each), and each limiter's `max`
+and `windowMs` must equal its binding's `limit` and `period` — the drift test
+`worker/test/rate-limit.test.ts` fails if they disagree, or if a binding is
+unused or two share a namespace.
+
+| binding | a minute, per address | the routes |
+|---|---|---|
+| `RL_API` | 300 | the whole StockTrack v1 API |
+| `RL_SIGNIN` | 60 | `POST /api/auth/hanko` |
+| `RL_SEARCH` | 120 | the public search and the search beacon (they share the budget) |
+| `RL_IMAGE` | 30 | product image and crop uploads, the geocoder (shared) |
+| `RL_STRICT` | 20 | the Photo plan routes (the Customer Portal included), `POST /api/uploads`, misplaced-item reports (shared) |
+
+Two properties to keep in mind: limiters on one binding **share** a budget
+(uploads, the plan routes and reports all draw on 20 a minute per address),
+and Cloudflare's counters are **per location and approximate** — each location
+counts for itself, and a burst can get a little past the number. A binding
+that throws takes the request down with a 500: fail closed.
+
 ### 4.4 REST API (owner-scoped unless noted)
 
 All shapes are JSON; errors are `{ error: string }`. Auth = the `st_session`
@@ -353,20 +470,20 @@ for a store the caller has no role on (see the ownership model below).
 | elements | `PUT /api/floors/:id/elements` | **bulk replace** of the floor's elements — this is what autosave calls; the client sends the complete list (≤ 2000), each through `validateElement`, and the statements go as consecutive atomic D1 batches of 50 |
 | catalog | `POST /api/stores/:id/{categories,products}` · `PATCH/DELETE /api/{categories,products}/:id` · `POST /api/products/:id/locations` · `DELETE /api/locations/:id` | every nested path resolves the caller's role through its parent row (`ownedStore`, `ownedFloor` in `worker/src/ownership.ts`); a product may carry several pins per floor — with a `locationId` the call moves that pin, without one it adds a facing |
 | product images | `POST/DELETE /api/products/:id/image` · `POST/DELETE /api/products/:id/image-crop` | the original is metered (§4.7); the crop is free but needs an original |
-| Photo plan | `POST /api/auth/plan/{checkout,confirm,cancel,resume}` · `POST /api/webhooks/stripe` | §4.7 |
-| public | `GET /api/public/stores` · `GET /api/public/geocode` · `GET /api/public/stores/:slug` · `GET /api/public/stores/:slug/search` · `GET …/shelves/:shelfId/window` · `GET …/products/:id` · `POST …/search/events` · `POST …/reports` | no auth (reports need a signed-in account); only `is_public = 1` stores; the store payload is edge-cached, the rest is not |
-| stock | `GET /api/stores/:id/stock` · `POST …/stock/{adjust,set}` | `GET` returns the levels and the 50 most recent movements; quantity changes append to `stock_movements` (delta, resulting qty, reason, source) |
-| integrations | `GET/POST/DELETE /api/stores/:id/integrations/shopify` · `POST …/integrations/shopify/sync` · `POST /api/stores/:id/integrations/csv` · `GET /api/stores/:id/catalog.csv` | Shopify credentials are tested before they are kept |
-| v1 (API key) | `GET /api/v1/{store,products,stock,map}` · `POST /api/v1/products` (upsert) · `POST /api/v1/stock/{adjust,set}` | key via `Authorization: Bearer skm_…` or `X-API-Key`; keys stored hashed; revocation is immediate; 300 requests a minute per isolate |
+| Photo plan | `POST /api/auth/plan/{checkout,confirm,cancel,resume,portal}` · `POST /api/webhooks/stripe` | §4.7; `portal` opens Stripe's Customer Portal for an account on the plan |
+| public | `GET /api/public/stores` · `GET /api/public/geocode` · `GET /api/public/stores/:slug` · `GET /api/public/stores/:slug/products` · `GET /api/public/stores/:slug/search` · `GET …/shelves/:shelfId/window` · `GET …/products/:id` · `POST …/search/events` · `POST …/reports` | no auth (reports need a signed-in account); only `is_public = 1` stores; the store payload is edge-cached for 5 minutes and its item pages for 1, the rest is not |
+| stock | `GET /api/stores/:id/stock` · `POST …/stock/{adjust,set}` | `GET` returns the levels and the 50 most recent movements; quantity changes append to `stock_movements` (delta, resulting qty, reason, source) — a `set` to the count the product already has appends nothing |
+| integrations | `GET/POST/DELETE /api/stores/:id/integrations/shopify` · `POST …/integrations/shopify/sync` · `POST /api/stores/:id/integrations/csv` · `GET /api/stores/:id/catalog.csv` | Shopify credentials are tested before they are kept; the CSV import answers `{ imported, total, errors, errors_more }`, the export streams (§4.6) |
+| v1 (API key) | `GET /api/v1/{store,products,stock,map}` · `POST /api/v1/products` (upsert) · `POST /api/v1/stock/{adjust,set}` | key via `Authorization: Bearer skm_…` or `X-API-Key`; keys stored hashed; revocation is immediate; 300 requests a minute per address on the `RL_API` binding; `/products` and `/stock` are paged — `limit` 1..2000 (the default, and the most a larger request gets), `cursor` opaque, and a `next` that is `null` on the last page |
 | analytics · reports · directory | `GET /api/stores/:id/analytics/search` · `GET /api/stores/:id/reports` · `PATCH /api/reports/:id` · `POST /api/stores/:id/verify/token` · `POST /api/stores/:id/verify` · `DELETE /api/stores/:id/directory` | `worker/src/routes/features.ts`; a report's store is not in the path, so that gate reads the row's own store |
-| team | `GET /api/stores/:id/members` · `POST …/members/invite` · `PATCH/DELETE …/members/:userId` · `GET /api/invitations/:token` · `POST /api/invitations/:token/accept` | `worker/src/routes/members.ts`; an invitation is accepted only by the signed-in email it was sent to |
+| team | `GET /api/stores/:id/members` · `POST …/members/invite` · `PATCH/DELETE …/members/:userId` · `GET /api/invitations/:token` · `POST /api/invitations/:token/accept` · `GET /api/stores/:id/audit` | `worker/src/routes/members.ts`; an invitation is accepted only by the signed-in email it was sent to; the audit route lists the activity log for managers and owners (§4.10) |
 | uploads | `POST /api/uploads?store=<id>` (raw bytes, or multipart) | magic-byte validation, 10 MB cap, store-scoped; floor plans and logos — not metered |
-| health | `GET /api/health` | `{ ok, service, runtime, time }` |
+| health | `GET /api/health` | `{ ok, service, runtime, time }` and, when the bucket can be asked, `backup: { newest, taken_at, age_hours, kept }` — `null` until the first backup exists (§4.11) |
 
-The two public search routes are rate limited in memory: `GET
-/api/public/stores/:slug/search` answers 429 with `Retry-After` past 120
-requests a minute from one address — the viewer asks on every keystroke, so
-the limit has to be generous, but not absent.
+The public search and the search beacon share 120 requests a minute from one
+address on the `RL_SEARCH` binding — the viewer asks on every keystroke, so
+the limit has to be generous, but not absent. Every limiter and its binding
+is in §4.3.2.
 
 **Ownership model**: nothing is authorized by id-guessing luck — `ownedStore` /
 `ownedFloor` load the parent row, resolve the caller's role on it
@@ -387,14 +504,20 @@ D1 batch**: lazily create the level row, apply the delta, append exactly one
 inside the same batch, and read the level back. `setStock` is the same batch
 with the delta computed as `target − quantity` *inside* it, so two concurrent
 sets cannot both derive from a stale baseline — and absolute and relative
-updates are indistinguishable in the log. `upsertProduct` is the shared upsert
-for CSV, Shopify and the v1 API: with a SKU it is one atomic
+updates are indistinguishable in the log. **A `set` writes a movement only
+when the count actually changes** (`… WHERE product_id = ? AND quantity <> ?`):
+the hourly Shopify sync and a re-imported CSV set counts that are already
+right, and each used to log a row of delta 0 — at catalogue scale, millions of
+them. The route's response is unchanged. `upsertProduct` is the shared upsert
+for Shopify and the v1 API: with a SKU it is one atomic
 `INSERT … ON CONFLICT` on the unique `(store_id, sku)` index (migration 010);
 without one it matches by barcode, then name-with-empty-SKU; it updates only
 provided fields and optionally sets a quantity through the movement-logged
-paths. API keys are `skm_…` values stored **hashed** (SHA-256) with a display
-prefix; `storeForApiKey` resolves the key and stamps `last_used_at`;
-`keyFromHeaders` reads `Authorization: Bearer …` or `X-API-Key`.
+paths. `importCsvRows` (§4.6) plays the same rules out for a whole file in a
+handful of batches. API keys are `skm_…` values stored **hashed** (SHA-256)
+with a display prefix; `storeForApiKey` resolves the key and stamps
+`last_used_at`; `keyFromHeaders` reads `Authorization: Bearer …` or `X-API-Key`.
+Creating and revoking a key is recorded in the activity log (§4.10).
 
 ### 4.6 Integrations: Shopify and CSV
 
@@ -419,15 +542,56 @@ NOTHING`: the delivery that changes no row is a duplicate and stops there, so
 two overlapping deliveries of one event cannot both get past the check. It
 adjusts stock on `orders/create` (by SKU, barcode,
 variant gid or bare variant id) and sets it on `inventory_levels/update`.
+The sync is unchanged by this round and is still built for a small shop: it
+writes each variant on its own, through `upsertProduct`, and stops after 40
+pages of 250 products. A batched, resumable rewrite was started and paused at
+the owner's request: its partial work is kept outside this repository, and
+migration `029` — which reserves `products.inventory_item_id` — is in place
+for it (§14).
 
-**CSV** (`worker/src/csv.ts`): a small RFC-4180-ish parser (`parseCsv` —
-quoted fields, embedded commas and newlines; `MAX_CSV_ROWS` caps an import at
-5000 rows) and `toCsv`, which prefixes a cell that starts with `=`, `+`, `-`
-or `@` so a spreadsheet cannot read it as a formula. `rowsFromCsv` maps
-tolerant headers (`item_code`, `upc`, `product_name`, `rrp`…) onto the common
-product shape; `POST /api/stores/:id/integrations/csv` pushes each row through
-`upsertProduct`, and `GET …/catalog.csv` exports the same columns, so CSV
-round-trips are lossless (covered by `worker/test/unit.test.ts`).
+**CSV** (`worker/src/csv.ts`, `worker/src/stock.ts`). A small RFC-4180-ish
+parser (`parseCsv` — quoted fields, embedded commas and newlines, blank and
+whitespace-only lines dropped) and, for exports, `csvCell`, which prefixes a
+cell that starts with `=`, `+`, `-` or `@` so a spreadsheet cannot read it as a
+formula. `MAX_CSV_ROWS` is 5,000 — **lines, the header among them**, so 4,999
+rows of data is the most one request carries (the cap's message says "5,000
+rows"). `rowsFromCsv` maps tolerant headers (`item_code`, `upc`,
+`product_name`, `rrp`…) onto the common product shape; an empty `price` or
+`stock` cell means no price / no count.
+
+**Import** — `POST /api/stores/:id/integrations/csv`. The rows go through
+`importCsvRows`, the bulk writer that does what `upsertProduct` would do for
+each row but in a handful of D1 round trips: the products the file could
+match are read first (one indexed lookup for its SKUs, one pass for its
+barcodes and names), and the writes are then played out in file order as
+statements on rows already known, at most 560 statements to a batch
+(`IMPORT_BATCH_STATEMENTS`). A row keyed by SKU updates the product that has
+it; one keyed by barcode, then name, updates only a product the store already
+has; a row with no name can only update. A test imports one file both ways —
+this and `upsertProduct` row by row — and compares every row
+(`worker/test/csv-import.test.ts`).
+
+The route answers `{ imported, total, errors, errors_more }`. `errors` holds
+at most 500 entries (`MAX_CSV_ERRORS`) in file order — `{ row, name, sku,
+error, imported }`, the row numbered as a spreadsheet numbers it (the header
+is row 1) — and `errors_more` counts the rest. `imported: false` is a row that
+was skipped; `imported: true` is one saved with a value left blank (a price or
+a quantity that is not a number). An empty cell is never reported.
+
+**Export** — `GET /api/stores/:id/catalog.csv` streams: the header line goes
+out at once, then keyset pages of 5,000 rows (`EXPORT_PAGE`) in the
+catalogue's order (§3), each cell as `csvCell` writes it, so no single D1
+answer holds a whole catalogue (about 25 queries for 120,000 products). An
+empty store exports the header line alone.
+
+**Three behaviour changes of this round.** A blank `Stock` cell now means
+"no count" — it used to become 0, so a re-import zeroed every count the file
+left blank. `setStock` no longer logs a movement when the count is unchanged
+(§4.5). And a whitespace-only row is dropped as a blank one. (The byte-order
+mark was never a bug: `trim()` already takes it off the first header; a
+regression test and a comment now say so.) CSV round-trips — parse, `toCsv`,
+tolerant headers, the formula guard, the cap — are covered by
+`worker/test/csv.test.ts` and `worker/test/unit.test.ts`.
 
 ### 4.7 Photo storage: the meter and the Photo plan
 
@@ -495,7 +659,18 @@ WebCrypto.
    `.updated` follow Stripe's status (`active`, `trialing` and `past_due`
    stay on — Stripe is still retrying — and `canceled` ends the plan);
    `customer.subscription.deleted` ends it (`deactivatePlan`). Anything else
-   is ignored.
+   is ignored. An event that throws mid-processing is answered 500 (Shopify's
+   is answered 200 so it is not retried), logged, and reported to the error
+   tracker (§4.9).
+5. **The Customer Portal** — `POST /api/auth/plan/portal` →
+   `createPortalSession`: one Stripe call makes a short-lived link to
+   Stripe's hosted portal, where a subscriber changes card or sees an
+   invoice; the plan dialog's **Manage payment** sends the browser there and
+   back to the page it came from. It needs a Stripe customer, so it answers
+   409 for an account that never went through Checkout, 400 when the plan is
+   not for sale, and 502 when Stripe refuses — which it does until the portal
+   is activated in the Stripe dashboard (test mode and live mode are
+   separate; no redeploy is needed).
 
 Every write here is idempotent — it sets the same end state however many
 times it runs — and the renew date only moves forward, so a replayed or
@@ -549,6 +724,132 @@ store** owned by the importer, in this order:
    characters is dropped whole, never cut mid-JSON; and an older bundle, which
    carries neither, restores its pins on open floor.
 
+**Not finished at catalogue scale.** The export has no cap, but the import's
+`LIMITS` (20,000 products, 40,000 pins) still apply, so a larger store exports
+a bundle that its own import refuses. And `GET /api/stores/:id/full` — the
+request that boots the editor — and `GET /api/stores/:id/stock` still return
+the whole catalogue: 62.7 MB and 20.6 MB measured locally at 120,000 products.
+Both are open work, paused at the owner's request (§14).
+
+### 4.9 Error tracking (`worker/src/errors.ts`)
+
+An unhandled error used to leave one line in a log tail. `reportError(err,
+context, env, ctx?)` sends it to Sentry or GlitchTip — in
+Sentry's envelope format, written by hand, with no SDK — and is **opt-in**: with
+no `SENTRY_DSN` nothing is sent, and errors are only logged as before. It
+never throws, never holds a request up (the report is handed to
+`ctx.waitUntil`, with a 10 s timeout), and sends at most 20 reports a minute
+per isolate, so a bug in a hot path cannot turn into a bill.
+
+It is called from three places: `handleError` (`worker/src/http.ts`) on the
+500 branch — a deliberate `HTTPException` is a refusal, not news; both webhook
+routes, when an event fails mid-processing (tagged with the Shopify topic and
+store, or the Stripe event type and id); and `scheduled()`, before the cron's
+error is re-thrown.
+
+What is sent is the error and what locates it — and nothing else: the
+request's path, method and content type, the route pattern, short tags, the
+signed-in account's opaque id, and the release (the full commit sha, defined
+as `__RELEASE__` at deploy time, §13). **Never a request body, a cookie, a
+session token, a query string or a header other than content-type.** Emails,
+IPv4 and IPv6 addresses and query strings are stripped wherever they hide in a
+string — a message, a tag, a frame — and an invitation's token in a path is
+replaced with `[token]`. The browser has its twin, `frontend/src/lib/reporter.ts`
+(§5), aligned by hand: the two packages share no code.
+
+### 4.10 The audit log (`worker/src/audit.ts`)
+
+`audit_log` (migration `027-audit`, §3) records who did what to a store.
+`recordAudit(env, { storeId, actorId, action, target, detail })` writes one
+row **after** the action has succeeded — never before, and never when it was
+refused — and never throws: a log that cannot be written is reported (one
+line) and the request goes on to answer for the action itself. The twelve
+actions, `AUDIT_ACTIONS`:
+
+| action | target | detail |
+|---|---|---|
+| `member.invite` | the email invited | the role |
+| `member.role` | the member's user id | `stock → manager` |
+| `member.remove` | the member's user id | the role they had |
+| `member.join` | the joiner (the actor is the joiner) | the role |
+| `store.delete` | — | `Name (slug)`, written after the delete |
+| `store.duplicate` | the copy's id (the entry is on the store that was copied) | the copy's `Name (slug)` |
+| `store.import` | — | the new store's `Name (slug)` |
+| `shopify.connect` · `shopify.disconnect` | — | the shop domain — the token never reaches the log |
+| `shopify.sync` | — | `12 created, 30 updated` — a sync started by hand only |
+| `apikey.create` · `apikey.revoke` | the key's id | `label (prefix)` — never the key |
+
+`GET /api/stores/:id/audit?limit=&before=` lists a store's log newest first
+(`listAudit`) as `{ entries, more }`: `limit` 1..200 (default 50), `before`
+the id of the last entry already listed — keyset paging on
+`(created_at, rowid)`, since `created_at` is whole seconds and entries written
+in one second are told apart by their place in the table. Each entry names its
+actor (`actor_name`, `actor_email` — `a removed account` once the user is
+gone) and, for the three member actions, its target. Managers and owners only:
+a member below manager gets 403 (they already have the store, so a 404 would
+tell them nothing), a stranger gets the 404 of a store that does not exist,
+and an anonymous caller 401. The Team modal shows the latest 30 (§5).
+`listMembers` also returns each member's `invited_by` and `invited_by_name`.
+
+### 4.11 Backups (`worker/src/backup.ts`)
+
+D1 is the only copy of every account, map and catalogue. Its Time Travel
+answers "I broke the data an hour ago"; the backup is the independent copy for
+the day the database itself is gone, and it needs no secret and nothing beyond
+what the Worker already has.
+
+- **When.** The hourly cron's last job (§4.1) takes a backup when the newest
+  is over 20 hours old (`BACKUP_EVERY_MS`) or there is none, so a missed run
+  catches up the next hour.
+- **What.** One gzipped SQLite script per dump, written as **one** object —
+  `backups/storemap-<UTC timestamp>.sql.gz` in the existing `MEDIA` bucket.
+  A manifest (`takenAt`, each table's row count, and what was left out) goes
+  in the object's custom metadata and on the dump's last line.
+- **What a dump holds.** Every table except `media` (the demo photos, reloaded
+  with `npm run photos`), with indexes, triggers and views; `products_fts` is
+  created empty and rebuilt from `products` once the data is in. Rowids are
+  preserved (draw order and the search index's join survive). The dump opens
+  with `DROP TABLE IF EXISTS` in reverse dependency order, so it **replaces
+  every table it names** and applies to an empty, a migrated or a populated
+  database. It holds what D1 holds — `app_settings`, with the session secret
+  and the Shopify credential key, among it. **Treat a dump like the
+  database.**
+- **Fitting one invocation.** The dump must fit the Free plan's 50 queries to
+  D1 and 128 MB of memory. So it is planned before a row is read (three
+  queries say what every table holds), then read as at most 40 batches
+  (`DUMP_LIMITS.readBudget`), none heavier than 8 MiB or 20,000 rows; D1
+  counts a batch as one query. A table that does not fit is left out and named
+  in the manifest — whole, never in part, when other tables point at it. If a
+  table changes under the read, that dump is not written.
+- **How it is written.** Read a batch at a time, gzipped as it goes through
+  `CompressionStream`, and piped into an R2 multipart upload in parts of
+  exactly 5 MiB (the last may be shorter) — so the database can be far larger
+  than the Worker's memory. Rows share `INSERT` statements packed under
+  96,000 bytes (one statement per row would have a restore of a large store
+  take minutes); a value too big for one statement (D1's 100 KB) goes in, in
+  pieces.
+- **Retention.** The 14 newest are kept (`KEEP_BACKUPS` — about two weeks).
+  Nothing older is deleted unless the new dump was stored whole: any failure
+  aborts the upload, so no half-written object ever reaches the listing.
+- **Seeing that it runs.** `GET /api/health` carries `backup: { newest,
+  taken_at, age_hours, kept }` (`backupStatus`) — `null` while the bucket
+  holds none, and left out when the bucket cannot be asked. A failed backup is
+  logged, reported through `errors.ts`, and never stops the hour's other jobs.
+- **Restoring** is the operator's own command, by hand — it replaces every
+  table the dump names:
+  `npx wrangler r2 object get storemap-media/backups/<key>.sql.gz --remote --file dump.sql.gz`,
+  then `gunzip dump.sql.gz`, then
+  `npx wrangler d1 execute storemap --remote --file=dump.sql`. The
+  restore drill, `worker/scripts/restore-drill.mjs`, does exactly that into a
+  throwaway local D1 from a dump in hand (`--file`) or one read from the real
+  bucket (`--remote --key backups/<key>.sql.gz` — one read, since Wrangler
+  cannot list a bucket), and exits 0 only if every table is at its manifest
+  count and no foreign key dangles. It touches a temporary directory and
+  nothing else. The
+  dump's own split is `splitStatements` (`worker/src/migrate.ts`), now
+  literal- and comment-aware because a dump carries user text: a `;`, a quote
+  or the word `BEGIN` inside a value is data, not syntax.
+
 ---
 
 ## 5. Frontend architecture
@@ -572,6 +873,37 @@ store** owned by the importer, in this order:
   (`?plan=success&session_id=…`).
 - **API client** (`api.ts`): thin typed wrapper; every method throws on non-2xx with
   the server's `error` message. Binary upload is a separate raw fetch.
+- **A paged store** (`lib/productPage.ts`): the pure part of what the viewer
+  does with a store whose items do not all fit its map payload (§4.4).
+  `searchesOnServer(data)` — a loaded catalogue or a `products_page` means the
+  server does the searching; `mergePage` adds a page's items and their pins to
+  the payload without repeating one it already holds; `browseHits` lists the
+  first 40 loaded items the way a search hit is listed (`BROWSE_ROWS`);
+  `moreToSee` says whether "Show more" reveals more of what is loaded or must
+  fetch a page.
+- **The CSV import** (`components/CsvImportModal.tsx`, `lib/csvPreview.ts`):
+  one dialog, opened from the editor's Products panel and from the Stock page.
+  `lib/csvPreview.ts` **mirrors the server's parser and header aliases**
+  (`worker/src/csv.ts`) — the two packages share no code, so a change to one
+  must be made in the other; the preview is only as honest as that mirror, and
+  the server's row numbers line up with the preview's because both drop the
+  same blank rows. `previewCsv` says which column feeds what, which headers are
+  ignored, how many rows and how many requests; `chunkCsv` cuts a file too big
+  for one request into requests of 2,000 data rows (`CHUNK_ROWS`), the header
+  repeated on each.
+- **Error reporting** (`lib/reporter.ts`): the browser's twin of
+  `worker/src/errors.ts` (§4.9), aligned by hand. `installGlobalReporter()`
+  (called first thing in `main.tsx`) catches what nobody else does — a
+  window `error`, an unhandled rejection — and the `ErrorBoundary` reports
+  what React catches, with the component that was rendering, so nothing is
+  reported twice. Opt-in by `VITE_SENTRY_DSN`, which is baked into the bundle
+  at build time; the same privacy rules, and a flood limit of 20 a minute per
+  page load. It sends the page's path (never its query) and the `User-Agent`.
+- **The Team modal** (`components/Team.tsx`): the roster — each member with who
+  invited them — invites, role changes and removal, and for managers and
+  owners a "recent activity" list: the latest 30 entries of the store's audit
+  log, each turned into a line (`auditLine`). `InviteAcceptPage` is the
+  `/invite/:token` route.
 - **Planogram engine** (`lib/shelfLayout.ts`): pure functions turn a shelf
   element + its pins into bays/levels/facings (`computeShelfLayout`), driven by
   per-shelf `meta` (bays/levels/facing width) and pin coordinates in the
@@ -580,7 +912,8 @@ store** owned by the importer, in this order:
   engines (2D canvas, 3D canvas) are controlled components — `ViewerPage` owns the
   3D `Camera3D` object so toggling 2D↔3D never resets the user's angle, and the
   editor owns `elements` + undo history. The 3D renderer is not component state:
-  it is a per-device preference in `lib/prefs.ts` (§8.3.1).
+  it is a per-device preference in `lib/prefs.ts` (§8.3.1), beside a second key
+  that says whether the frame guard may still switch it.
 
 ---
 
@@ -696,7 +1029,9 @@ barrel the components import; the tests import the modules directly.
 | `camera3d.ts` | the `Camera3D` model, projection, near-plane clip, `fitCamera`, pinch distance | §8.1, §8.2, §8.4 |
 | `faces.ts` | the `Face` type and the mesh builders — `boxFaces`, `shelfFaces`, `routeFaces`, `stockFaces` — and tiling | §8.6–8.10 |
 | `sceneBuild.ts` | elements → faces: `buildSceneFaces`, the shelf's level of detail by distance | §8.7 |
-| `bsp.ts` | `buildFaceBSP`, `traverseFaceBSP`, `buildSceneBSP` (one tree per layer) | §8.5 |
+| `bsp.ts` | the ordering: `buildFaceBSP` / `traverseFaceBSP`, the step generators (`buildFaceBSPSteps`, `buildSceneBSPSteps`, `buildLayeredBSPSteps`), the per-layer cache (`sceneLayers`, `unbuiltFaces`) and `IDLE_BSP_FACES` | §8.5 |
+| `idleWork.ts` | `runWhenIdle`, `sliceGenerator`: a generator run a slice at a time in the browser's idle time | §8.5 |
+| `frameGuard.ts` | `FrameGuard`: counts WebGL frames while a shopper interacts and switches a slow device to classic | §8.3.1 |
 | `classicRenderer.ts` | `renderScene` — one Canvas2D frame | §8.3 |
 | `overlay.ts` · `labels.ts` | `drawOverlay`, the screen-space pass both engines share: labels, markers, hit positions | §8.9 |
 | `pickFixture.ts` | which fixture a tap hit | §8.9 |
@@ -756,12 +1091,16 @@ sy = h/2 − f·up/depth
 `renderScene(ctx, w, h, cam, elements, input)` — `lib/classicRenderer.ts`,
 `input` a `ClassicFrameInput` (`overlay.ts`) — runs, in order:
 
-1. **Order the faces.** `input.bsp` is the `LayeredBSP[]` that `Map3D` builds
-   with `buildSceneBSP` from the scene and stocking faces, and rebuilds only
-   when that data changes. Each tree is walked from the eye for an exact
-   back-to-front order (§8.5). This is the only path: there is no painter
-   fallback, so `Map3D` draws nothing until the trees exist (and never builds
-   them under WebGL, where the frame goes through three.js instead).
+1. **Order the faces.** `input.bsp` is the `LayeredBSP[]` that `Map3D` keeps
+   for the scene and stocking faces — one tree per draw layer, built with
+   `buildLayeredBSP` and rebuilt only for the layer whose faces changed (§8.5).
+   On a big floor the trees may still be building when the first frames are
+   asked for: until the first ones exist the map draws nothing (and says
+   "Preparing the 3D view…"), and after that it keeps drawing from its previous
+   order while a rebuild is pending. Each tree is walked from the eye for an
+   exact back-to-front order. This is the only path: there is no painter
+   fallback, and no tree is ever built under WebGL, where the frame goes
+   through three.js instead.
 2. **Project + clip** every face (§8.4); a face wholly off the canvas is
    skipped before its path is built.
 3. **Draw** — backdrop gradient, then each face as a filled/stroked path; a
@@ -817,6 +1156,31 @@ Canvas2D above its own raster.
   **Settings → 3D renderer**; `setEnginePref` also announces the change on
   `window` (`ENGINE_EVENT`), so a 3D map that is open switches at once. The
   editor and the home-page carousel (`Landing.tsx`) stay classic.
+- **The frame guard** (`lib/frameGuard.ts`). WebGL is the default, but
+  whether a device can really carry it is learned only from that device's
+  own frames. While WebGL is drawing, every frame's interval goes to
+  `noteWebGLFrame`, and only the frames that are the map's experience of a
+  shopper count: **WebGL frames only**, only while the tab is visible, and
+  only within 1.5 s of a pointer or wheel event on the map canvas
+  (`INTERACTION_MS`). Intervals over 250 ms are not frames (a tab switched, a
+  long task elsewhere) and are ignored; 30 fps is not jank. There is no
+  verdict before 60 counted frames across 3 separate interactions; the guard
+  trips when frames over 40 ms are at least 30% of them, or their mean is over
+  40 ms — and then stops observing. The rule leans towards staying on WebGL:
+  a capable device must never be switched by mistake, and a janky one will
+  show itself again on the next drag. When it trips, `autoDowngradeEngine`
+  (`prefs.ts`) switches this device to classic and announces it like a
+  choice, with `detail.auto` on the event, so every open map switches and the
+  viewer says why (§9). A second localStorage key, `storemap.engine.guard`,
+  holds the state: `'on'` (a first visit — the guard may switch), `'auto'`
+  (the guard switched this device), `'off'` (a person chose an engine — the
+  guard is retired for good, because `setEnginePref` writes `'off'`). To keep
+  a test on WebGL whatever the device does, write `'off'` there before the
+  page loads. **Settings** shows the figures: under the renderer picker, a
+  line — "WebGL · 11 ms per frame" (the mean over the latest frames), "WebGL ·
+  not measured yet", or on Classic one of three lines saying why. The figure
+  does not survive a reload; the reason does. No real phone has been profiled
+  yet (§14).
 - **Frames on demand here too.** Camera moves go through `moveCam`, which
   notes the new position at once and asks for a draw; `requestDraw` coalesces
   those asks into at most one WebGL frame per display refresh.
@@ -869,6 +1233,35 @@ shelves (the Walmart plan's 45° runs) was cut along planes that were not its ow
 
 The stocking blocks no longer backface-cull: with exact ordering, a block on a far
 face is simply covered by the shelf's own near faces.
+
+**Building the trees.** The build is a generator: `buildFaceBSPSteps` pauses
+every 2,000 faces of work (`PAUSE_EVERY_FACES`) — a tally shared by every
+level of the recursion, so no step runs long whichever pass it falls in — and
+`buildFaceBSP` simply drains it. A tree built in slices and one built at once
+are the same in every node, because it is the same code
+(`frontend/src/lib/bsp.test.ts` holds the old implementation beside it as the
+oracle). `buildSceneBSPSteps` and `buildLayeredBSPSteps` layer one tree per
+draw layer on top of that.
+
+Two things keep the cost down on the map, where the faces change often (a
+hover lifts one facing):
+
+- **Trees are cached per layer**, keyed by the identity of the layer's face
+  list. `sceneLayers(base, over)` splits the fixture faces and the stocking
+  faces into one list per layer, and gives back the very same lists for faces
+  that have not changed — so a change to the stocking rebuilds the solids
+  layer alone and keeps the floor, grid and decals, which on a big-box floor
+  cost more than the fixtures do. `unbuiltFaces` says how many faces of these
+  layers still have no tree.
+- **3,000 faces or more still to order** (`IDLE_BSP_FACES`), `Map3D` builds them
+  in idle time instead of in one go: `runWhenIdle` (`lib/idleWork.ts`) runs the
+  generator in slices of at most 8 ms (`IDLE_SLICE_MS`) on
+  `requestIdleCallback`, with a 200 ms timeout (`IDLE_TIMEOUT_MS`) so that a
+  page being dragged still gets through, and a zero-delay timer where idle
+  callbacks are missing (Safari). Pending work is cancelled when the faces
+  change or the map unmounts. Under the threshold — and always in the editor,
+  where a dragged fixture must follow the pointer — the trees are built at
+  once. WebGL builds none of this.
 
 ### 8.6 Face tiling (kept for BSP quality + fewer splits)
 
@@ -972,6 +1365,16 @@ lived here; it was removed as unused — the route is drawn, not flown.)
 - **No render loop**: frames draw only when `cam`, size, data, route, or stocking
   change (pointer-driven state updates at pointer-event rate). The WebGL engine
   coalesces those asks into one frame per display refresh.
+- **Depth order kept per layer**: a tree is built once per face list and kept
+  for as long as that list lives (§8.5), so a stocking change re-orders the
+  solids alone and never the floor, the grid or the decals.
+- **A big floor is ordered in idle time**: with `IDLE_BSP_FACES` (3,000) faces
+  or more still to order, the classic engine builds in slices of ≤ 8 ms on idle
+  callbacks, and the map keeps drawing from its previous order meanwhile —
+  stale beats blank, and only a floor's very first frame has nothing to show.
+- **The frame guard costs one subtraction a frame**: it only reads the
+  intervals WebGL already produces, and stops entirely once this device has
+  an engine of its own (§8.3.1).
 - **Cached geometry**: `sceneFaces = useMemo(buildSceneFaces(floor, elements))` —
   camera changes skip mesh building and tiling entirely; under WebGL the three
   layers (fixtures, stocking, route) are replaced only when the data behind
@@ -996,8 +1399,9 @@ GL), JS main-thread time per pointer move, on the three example stores:
 | 6× CPU slowdown | 2.2 / 2.5 / 3.5 ms | 24.8 / 33.9 / 9.4 ms |
 
 React render + commit is 0.2–0.6 ms per move on both engines. Caveat: the GL
-was software-rendered, so real frame rates on a phone are still to be
-measured. Visually both engines draw the same picture; WebGL's edge
+was software-rendered, and no real phone has been profiled — WebGL stays the
+default, and the frame guard (§8.3.1) is the per-device decision until one
+is. Visually both engines draw the same picture; WebGL's edge
 antialiasing is a little harsher (hairline gaps between facings show as
 crisper one-pixel seams).
 
@@ -1027,7 +1431,33 @@ re-runs `focusResult` for that product. The document title becomes
 `"<store> · StoreMap"`, and the 2D/3D choice persists in localStorage. So does
 the 3D renderer: the toggle above the zoom buttons (and Settings → 3D
 renderer) flips the per-device preference between WebGL and classic
-(§8.3.1), and the map switches at once.
+(§8.3.1), and the map switches at once. When the frame guard is what switched
+it, the viewer says so once, in a dismissible notice — "Switched to the
+classic 3D engine — WebGL ran slowly on this device. The WebGL button on the
+map switches it back." — which does not survive a reload and is not shown in
+the editor's preview.
+
+**A store with more items than its map payload carries.** The payload holds
+the first 2,000 items by name and `products_page` says where the rest is
+(§4.2, §4.4); from there the viewer behaves like a loaded-catalogue store:
+
+- **Search is the server's.** `searchesOnServer(data)` is true for a paged
+  store, so the search goes to `/search` — which records the search itself, so
+  the browser sends no search beacon of its own (a click on a result is still
+  reported by the browser).
+- **With nothing typed, the list browses.** The dropdown lists the first 40
+  loaded items (`browseHits`, `BROWSE_ROWS`) with **Show more products** at
+  the end: a click reveals 40 more of what is loaded, and only when all of it
+  is on show does the next click fetch a page (`moreToSee` → `'fetch'`) —
+  never two at once. `mergePage` adds the page's items and their pins. If the
+  fetch fails, the list stays and says so; on a 409 the store changed under
+  the cursor, so the map is loaded again and the list starts from the top.
+- **Everything that names an item works past the first page**: a deep link
+  (`?p=`), a list link (`?list=`) and the report modal ask the server for an
+  item the payload did not carry (`/products/:id`).
+- **The pin list is a Map.** Looking a pin up by its product used to search
+  the payload for each pin — a cost that grew with the square of the number of
+  pins. It is now built once into a `Map`, so it is linear in what is loaded.
 
 ---
 
@@ -1080,7 +1510,27 @@ selects the copy — rows, walls, whole fixture runs clone in one click. The sid
 panel's Map tab shows the selected element's properties (type color, label,
 exact geometry, duplicate/preview/delete) or the floor settings (name, width/height
 in meters, floor-plan tracing image, delete). Products tab: filter, add/edit/delete,
-category management, and 📍 place-pin mode. Store tab: profile fields + logo.
+category management, 📍 place-pin mode and **⇪ Import CSV**. Store tab: profile fields + logo.
+
+**Importing products from a CSV file** (`components/CsvImportModal.tsx`, §5).
+**⇪ Import CSV** sits beside the **⬇ CSV** export in the Products tab — where
+owners look for it — and the Stock page's button opens the same dialog. A
+CSV file (`.csv` or .txt) up to 32 MB (`MAX_FILE_BYTES`) is dropped on it or
+chosen, or CSV is pasted; a spreadsheet workbook (`.xlsx` and the like) or
+UTF-16 text is refused, with the way to save it properly. Nothing is sent
+until the owner has seen the preview: which column feeds what, which headers
+are ignored, a warning when the file has neither a name nor an SKU column,
+the first five rows, and how many requests it will take. A file too big for
+one request goes up in batches of 2,000 data rows, one at a time with the
+header repeated, with the progress shown ("Importing N of M rows… (batch b of
+B)"); **Stop** halts after the batch in flight, and three failed batches in a
+row halt it too — that is a bad moment (signed out, offline), not a bad
+batch. Afterwards every row that needs the owner is listed with what to do
+about it, and **Copy failed rows as CSV** puts them on the clipboard to fix
+and import again. A batch that went is never sent again, so a halted import
+leaves its earlier batches committed. The report's row numbers are the
+file's, as a spreadsheet numbers it, because the browser mirrors the server's
+parser and drops the same blank lines (§5).
 
 Autosave (`useAutosave`): every committed change marks the store dirty; 700 ms
 after the last change it sends `PUT /floors/:id/elements` with the full element
@@ -1151,7 +1601,9 @@ the same one. `seed.ts` itself is the machinery that writes a spec's rows.
   write; `worker/scripts/load-demo-catalog.mjs` loads them from your machine
   and records it under `seed:catalog:<slug>`, from which point the public
   payload carries the demo's own items only and search goes through the
-  full-text index (the deploy runbook's step 2a has the procedure).
+  full-text index (the deploy runbook's step 2a has the procedure). Until the
+  record is written, a catalogue still loading is served like any store too
+  big for its payload: its first 2,000 items inline and the rest paged (§4.2).
   `worker/scripts/demo-specs.mjs` is the one source of the three specs: the
   seeder imports it (so the Worker bundles it), and so does that loader;
   `worker/test/seed.test.ts` pins each spec as shipped, so a change to one is
@@ -1165,9 +1617,9 @@ the same one. `seed.ts` itself is the machinery that writes a spec's rows.
 
 ## 12. Testing inventory
 
-**Worker** (Vitest — 193 tests in 19 files; `cd worker && npm test`):
+**Worker** (Vitest — 486 tests in 44 files; `cd worker && npm test`):
 
-- *Unit tests, 173 in 18 files*, over a D1 double backed by a real in-memory
+- *Unit tests, 422 in 34 files*, over a D1 double backed by a real in-memory
   SQLite (`test/helpers/d1.ts`: `sqliteEnv`, `insertUser`), so the Worker's
   SQL runs exactly as written:
   - `unit.test.ts` — base64url, HS256, `timingSafeEqual`, `validateElement`
@@ -1186,7 +1638,7 @@ the same one. `seed.ts` itself is the machinery that writes a spec's rows.
     charge; the plan raising the allowance and ending it; release on product
     and store deletion.
   - `stripe.test.ts` — the Price check, checkout, confirm / cancel / resume,
-    the webhooks, signature verification.
+    the webhooks, signature verification, the Customer Portal link.
   - `migrate.test.ts`, `rebuild.test.ts`, `seed.test.ts` — bootstrap once per
     isolate; a statement another cold start already applied is skipped and
     the rest of the migration still runs, while any other error leaves it
@@ -1204,20 +1656,65 @@ the same one. `seed.ts` itself is the machinery that writes a spec's rows.
     a search is answered even when its analytics row cannot be written, and
     the 121st in a minute from one address is told to slow down; a bundle
     carries each pin with its shelf and brings it back on that shelf.
+  - `csrf.test.ts` — the cross-site check: another site, a sibling subdomain,
+    `Origin: null`, every mutating method, the site itself, and the browser's
+    `same-origin` winning over a mismatching URL (§4.3.1).
+  - `rate-limit.test.ts` — every limiter agrees with its binding and every
+    binding is used exactly once; a limiter asks its binding first and nothing
+    counts beside it; a binding that fails is a fault; the in-memory fallback
+    (§4.3.2).
+  - `audit.test.ts`, `audit-routes.test.ts` — migration 027 on a fresh, an
+    older and a half-migrated database; `recordAudit` and `listAudit`; every
+    route records its action with the right target and detail; who invited a
+    member; who may read the log (§4.10).
+  - `catalog-order.test.ts` — migrations 028 and 029 on the same three kinds
+    of database, and a page read through the new index.
+  - `backup.test.ts` — the plan and its budget, a dump that round-trips a
+    database row for row (rowids included), oversized values, the manifest,
+    one object in parts, nothing deleted when a dump was not stored, the
+    newest-then-14 retention, `backupStatus`, and the restore drill driven
+    with recorded commands (§4.11).
+  - `errors.test.ts` — the envelope that arrives at the tracker, the privacy
+    rules (no body, cookie, session token or query string; an email, an IPv4
+    or IPv6 address and an invitation's token in a path, stripped wherever they
+    hide), the flood limit, and that nothing is sent without a DSN.
+    `webhook-reports.test.ts`, `scheduled-report.test.ts` — a webhook or a cron
+    that fails is reported and behaves as before (§4.9).
+  - `csv.test.ts` — the parser, the byte-order mark, the tolerant headers, an
+    empty `Stock` cell, `csvCell`. `csv-import.test.ts` — `setStock` writes no
+    movement for an unchanged count; `importCsvRows` leaves the database
+    exactly as a row-at-a-time import would; the route's report.
+    `catalog-export.test.ts` — the streamed export is byte for byte the one
+    the one-shot builder wrote. `v1-paging.test.ts` — the two paged lists, a
+    `limit` past the maximum, a foreign cursor (§4.4).
+  - `public-page.test.ts` — a store that fits is served exactly as before;
+    the first 2,000 by name; the pages continue the map with no gap and no
+    overlap; a bad cursor; a stale one (§4.2).
+  - `deploy.test.ts`, `upload-sourcemaps.test.ts` — the deploy chain with
+    recorded commands (the release, the stamp of a clean and of a dirty tree,
+    the maps taken out of the site, the dry run) and the source-map upload
+    against a local stand-in for the tracker's API (§13).
   - `media.test.ts` — the stored demo photos. `seo.test.ts` — share-page
     metadata injection. `shopify.test.ts` — sealed credentials, the webhook
     HMAC, `handleWebhook` (an event delivered twice is processed once).
-- *Integration tests, 20* (`test/integration/worker.test.ts`) — the **real
+- *Integration tests, 64 in 10 files* (`test/integration/`) — the **real
   Worker runtime** through Wrangler's test harness (`test/harness.ts`,
-  `startServer()`): a local D1, a local R2, the built SPA and real HTTP.
-  Health and headers, the SPA and deep links, Hanko-only sign-in, sessions,
+  `startServer()`): a local D1, a local R2, the built SPA, real HTTP and the
+  rate-limit bindings `wrangler.jsonc` declares. `worker.test.ts` (20):
+  health and headers, the SPA and deep links, Hanko-only sign-in, sessions,
   ownership (another account gets 404), element bulk replace, photo metering
   end to end (upload, replace, 402, crop, refunds), a validated bundle
   import, the Photo plan against a local stand-in for Stripe (subscribe,
   cancel, resume, webhooks, a wrong Price), and the webhook dedupe on real D1.
-  Needs `frontend/dist` built first.
+  The rest: `csrf.test.ts` (2) — a cross-site POST through the runtime;
+  `rate-limit.test.ts` (3) — the bindings count where the Worker's memory is
+  not; `audit.test.ts` (6); `backup.test.ts` (10) — a backup end to end,
+  from the cron to the bucket and back into a database; `portal.test.ts` (4);
+  `error-report.test.ts` (2); `public-page.test.ts` (6), `public-scale.test.ts`
+  (6) and `catalog-scale.test.ts` (5) — the pager, a 120,000-item store, and
+  the import and export at that size. All need `frontend/dist` built first.
 
-**Frontend** (Vitest + jsdom, 485 tests in 37 files; `cd frontend && npm test`):
+**Frontend** (Vitest + jsdom, 666 tests in 53 files; `cd frontend && npm test`):
 
 - `geometry.test.ts` — transforms, fit, hit tests, shelfAnchor snapping.
 - `navgrid.test.ts` — grid blocking/clearance, routing around shelves with a
@@ -1226,19 +1723,52 @@ the same one. `seed.ts` itself is the machinery that writes a spec's rows.
 - `render3d.test.ts` — projection/depth properties, exact BSP ordering,
   box/route/stocking meshes, scene composition, tiling, near-plane clipping,
   palette.
+- `bsp.test.ts` (14) — the step generators against the recursive builder they
+  replaced, kept in the file as the oracle: the same tree and the same
+  back-to-front order wherever the build was paused; the per-layer cache
+  rebuilding only the layer that changed (§8.5). `idleWork.test.ts` (11) — a
+  slice is never empty and always finishes; `runWhenIdle` with and without
+  idle callbacks, and its cancel.
 - `threeScene.test.ts` — `aimCamera` lands every point on the pixel the
   classic projection computes; `triangulate` (convex, concave, no area); the
   vertex buffers.
+- `frameGuard.test.ts` (18) — every rule of the guard: what counts as a frame,
+  what does not, when there is a verdict and which way it goes (§8.3.1).
+  `prefs.test.ts` (8) — the three keys, and that a person's choice retires the
+  guard.
 - `Map3D.test.tsx` — classic unless asked otherwise, the fallback when WebGL
   is unavailable, edit mode never asking for WebGL, orbit and pitch limits.
-- `components/editor/*.test.ts`, 71 tests — the editor's hooks, each on its
+  `Map3D.bsp.test.tsx` (6) — a small floor ordered on the spot, a big one in
+  idle time, the map drawing from its old trees meanwhile, the editor never
+  waiting. `Map3D.frameGuard.test.tsx` (7) — the guard fed by real frames of
+  the component: switched while dragging, left alone when smooth or idle, a
+  hidden tab not blamed, a chosen engine kept.
+- `productPage.test.ts` (16) — when a store searches on the server, a page
+  merged without repeats, the browse list, what "Show more" does next.
+  `ViewerPage.test.tsx` (10) — the paged viewer end to end, including the 409.
+  `ViewerPage.engineNotice.test.tsx` (5) — the notice said once, dismissed for
+  good, silent in the editor's preview. `Help.engine.test.tsx` (6) — the
+  Settings line in each of its states. `SearchBox.test.tsx` (16) — its
+  `footer` slot among them.
+- `csvPreview.test.ts` (15) — the mirror of the server's parser, the column
+  map, the preview and the chunks. `CsvImportModal.test.tsx` (20) — a file
+  read, a workbook or a UTF-16 file refused, the batches sent one at a time,
+  three failures halting, Stop, the report and the rows copied.
+  `components/editor/ProductsPanel.test.tsx` (2) — the import button beside
+  the export.
+- `reporter.test.ts` (22) — the SPA's envelope, its privacy rules and its
+  flood limit. `ErrorBoundary.test.tsx` (5) — what React catches is reported
+  once. `buildConfig.test.ts` (5) — source maps only when asked, the release
+  and the stamp (§13).
+- `components/editor/*.test.ts`, 73 tests — the editor's hooks, each on its
   own with a fake `EditorApi`: `usePinStore` (20) — pin moves, the group role
   of a facing, a re-placed pin replacing its old row rather than joining it;
   `useProductPlacement` (18) — creating a group writes the shelf's label and
   planogram length in one change, placing into a pin queue;
   `usePlanogramEditor` (13) — "Add copy" finds a free spot and counts the
   original among the occupied; `useSidePanel` (9); `useAutosave` (6) — an edit
-  made while a write is in flight is not lost; `tourSteps` (5).
+  made while a write is in flight is not lost; `tourSteps` (5);
+  `ProductsPanel` (2).
 - `types.test.ts` — `metaOf` reads an element's or a pin's meta, and empty,
   unparsable or non-object meta is `{}`.
 - `ShelfDetail.test.tsx` — planogram modal interactions, the editor's Rotate.
@@ -1246,11 +1776,12 @@ the same one. `seed.ts` itself is the machinery that writes a spec's rows.
   labels, and Rotate turning an item's whole run in its edit mode.
 - `localStore.test.ts` — the no-account sandbox store: the transfer bundle it
   writes and reads, a pin's shelf surviving a round trip.
+- `Team.test.tsx` (9) — the roster names each member's inviter; "recent
+  activity" asks for the latest 30 and words every action (§4.10).
 - …and the rest of the lib and the components: shelf windows, sections, item
   groups, building templates, screen rotation, aisles, facings' photos, pinch,
-  shopping lists, vocabulary, the search box, map labels, the grid hero, the
-  account menu, help and settings, login, the Photo plan dialog, per-device
-  prefs.
+  shopping lists, vocabulary, map labels, the grid hero, the account menu,
+  help and settings, login, the Photo plan dialog.
 
 **End-to-end** (Playwright, 9 journeys; `cd e2e && npm test` builds the SPA
 first): the same harness boots the real Worker on a port of its own choosing
@@ -1269,7 +1800,9 @@ where `react-hooks/exhaustive-deps` is an error — and in `worker/`. CI
 (`.github/workflows/ci.yml`) runs the three jobs — `frontend` (lint, tests,
 build), `worker` (builds the SPA first, then lint, typecheck, tests) and `e2e`
 (installs the frontend's and the Worker's dependencies, because the suite
-builds the SPA and boots the real Worker) — on every push.
+builds the SPA and boots the real Worker) — on every push. The `worker` job
+ends with a **Source maps** step that runs only when the `SENTRY_AUTH_TOKEN`
+secret is set (§13); CI never deploys.
 
 ---
 
@@ -1278,21 +1811,48 @@ builds the SPA and boots the real Worker) — on every push.
 - **One deploy unit.** `wrangler.jsonc` at the repo root is the whole
   configuration: the Worker (`worker/src/index.ts`), the built SPA as assets
   (`frontend/dist`, `not_found_handling: single-page-application`), the D1
-  binding `DB`, the R2 binding `MEDIA`, the vars `PUBLIC_BASE_URL` and
-  `R2_DAILY_BUDGET`, and the hourly cron. `npm run deploy` in `worker/` builds
-  the SPA first and then runs `wrangler deploy`; `npm run dev` there (or
-  `npx wrangler dev` from the repo root) runs the same thing locally on
-  `http://localhost:8787` against a local D1 and R2.
+  binding `DB`, the R2 binding `MEDIA`, the five Rate Limiting bindings
+  (§4.3.2), the vars `PUBLIC_BASE_URL` and `R2_DAILY_BUDGET`, and the hourly
+  cron. `npm run dev` in `worker/` (or `npx wrangler dev` from the repo
+  root) runs the same thing locally on `http://localhost:8787` against a
+  local D1 and R2.
+- **The deploy chain** (`worker/scripts/deploy.mjs`, `npm run deploy` in
+  `worker/`). One release — the commit in the working tree — goes out as:
+  1. **The release is named**: the full commit sha. A tree with uncommitted
+     changes is no commit's code, and is warned about.
+  2. **The SPA is built** with the release baked in (`VITE_RELEASE`) and with
+     hidden source maps (`VITE_SOURCEMAPS=1`) — `frontend/vite.config.ts`
+     emits maps only for a build that asks: a plain `npm run build`, the test
+     harness, CI's test jobs and a direct `wrangler deploy` write none. On a
+     clean tree the build's stamp is the release too (`VITE_BUILD_ID`), so
+     every build of a commit makes the very same files — which is what lets
+     maps uploaded elsewhere fit this deploy.
+  3. **Source maps are uploaded** when `SENTRY_AUTH_TOKEN` is set: the Worker
+     bundle is built locally (`wrangler deploy --dry-run --outdir`) and
+     `upload-sourcemaps.mjs` sends its map and the SPA's to the tracker for
+     that release. A failure there warns and goes on — it must never stop a
+     deploy. Without the token the step is skipped; CI's Source maps step does
+     it for `main`'s commits instead. The SPA bundle embeds its DSN
+     (`VITE_SENTRY_DSN`), so CI and the deploy machine must be given the same
+     value or the maps do not fit.
+  4. **Every `*.map` leaves `frontend/dist`**: the source is never published.
+  5. **`wrangler deploy`** runs, with the release defined as `__RELEASE__`
+     for the Worker's error reports.
+  `npm run deploy -- --dry-run` runs the whole chain but the last command.
 - **Settings and secrets.** Plain vars live in `wrangler.jsonc`; secrets are
   set with `npx wrangler secret put NAME` or in the dashboard: `HANKO_API_URL`
   (the Hanko tenant URL; `HANKO_APP_URL` only if the registered App URL
   differs from where the site is served), `STRIPE_SECRET_KEY`,
   `STRIPE_PHOTO_PRICE_ID` and `STRIPE_WEBHOOK_SECRET` (the Photo plan —
-  without them it is explained but not sold), and the optional
-  `CREDENTIALS_KEY`, `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD`. `SESSION_SECRET` is
-  not needed: the Worker generates one on first boot and keeps it in D1.
+  without them it is explained but not sold), the optional
+  `CREDENTIALS_KEY`, `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD`, and `SENTRY_DSN`
+  (error tracking — unset, nothing is sent). The tracker's upload needs
+  `SENTRY_AUTH_TOKEN`, `SENTRY_ORG` and `SENTRY_PROJECT` on the deploy machine
+  and in CI. `SESSION_SECRET` is not needed: the Worker generates one on
+  first boot and keeps it in D1.
 - **First boot.** The first request after a deploy runs the pending migrations
-  and the example-store seed. Health check: `GET /api/health`.
+  and the example-store seed. Health check: `GET /api/health` — it also says
+  whether a backup exists (§4.11).
 - **TLS** ends at Cloudflare's edge, so cookies are always `Secure`; a custom
   domain gets its certificate automatically, and Cloudflare's WAF
   rate-limiting rules can sit in front of `/api/*`.
@@ -1304,17 +1864,62 @@ builds the SPA and boots the real Worker) — on every push.
 
 ## 14. Known limitations & rendering notes
 
-- **The painter fallback is a heuristic**: when `renderScene` runs without a
-  BSP (`input.bsp`) faces are sorted by layer and centroid depth, and
-  perfectly interpenetrating geometry (two boxes occupying the same volume)
-  can still sort locally wrong. `Map3D` supplies the BSP whenever the classic
-  engine draws (§8.5) and the WebGL engine has a depth buffer; store maps
-  don't have interpenetration unless the owner overlaps fixtures.
+- **One heuristic is left in the classic engine's ordering**: a subtree that
+  cannot subdivide further within `MAX_BSP_DEPTH` (64) becomes a leaf holding
+  several faces, and traversal sorts that leaf back-to-front by centroid depth
+  (`emitLeaf` in `bsp.ts`). Everywhere else the order is exact, and there is no
+  painter fallback — `renderScene` needs its trees and `Map3D` draws nothing
+  until the first ones exist (§8.3, §8.5).
 - **The WebGL engine** draws the same picture with a little harsher edge
-  antialiasing (hairline gaps between facings show as crisper one-pixel
-  seams), and its speed has been measured under software GL only — real frame
-  rates on a phone are still to be measured (§8.12). Edit mode always uses
-  the classic engine.
+  antialiasing (hairline gaps between facings show as crisper one-pixel seams),
+  and its speed has been measured under software GL only — on one desktop. No
+  real phone has been profiled: WebGL stays the default, and the frame guard is
+  the per-device decision until one is (§8.3.1). Edit mode always uses the
+  classic engine.
+- **Not every edit refreshes the shopper's cached map.** `touchStore` purges
+  the map payload, but adding, moving or deleting a pin, the CSV import, the
+  v1 API and the transfer import do not call it, so a shopper can see those up
+  to 5 minutes late (§4.2).
+- **The editor is not built for a catalogue-sized store yet.** `GET
+  /api/stores/:id/full` and `GET /api/stores/:id/stock` return the whole
+  catalogue (62.7 MB and 20.6 MB at 120,000 products), and the transfer export
+  has no cap while its import keeps `LIMITS` of 20,000 products and 40,000 pins
+  (§4.8). This work is paused at the owner's request.
+- **The Shopify sync is built for a small shop**: one write per variant, 40
+  pages of 250 at most (§4.6). And variants that share a SKU but carry
+  different counts make every sync write those values in turn and log a
+  movement each way — a movement log that fills with pairs that cancel out.
+- **Rate limits are per Cloudflare location and approximate**, and the limiters
+  on one binding share a budget (uploads, the plan routes and reports: 20 a
+  minute per address between them) (§4.3.2).
+- **The cross-site check lets a request with neither header through.** A
+  browser always sends `Origin` on a mutating request, so that is a script or
+  curl — but it is the residual risk of a check built on browser-set headers
+  (§4.3.1).
+- **Error tracking has never run against the real service.** The envelopes and
+  the source-map upload are tested against local stand-ins only; no DSN is set
+  in production, so nothing is sent yet (§4.9, §13).
+- **A paged store's item pages cannot be purged** — each cursor is its own
+  cache address — so they live a minute, and a cursor from before an edit is
+  answered 409 (§4.2). The search on a 120,000-item store still builds a
+  temporary B-tree for its `GROUP BY`. And `Landing.tsx` shows how many items
+  a paged store has *loaded* (the first 2,000), not `products_page.total`.
+- **CSV import, in the small print**: the cap's message says "5,000 rows" but
+  means 5,000 lines with the header (4,999 of data); a report's row numbers
+  skip blank lines, as a spreadsheet's do not, so they run lower than the
+  spreadsheet's wherever the file has one; and a batch that fails leaves the
+  batches before it committed, which no test covers (§4.6, §10).
+- **A stock-role member can create API keys.** The key routes are gated by
+  `catalogCap`, which admits Stock; it is a long-standing policy, now visible
+  in the activity log.
+- **Backups**: a fresh bucket gets its first dump from the first cron after a
+  deploy, and until then `/api/health` says `backup: null` (item.place's first
+  was written on 2026-12-05). No dump has
+  yet been restored into the real database, and the cron's memory and CPU use
+  against the Free plan's limits is unverified. The local R2 rejects multipart
+  parts of unequal size (real R2 is untried; parts are cut to exactly 5 MiB).
+  R2 caps an object's custom metadata at 8,192 bytes; the manifest is about
+  400 and nothing enforces the cap (§4.11).
 - Decals (zones/aisles) are deliberately non-blocking and draw in fixed layer order
   to avoid depth ties with the floor.
 - The nav grid is 2D — no stairs/multi-floor routing yet (multi-floor stores show

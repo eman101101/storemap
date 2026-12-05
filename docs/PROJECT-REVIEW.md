@@ -1,10 +1,9 @@
 # StoreMap — Project Review & Progress Tracker
 
-**As of** 2026-12-04 · **live on item.place** `8eefe55` (Worker version `420174cc`) —
-the code on `main` is the code that runs (the two commits after `8eefe55` change only the
-README and an end-to-end journey); nothing committed is waiting to deploy. The four
-shopper-view fixes and the safety-net and refactoring round went live together that evening
-(§7)
+**As of** 2026-12-05 · **live on item.place** `2ba45aa` (Worker version
+`438ca888-1c5a-4c03-81c3-a487bfc1fa5e`, deployed 17:33 UTC) — the safety-and-scale
+round with its two follow-ups. The round itself, `1b99782`, went live earlier that day
+as Worker version `17596edb-c68e-4a5e-8eb0-3fa728226cf8`.
 
 This is a plain-language review of every system in the project, the open risks in priority
 order, and a tracker of what is built, committed, live or still open. Read §1–2 for the
@@ -26,37 +25,52 @@ pharmacy, facility) because the wording adapts to the kind of place.
 
 | | |
 |---|---|
-| Code | `frontend/` React + Vite — 124 TypeScript files, ~28.4k lines including tests · `worker/` Hono + D1 — 40 source files, ~6.7k lines, plus 19 test files · `e2e/` Playwright |
-| Tests (2026-12-04) | worker **193/193** in 19 files (173 unit, 20 on the real runtime) + types clean + lint at 0 errors · frontend **485/485** in 37 files + types clean + lint clean · e2e **9 journeys**. Before this round: worker 134, frontend 403 |
-| Production | Cloudflare Worker `storemap` + D1 + R2 — the only server. Hanko sign-in **on**. Stripe is **not configured**, so the Photo plan is explained but not sold |
-| Deployed | `8eefe55` — everything committed: the six features of `4f14bb8`, then one engine, the Photo plan, sessions, the photo meter, the WebGL engine, the seeder fix, the planogram work, the four shopper-view fixes, and the safety-net and refactoring round (§7); the two commits since change only the README and a test |
-| Not deployed | Nothing — every commit is live |
+| Code | `frontend/` React + Vite — 146 TypeScript files, ~33.6k lines including tests · `worker/` Hono + D1 — 43 source files, ~8.9k lines, plus 44 test files · `e2e/` Playwright |
+| Tests (2026-12-05) | worker **486** in 44 files (422 unit, 64 on the real runtime) + types clean + lint at 0 errors · frontend **666** in 53 files + types clean + lint clean · e2e **9 journeys**. CI is green on `1b99782` (484 tests there; the two since add one unit test and one on the real runtime). Before this round: worker 193, frontend 485 |
+| Production | Cloudflare Worker `storemap` + D1 + R2 — the only server. Hanko sign-in **on**. Stripe is **not configured**, so the Photo plan is explained but not sold. No error tracker is configured, so errors are only logged |
+| Deployed | `2ba45aa` — everything on `main`: the safety-and-scale round `1b99782` (the cross-site check, rate limits on platform bindings, backups, error tracking (off until a DSN is set), the audit log, CSV import under Products, bulk writes and paged lists for big catalogues, the paged public payload, the idle 3D build and the frame guard, the Stripe Customer Portal), then `0fd670a` (the engine notice's wording) and `healthbackup` (`/api/health` reports the newest backup). Live since 2026-12-05, 17:33 UTC (§6.1, §7) |
+| Not deployed | Nothing — every commit on `main` is live |
 
-How "what is live" was checked (2026-12-04, after the deploy of `8eefe55`): `npm run
-deploy` reported version `420174cc`; the live `/api/health` answers and still sends the
-security headers; the home page loads the bundle that deploy built, and a lazy chunk of
-it is served; an anonymous `/api/auth/me` answers with `photoPlan`; a search on the Home
-Depot example returns results; an owner route with no session is a JSON 401 and a missing
-public store a JSON 404; and the three example stores' public data — counts, element,
-product and pin ids, and each pin's shelf — is identical before and after the deploy, so
-the rewritten seeder rebuilt nothing. Before deploying, two things were proven locally
-that the suites could not: the new seeder writes the same rows as the old one for all
-three examples (random ids aside), and the sign-in exchange sets and reads its cookie on
-the real Worker runtime. The ten post-deploy checks in §6.5 were last run in full against
-item.place after the previous deploy; two still need a signed-in account.
+How "what is live" was checked (2026-12-05). After the first deploy of the round
+(`1b99782`): `/api/health` answered OK, and the live database ran migrations 027, 028
+and 029 on boot. The three example stores were byte-identical to before it — Walmart
+179 elements / 1,100 products / 1,100 pins, Home Depot 363 / 704 / 704, Convenience
+Store 65 / 160 / 160. A cross-site POST was refused with 403 `Cross-site request
+refused`; the new owner routes (`POST /api/auth/plan/portal`,
+`GET /api/stores/:id/audit`) answer 401 to an anonymous caller; the products route
+answers 400 to a bad cursor. The account accepted the five Rate Limiting bindings — the
+documentation did not say which plans have them, so this deploy is the proof that this
+account does. After the last deploy (`2ba45aa`): `/api/health` answers OK with
+`backup: { newest: "backups/storemap-2026-12-05T17:00:06.877Z.sql.gz", taken_at:
+"2026-12-05T17:00:06.877Z", age_hours: 0.6, kept: 1 }` — the first production backup,
+written by the hourly cron at 17:00:06 UTC while the previous version was still
+serving; the three example stores are byte-identical to before the round's first
+deploy; the home page serves the new build; and a cross-site POST answers 403. The
+deploy ran from a tree whose only uncommitted changes were documents, so the deployed
+code is exactly `2ba45aa`'s. CI is green on both: `1b99782` (run 47541714336) and
+`2ba45aa` (run 47543185889) — frontend, worker and e2e all succeeded.
 
 **What needs your attention, in order**
 
-1. **The Photo plan is built but not sold until Stripe is set up**: three secrets and a
-   webhook endpoint. The Worker refuses to sell unless the Price is exactly $2.00 USD a
-   month (§5, R16).
-2. **The WebGL engine is on by default wherever WebGL2 exists**, on the strength of
-   measurements taken with software GL (§5, R17).
-3. **The mobile rotate screen has never run on a real phone** (R5).
-4. **One effect of today's deploy is still playing out**: it ended every existing
-   sign-in, once, so anyone who was signed in signs in again with Hanko (R14). Product
-   photos are metered from now on; photos already stored started at 0 (R15).
-5. Everything else that is not built yet is ranked in
+1. **Error tracking is built and sends nothing.** It needs a Sentry or GlitchTip project
+   and four settings (§5, R19). Until then every failure is one line in a log tail.
+2. **The first backup exists; nobody has restored one.** The hourly cron wrote the
+   first production dump at 17:00 UTC on 2026-12-05, and `curl
+   https://item.place/api/health` names it. Two halves of the safety net are still
+   missing: the restore drill has never been run on a dump from the real bucket, and R2
+   versioning — which would bring back a deleted or overwritten file — is one command
+   not yet run (§5, R20).
+3. **Stripe**: the Photo plan is not sold until three secrets and a webhook endpoint
+   are set (R16). The Customer Portal, new this round, also has to be switched on in
+   the Stripe dashboard — and Stripe's failed-payment emails with it.
+4. **WebGL stays the default 3D engine**, now with a guard that switches a slow device
+   to classic. No real phone has been profiled; the guard is the per-device decision
+   until one is (§5, R17).
+5. **Two pieces of work were paused at your request and are not finished**: the editor
+   at catalogue scale (the editor's boot request still returns a whole catalogue —
+   62.7 MB at 120,000 products) and the Shopify sync rewrite (R21, R22).
+6. **The mobile rotate screen has never run on a real phone** (R5).
+7. Everything else that is not built yet is ranked in
    [IMPROVEMENTS.md](IMPROVEMENTS.md).
 
 ---
@@ -87,9 +101,11 @@ Three rules explain most of the project:
 the store's title and social tags first). The app fetches the store's public payload,
 `/api/public/stores/<slug>`, which is built to be cached at the edge for five minutes and
 purged the moment the store is edited. From there the browser draws the map and answers
-searches and routes without going
-back to the server, except in large "catalogue" stores, where search and shelf planograms
-are served by the API.
+searches and routes without going back to the server, except in two kinds of store:
+large "catalogue" stores (the three examples), where search and shelf planograms are
+served by the API, and — since this round — any store with more than 2,000 items, whose
+map carries its first 2,000 and fetches the rest a page at a time. Every request that
+changes something has first passed the cross-site check and a rate limit.
 
 ---
 
@@ -131,17 +147,38 @@ dev and demo logins, and the optional bot check, were removed this round.
   sign in as those, so a demo store is edited through its spec or after its owner is
   reassigned.
 
-**Watch-outs.** Tokens issued before this change carry no `sid`, so everyone signed in
-again once when `df58c7c` deployed (R14). Rate limits are kept per Worker instance, so
-they throttle bursts rather than enforce a global quota.
+**Watch-outs.** Tokens issued before the sessions migration carry no `sid`, so everyone
+signed in again once when `df58c7c` deployed (R14). Rate limits are the platform's since
+2026-12-05: five Rate Limiting bindings count per address across all the Worker's
+instances. Each Cloudflare location still counts for itself, the numbers are
+approximate, and the limiters that share a binding share one budget (R23).
 
-### 3.2 Teams and roles ✅
+**The cross-site check (live since 2026-12-05).** Every request that changes something
+under `/api` has to prove it comes from the site itself, before anything touches the
+database. A request the browser marks `Sec-Fetch-Site: cross-site` is refused outright.
+So is one whose `Origin` is another site's — a sibling subdomain included, where the
+session cookie does travel. The answer is 403 `Cross-site request refused`. Stripe and
+Shopify webhooks (checked by signature) and the `v1` API (opened with an API key) are
+exempt. A request that carries neither header is not a browser and passes.
+
+### 3.2 Teams and roles ✅ with an activity log since 2026-12-05
 
 An owner invites people by email. The invitation link works for 48 hours and only for the
 invited address; the person signs in, accepts, and a role is then enforced on every route.
 Five roles: **owner** and **manager** (map and catalogue), **layout** (map only), **stock**
 (catalogue only), **viewer** (read only). Ownership is always checked by walking up to the
 store, so a guessed id reaches nothing.
+
+**Who did what.** The Worker now keeps a log per store, with twelve actions: inviting,
+removing or changing the role of a member; a member joining; deleting, duplicating or
+importing a store; connecting or disconnecting Shopify; a sync started by hand; and
+creating or revoking an API key. An entry is written only once the action has succeeded,
+never when it was refused. A key is logged by its label and prefix, never the key itself.
+Managers and owners see the latest 30 as "recent activity" in the Team modal
+(`GET /api/stores/:id/audit`), and the roster says who invited each member. A deleted
+store's history outlives it. The log makes one thing visible: a **stock**-role member
+has always been able to create API keys for the store, and still can; only the owner can
+revoke one (R24).
 
 ### 3.3 The editor (2D map) ✅
 
@@ -171,7 +208,17 @@ space to pan"; a pin's Length goes up to 40 m in 2D and in 3D (height stays 3 m)
 4 opens the panel on the Items tab and highlights the handle; the dashboard's store cards
 no longer duplicate the shopper-view and export buttons that the editor already has.
 
-### 3.4 The 3D view ✅ classic engine · 🟡 WebGL engine: live and on by default, measured only with software GL (R17)
+**Import from a CSV file (live since 2026-12-05).** The import now sits under
+**Products** in the editor — **⇪ Import CSV**, beside the CSV export — where owners
+looked for it; the Stock page's button opens the same dialog. A file is dropped on it or
+pasted in, and nothing is sent until the owner has seen a preview: which column feeds
+what, which are ignored, the first rows, and how many requests it will take. Afterwards
+every row that needs a look is listed with what to do about it, and the failed rows can
+be copied out as CSV, to fix and import again. One behaviour changed on purpose: an empty
+`Stock` cell now means "no count". It used to mean zero, so re-importing a file zeroed
+every count that the file left blank. §3.16 has the server side.
+
+### 3.4 The 3D view ✅ classic engine · 🟡 WebGL engine: live, on by default and guarded since 2026-12-05; measured only with software GL (R17)
 
 **What it does.** A walk-around 3D view of the same floor, with stocked shelves and a
 route ribbon. A camera flight along the route was written, switched off, and has now
@@ -208,6 +255,26 @@ been removed; selecting an item draws the route and nothing moves on its own.
   renderer". The editor and the home-page carousel always use the classic engine.
 - **Fallback.** No WebGL2, or a lost context, hands the map back to the classic engine
   (`onEngineUnavailable`), and that device stays on classic from then on.
+- **A slow device switches itself (live since 2026-12-05).** No real phone had been
+  measured, so the guard is the per-device decision: `frontend/src/lib/frameGuard.ts`
+  times WebGL frames only in the second and a half after a pointer or wheel event on
+  the map, in a visible tab. A frame slower than 40 ms counts as slow. No verdict is
+  given before 60 frames across three separate interactions; then, if 30% of the frames
+  were slow or their mean is over 40 ms, the map switches to the classic engine once
+  and says why: "Switched to the classic 3D engine — WebGL ran slowly on this device.
+  The WebGL button on the map switches it back." The guard then stays retired on that
+  device — the button does switch it back, and a person's choice is never
+  second-guessed. Settings shows the same measurement ("WebGL · 11 ms per frame"), so
+  the owner can read real numbers off a real phone.
+- **Big stores no longer wait on the BSP (live since 2026-12-05).** The classic engine
+  orders its faces with a BSP tree, and on a big floor the trees are enough work to
+  hold up the first frame. They are now built in short slices while the browser is
+  idle (`frontend/src/lib/idleWork.ts`, at most 8 ms a slice). A store with fewer than
+  3,000 faces still to order builds its trees at once; the editor always builds at
+  once. Each layer of the scene keeps its own tree, so a change to the stocking
+  re-orders the solids alone, never the floor or the grid. While a build runs, the map
+  goes on drawing the last trees it had; only a floor's very first frame has nothing
+  to show, and then it says "Preparing the 3D view…".
 
 **Dragging is cheap again (R13).** Every camera move used to re-run React and recompute
 each pin's shelf anchor: the shopper page passed a fresh `elements.filter(...)` to the map
@@ -317,6 +384,18 @@ list (catalogue stores), it goes to the server, which uses a SQLite full-text in
 barcode match too. A result always shows the product's photo, or its category dot when it
 has none — the toggle that used to hide the photos is gone (live since 2026-12-04).
 
+**Big catalogues page (live since 2026-12-05).** The public payload used to carry every
+product, and a big enough store made it too heavy to send. It now carries the first
+2,000 by name and a `products_page` that says where the rest is asked for;
+`GET /api/public/stores/:slug/products` serves the rest 200 items at a time, each page
+cached at the edge for a minute. The shopper sees "Show more products" and the list
+grows as pages arrive. A store that pages is searched on the server, like a catalogue
+store. A page's cursor carries the store's version: if the store was edited while the
+page was on its way, the next page answers 409 and the map reloads. No example store is
+big enough to page — the largest, Walmart, has 1,100 products — so the live site has not
+shown this to a shopper yet. The integration suite has, on a generated store of 120,000
+items (§4).
+
 ### 3.9 Search analytics ✅
 
 Most searches never reach a server, so the browser sends a small report after a search
@@ -402,6 +481,13 @@ deleted when a plan ends** — new photos simply need room. The terms are one co
    concurrent webhook needs no dedupe table, and the renew date only moves forward.
 5. `/plan/cancel` sets cancel-at-period-end in Stripe and here; `/plan/resume` takes it
    back.
+6. **Manage payment (live since 2026-12-05).** While the plan is active — ending or not
+   — the plan dialog offers **Manage payment**. It asks `POST /api/auth/plan/portal` for
+   a link to Stripe's Customer Portal, where the owner changes card or downloads an
+   invoice, and sends them back to the page they were on. The Worker only asks Stripe
+   for the link; the portal's pages are Stripe's. An account with no billing history
+   gets 409; if Stripe cannot be asked, 502 with a plain message. Like checkout, the
+   route is rate-limited and needs a signed-in account.
 
 **What it needs in production.** Three secrets — `STRIPE_SECRET_KEY`,
 `STRIPE_PHOTO_PRICE_ID` and `STRIPE_WEBHOOK_SECRET` — and a webhook endpoint at
@@ -410,7 +496,11 @@ With no key or no Price the plan is explained in the dialog but not sold
 (`providers.photoPlan.available` is false). A wrong Price fails closed: checkout answers
 502, and the reason goes to the Worker's log. A missing webhook secret does not stop a
 sale, but Stripe's renewals and cancellations then get a 503 and never reach the account
-(R16).
+(R16). Two more switches live in Stripe's dashboard, not in this code: the Customer
+Portal has to be activated there before **Manage payment** can work, and "Send emails
+when card payments fail" decides whether Stripe mails the owner when a renewal fails.
+As far as this review knows neither is done yet, and nothing here has been checked
+against the real service (§6.6).
 
 ### 3.15 Demo seeding ✅ ownership guard live since 2026-12-04
 
@@ -448,11 +538,39 @@ and fail on the old code.
   uploaded them. The check comes first: a bundle that does not fit the allowance is refused
   with 402 before a single row is written, and if the import fails later the charge goes
   back.
-- **CSV.** Products can be imported from CSV, with common column names recognised.
+- **CSV.** Products can be imported from a CSV file, with common column names recognised —
+  since 2026-12-05 from the editor's Products tab as well as the Stock page (§3.3). The
+  dialog sends a file in requests of 2,000 rows each; the Worker takes at most 5,000
+  lines in one request, the header included, and refuses a larger one whole — with a
+  message that says "5,000 rows", though 4,999 is the most a file can carry. The rows
+  are written in a few large database batches, in the file's order and by the same
+  matches as before: a SKU updates the product that has it, then a barcode, then a
+  name among the products without a SKU. The largest request is about forty database
+  calls, where writing a row at a time was thousands.
+  The answer is `{ imported, total, errors, errors_more }`: `errors` holds at most 500
+  problem rows, each with its line number as the spreadsheet numbers lines and what to
+  do about it, and `errors_more` is how many problem rows there are beyond those. A
+  blank line is not counted, so the line numbers agree with the spreadsheet only
+  while the file has none. A request is not one
+  transaction: if a later batch fails, the rows of the batches before it stay imported —
+  no test covers that case. The dialog stops after three failed requests in a row. The
+  export, `GET /api/stores/:id/catalog.csv`, streams a page at a time instead of being
+  built whole in memory, but it can still out-grow what one import request takes (R21).
 - **Stock.** Quantities per product, and a log where every change writes exactly one
-  movement row.
+  movement row. Since 2026-12-05, setting a count that is already right writes no
+  movement — it used to add one — so a file imported twice leaves no trace the second
+  time. An empty `Stock` cell in a file means "no count"; it used to mean zero.
 - **API keys.** Per-store keys for the `v1` API. Only a SHA-256 hash is stored; the owner
-  sees a prefix, and a key can be revoked and shows when it was last used.
+  sees a prefix, and a key can be revoked and shows when it was last used. Since
+  2026-12-05 every key created or revoked is in the store's activity log (§3.2). Any
+  member with catalogue access — so a **stock**-role member too — may create a key; only
+  the owner may revoke one (R24).
+- **The `v1` lists page (live since 2026-12-05).** `GET /api/v1/products` and
+  `GET /api/v1/stock` answer `{ products, next }` and `{ items, next }`: up to 2,000 rows
+  in name order, `next` a cursor that asks for the page after, and null on the last one.
+  `limit` is a whole number from 1 to 2,000 (more is 2,000); a cursor this API did not
+  issue is refused with 400. A whole store in one body was tens of megabytes at catalogue
+  size.
 
 ### 3.17 Shopify sync ✅ code live · 🟡 never connected to a real shop
 
@@ -466,18 +584,36 @@ is tested against a stub Shopify API; it has never run against a real shop.
 **Watch-outs.** A Shopify event that fails mid-processing is logged and answered with a
 success code, so Shopify will not resend it.
 
+**Unchanged this round, on purpose.** A sync still writes one product at a time and asks
+Shopify for at most 40 pages of 250. A rewrite — one write per variant, paged, inside
+D1's limits on a big shop — was begun and then paused: its notes are kept outside the
+repository, and none of its code is here (R22). Migration `029` lays one stone for it, a
+column for Shopify's inventory-item id that nothing writes yet. One gap the movement log
+shows plainly: when several variants share one SKU they all land on the same product,
+each sets its count in turn, and the log records every change.
+
 ### 3.18 Deployment, security and operations 🟡
 
-- **Deploying.** `npm run deploy` in `worker/` builds the site and then runs
-  `wrangler deploy`, so code and site ship together. Static files are served from
-  Cloudflare's edge; only `/api`, `/uploads`, `/media`, `/s/*` and the SEO files invoke the
-  Worker (`run_worker_first` in `wrangler.jsonc`). Database migrations run automatically at
-  boot. Nothing deploys by itself: committing and deploying are separate steps.
+- **Deploying.** `npm run deploy` in `worker/` runs `worker/scripts/deploy.mjs`: it
+  builds the site and then runs `wrangler deploy`, so code and site ship together, and
+  since 2026-12-05 both carry the commit's sha as their release. When a Sentry auth
+  token is set the script also builds once more to upload source maps for that release;
+  if the upload fails it warns and goes on. `npm run deploy -- --dry-run` runs the whole
+  chain without deploying. Static files are served from Cloudflare's edge; only `/api`,
+  `/uploads`, `/media`, `/s/*` and the SEO files invoke the Worker (`run_worker_first`
+  in `wrangler.jsonc`). Database migrations run automatically at boot. Nothing deploys by
+  itself: committing and deploying are separate steps, and CI never deploys.
 - **Running locally.** `npm run dev` in `worker/`, or `npx wrangler dev` from the repo
   root, serves the built SPA and the API on `http://localhost:8787` with a local D1 and R2.
-- **Migrations.** One numbered list, `MIGRATIONS` in `worker/src/migrate.ts` — 26 today.
-  This round adds three: the photo ledger (024), the plan (025) and sessions (026). Each is
-  written to be safe to run twice, because two cold starts can race.
+- **Migrations.** One numbered list, `MIGRATIONS` in `worker/src/migrate.ts` — 29 today.
+  This round adds three: the activity log (027), the catalogue's name order (028) and a
+  Shopify inventory-item id (029). Each is written to be safe to run twice, because two
+  cold starts can race.
+- **Who may call.** Every request that changes something passes the cross-site check, and
+  the open or expensive routes sit behind a rate limit (§3.1). Since 2026-12-05 the
+  limits are counted by five Rate Limiting bindings in `wrangler.jsonc` — Cloudflare's
+  own counters — instead of a tally inside each Worker instance, so a limit now holds
+  across instances.
 - **Headers.** The Worker deliberately sends no Content-Security-Policy, because the page's
   inline pre-paint theme script would break. It does send `X-Content-Type-Options`,
   `X-Frame-Options: DENY`, a strict referrer policy, and a permissions policy that allows
@@ -486,20 +622,66 @@ success code, so Shopify will not resend it.
   tests, build), `worker` (which builds the SPA first, then lints, typechecks and tests,
   then runs a non-blocking dependency audit) and `e2e` (which installs the frontend's
   and the Worker's dependencies, because the suite builds the SPA and boots the real
-  Worker).
+  Worker). The Worker job ends by uploading source maps, but only when a Sentry token is
+  set among the repository's secrets.
+- **The hourly cron** runs three jobs in order: re-sync the stores connected to Shopify,
+  drop expired sign-in sessions, and take a backup when the newest is over 20 hours old.
+  The backup runs last, and a failure there is logged and reported without failing the
+  cron.
 - **Dependencies** are few: Hono; React, a router, a QR library, the Hanko widget, three.js
   and two fonts. Stripe, Shopify, R2 signing and the token logic are written by hand with
   no SDK.
 
-### 3.19 Documentation ✅
+### 3.19 Documentation ✅ — two documents not updated this pass
 
-IMPROVEMENTS.md is rewritten (status and ranking); this review and the quiz cover the
-current code; ARCHITECTURE.md, CODE_REFERENCE.md, INFRASTRUCTURE.md, the deploy runbook and
-both READMEs were refreshed for one engine (none of them cites a path under the removed
-server any more). The one stale piece of on-screen copy found last time is fixed: the
-invite panel now tells the employee to sign in "with the same sign-in you use"
-(`frontend/src/components/Team.tsx`). A read-through of every file path those documents
-cite found none missing.
+IMPROVEMENTS.md is re-ranked for this round (status and ranking). ARCHITECTURE.md,
+CODE_REFERENCE.md, INFRASTRUCTURE.md, `worker/README.md` and this review describe what
+this round added — the cross-site check, the Rate Limiting bindings, backups, error
+tracking, the activity log, the paged lists and the idle 3D build — and `worker/README.md`
+has the settings a deploy needs, the deploy chain and the backup commands. The root
+README no longer carries local setup or deploy steps; local setup is to be written up
+separately. Two documents were left as they were in this pass, and so still describe the
+code before this round: the deploy runbook and the quiz. Every file path these documents
+cite was checked to exist.
+
+### 3.20 The safety nets: backups and error tracking ✅ built and live · 🟡 a first dump in the bucket, none restored from it yet; no reports sent
+
+**Backups (live since 2026-12-05).** The hourly cron takes one when the newest is over
+20 hours old: a compressed SQL dump of the whole database, written to the media bucket
+under `backups/`, and the last 14 are kept. The dump is planned before a row is read,
+so that it fits one cron run on the Free plan's limits; whatever does not fit is left
+out and named in the manifest, never guessed at. The `media` table — the example
+stores' photos, which live in the database — is left out on purpose (it is reloaded
+from the repository), and so is the search index, which is rebuilt on restore. A
+manifest of what was taken (when, and how many rows of each table) is stored twice: in
+the object's metadata and as the last line of the file. `GET /api/health` reports the
+newest one, its age and how many are kept — since the deploy of `2ba45aa`. The first
+production dump was written at 17:00:06 UTC on 2026-12-05, by the cron while the
+previous version (`17596edb`) was still serving. A restore is
+three commands — fetch the object from the bucket, unzip it, apply it to the database
+with `wrangler d1 execute`; `worker/README.md` has them, and they replace every table
+the dump names — and `worker/scripts/restore-drill.mjs` proves a dump
+comes back into a throwaway database with the same row counts. A dump holds everything
+D1 holds — the session secret and the Shopify credential key included — so it is to be
+treated exactly like the database. What is not done: the drill has only ever run on
+dumps made locally, never on one read back from the real bucket, and R2 versioning —
+which would bring back a deleted or overwritten file — is one command not yet run
+(R20).
+
+**Error tracking (live since 2026-12-05, sending nothing).** A request that fails with a
+500, a webhook that throws and a cron that fails are reported to Sentry or GlitchTip
+(`worker/src/errors.ts`), and a page that throws while rendering is reported from the
+browser too (`frontend/src/lib/reporter.ts`). Nothing is sent unless `SENTRY_DSN` is set
+on the Worker and `VITE_SENTRY_DSN` was set when the site was built. The deployed site
+was built without one — its main bundle holds no tracking address — so today a failure
+is still one line in a log. A report carries the error, where it happened and the
+release it ran on, and deliberately nothing else: no request body, no cookie, no query
+string, and an email or an IP address in a message is masked. Each side sends at most 20
+reports a minute, and a slow tracker never delays the request. Nothing has been checked
+against a real Sentry project (R19).
+
+**Deployment facts for this round.** On its first request the live Worker ran
+migrations 027–029, and its schema now ends at `029-shopify-inventory-item`.
 
 ---
 
@@ -525,8 +707,9 @@ cite found none missing.
 
 - **A few very large files — smaller than they were, still large.**
   `frontend/src/components/MapCanvas.tsx` is 1,951 lines, `EditorPage.tsx` 1,494 (from
-  4,156: its panels and hooks now live in `components/editor/`), `ViewerPage.tsx` 1,399,
-  `Map3D.tsx` 1,016. The old 1,768-line `render3d.ts` is eight modules behind a 25-line
+  4,156: its panels and hooks now live in `components/editor/`), `ViewerPage.tsx` 1,547
+  (1,399 before this round added the paged list and the engine notice), `Map3D.tsx`
+  1,086 (1,016). The old 1,768-line `render3d.ts` is eight modules behind a 25-line
   barrel, and `worker/src/seed.ts` went from 1,862 lines to 420 when the example plans
   moved to their one source, `worker/scripts/demo-specs.mjs`. `MapCanvas.tsx` is the one
   that is still a lot for a file.
@@ -534,22 +717,32 @@ cite found none missing.
   the Worker (JWT claims, and the Stripe, Shopify and test internals), and 20 effects in
   the frontend carry `eslint-disable-line react-hooks/exhaustive-deps` — mostly in
   `MapCanvas`, `Map3D` and `ViewerPage`. Each hides a dependency the effect reads on
-  purpose; making the list honest changes when the effect runs, so they were left.
+  purpose; making the list honest changes when the effect runs, so they were left. This
+  round added none on either side.
 - **Two 3D renderers.** They share one set of faces and one overlay, but every drawing
   change now has to look right on both (R17).
-- **Rate limits are kept per Worker instance**, so they throttle bursts rather than hold a
-  global quota.
-- **Bundle size.** The main bundle is 450 kB raw and 151 kB gzipped (it was 652 before the
-  owner pages became lazy chunks). Chunks that load only when needed: three.js (530 kB
-  raw, 134 kB gzipped), the sign-in widget (169 kB raw, 47 kB gzipped), the editor (126 kB
-  raw, 39 kB gzipped), and the dashboard, stock, directory, sandbox and team pages (3–15 kB
-  each).
+- **The editor is not finished at catalogue scale (R21).** The public side now pages;
+  the owner's side does not. The editor's boot request returns a whole catalogue — 62.7
+  MB at 120,000 products — and the Stock page 20.6 MB. The CSV export can out-grow what
+  one import request takes. That work was started and paused.
+- **Some writes do not refresh the cached map (R25).** Adding or removing a pin, a CSV
+  import and the `v1` API's writes change the database without purging the store's
+  public payload, so a shopper can see the map as it was up to five minutes earlier.
+  The map, catalogue, photo, floor and plan routes do purge it.
+- **Rate limits are approximate (R23).** They are Cloudflare's own counters since this
+  round. Each Cloudflare location counts for itself, the figures are not exact, and the
+  limiters that share one of the five bindings share one budget.
+- **Bundle size.** The main bundle is 464 kB raw and 156 kB gzipped on this round's build
+  (450 and 151 before it; 652 before the owner pages became lazy chunks). Chunks that
+  load only when needed: three.js (530 kB raw, 134 kB gzipped), the sign-in widget
+  (169 kB raw, 47 kB gzipped), the editor (126 kB raw, 39 kB gzipped), and the
+  dashboard, stock, directory, sandbox, team and CSV-import pages (4–15 kB each).
 
 | Suite | Runner | Count | Covers |
 |---|---|---|---|
-| `worker/` unit | Vitest, real SQL over a SQLite-backed D1 double (`worker/test/helpers/d1.ts`); the routes in process through the real Hono app (`worker/test/helpers/api.ts`) | 173 | auth routes, sessions, the photo meter, the plan and its webhooks, migrations and bootstrap, seeding and rebuilds, Shopify, Access and token checks, the stored photos, SEO; and the routes themselves — who may do what, what each field accepts, deleting and duplicating a store, the public search and its limit, the transfer bundle |
-| `worker/` integration | Vitest, the real Worker runtime through Wrangler's harness (`worker/test/harness.ts`) | 20 | the service and its headers, the built SPA, sign-in and sessions, ownership, product photos metered, bundle import, a Shopify event delivered twice, the Photo plan end to end |
-| `frontend/` | Vitest (jsdom) + `tsc --noEmit` + build | 485 | geometry, routing, both 3D engines, planograms, planogram photos (the Rotate button in the editor and on the homepage card), screen rotation, the editor's hooks (pins, autosave, side panel, product placement, planogram edits, tour), typed meta and elements, components |
+| `worker/` unit | Vitest, real SQL over a SQLite-backed D1 double (`worker/test/helpers/d1.ts`); the routes in process through the real Hono app (`worker/test/helpers/api.ts`) | 422 in 34 files | auth routes, sessions, the photo meter, the plan, its webhooks and the Customer Portal, migrations and bootstrap, seeding and rebuilds, Shopify, Access and token checks, the stored photos, SEO, backups and the restore of a dump, the audit log, error reports, the cross-site check, the deploy and source-map scripts; and the routes themselves — who may do what, what each field accepts, deleting and duplicating a store, the public search and its limit, the paged public payload, the CSV import against the row-at-a-time path, the `v1` lists, the transfer bundle |
+| `worker/` integration | Vitest, the real Worker runtime through Wrangler's harness (`worker/test/harness.ts`), in 10 files under `worker/test/integration/` | 64 | the service and its headers, the built SPA, sign-in and sessions, ownership, metered photos, bundle import, a Shopify event delivered twice, the Photo plan end to end (20); a backup written by the cron, pruned, reported by the health route and restored into a second Worker — a small database and one of 120,000 products (10); a store of 120,000 items — its pages, its search, an item's route (6); the item pages of a big store and the 409 on a changed store (6); the CSV import and the export on real D1 (5); the Customer Portal (4); the rate-limit bindings (3); the cross-site check on real headers (2); error reports leaving the Worker (2); the audit log's route and roles (6) |
+| `frontend/` | Vitest (jsdom) + `tsc --noEmit` + build | 666 in 53 files | geometry, routing, both 3D engines and the BSP's idle build, the frame guard and the engine preference, the paged viewer, the CSV import dialog and its preview, the error reporter, planograms, planogram photos (the Rotate button in the editor and on the homepage card), screen rotation, the editor's hooks (pins, autosave, side panel, product placement, planogram edits, tour), typed meta and elements, components |
 | `e2e/` | Playwright, real Worker and real browser | 9 | shopper search → route → 2D → 3D, a multi-stop trip, social tags, Hanko-only sign-in, signing out ends the session, the 3D engine switch, buying the Photo plan against a Stripe stand-in, the plan without Stripe, the editor |
 
 The integration tests and the e2e suite need the SPA built first, because the Worker they
@@ -563,9 +756,16 @@ boot serves `frontend/dist`.
 |---|---|---|---|
 | **R14** | **Happened 2026-12-04** | The sessions migration ended every existing sign-in, once. A token issued before it carried no `sid`, and `currentUser` insists on one, so it was rejected. Nothing else changed — stores, photos and plan state are untouched. | Expected, not a bug. Anyone who was signed in signs in again with Hanko and reloads the dashboard. |
 | **R15** | **Medium — live since 2026-12-04** | Product photos are metered in production. | Nobody began over their allowance: photos already stored when the migration ran started at 0 on the ledger, so only new uploads count. Every account has 200 MB, and a full one gets a 402 with a plain explanation and a link to the plan. Show the space left before an upload fails (K4 in IMPROVEMENTS.md). |
-| **R16** | **Medium** | The Stripe setup fails safely, but it can still fail. The Worker refuses to sell unless the Price is exactly $2.00 USD billed monthly (`verifyPlanPrice`), and its plan writes are idempotent. But with no key or no Price the plan is not sold at all — the state on item.place today (`photoPlan.available` is false); a mistyped `STRIPE_PHOTO_PRICE_ID` makes every checkout answer 502, with the reason only in the Worker's log; and a missing `STRIPE_WEBHOOK_SECRET` lets a sale through, then ignores Stripe's renewals and cancellations (the webhook answers 503). | Create the Price as recurring $2.00 USD a month, set the three secrets, register the endpoint for `invoice.paid` and the three subscription events, and make one test-mode payment end to end. Then `GET /api/auth/me` must report `photoPlan.available` as true. |
-| **R17** | **Medium** | The WebGL engine is new and optional. It was measured only with software GL, so real-device frame rates are unknown. Devices without WebGL2, and any lost context, fall back to the classic engine; the editor and the home-page carousel stay classic. It is a second renderer to maintain. | Keep three.js to one file (`frontend/src/lib/threeScene.ts`) plus the shared overlay, and keep `frontend/src/lib/threeScene.test.ts` pinning its camera to the classic projection. Measure on real phones, then choose the default (K1 in IMPROVEMENTS.md). |
+| **R19** | **Medium — live since 2026-12-05** | Error tracking is built and sends nothing. A failed request, a failed webhook and a failed cron are reported to Sentry or GlitchTip only when `SENTRY_DSN` is set on the Worker, and the browser reports only when `VITE_SENTRY_DSN` was set while the site was built. The deployed site was built without one, and no tracking project has been created as far as this review knows. So a failure in production is still one line in a log tail, and nobody is told. | Create one project at Sentry or GlitchTip. Set `SENTRY_DSN` on the Worker and `VITE_SENTRY_DSN` as a build variable — that one is baked into the site, so it needs a new deploy. Add `SENTRY_AUTH_TOKEN`, `SENTRY_ORG` and `SENTRY_PROJECT` so that reports name their release and the deploy uploads source maps. Then make a request fail on purpose and find it in the project. None of this has been checked against the real service. |
+| **R20** | **Medium — live since 2026-12-05; the first dump is confirmed** | Backups run; a restore has never been proved from the real bucket. The first production dump was written by the hourly cron at 17:00:06 UTC on 2026-12-05, and the `backup` field of `/api/health` names it. Nothing watches the job beyond one log line and that field, so a cron that quietly stops is noticed only when someone looks. The drill has only ever run on dumps made locally. A dump holds the session secret and the Shopify credential key. R2 versioning, which would bring back a deleted or overwritten file, is not on. | Run the drill on that first dump once (`worker/scripts/restore-drill.mjs`, from `worker/`, with `--remote --key backups/storemap-2026-12-05T17:00:06.877Z.sql.gz`). Turn on versioning: `npx wrangler r2 bucket versioning enable storemap-media`. Point a pinger at `/api/health`, to notice a `backup` that turns `null` or old. Until the first two are done, "backed up" is a claim without proof. |
+| **R16** | **Medium** | The Stripe setup fails safely, but it can still fail. The Worker refuses to sell unless the Price is exactly $2.00 USD billed monthly (`verifyPlanPrice`), and its plan writes are idempotent. But with no key or no Price the plan is not sold at all — the state on item.place at the last check (`photoPlan.available` is false; not re-checked for this review); a mistyped `STRIPE_PHOTO_PRICE_ID` makes every checkout answer 502, with the reason only in the Worker's log; a missing `STRIPE_WEBHOOK_SECRET` lets a sale through, then ignores Stripe's renewals and cancellations (the webhook answers 503); and **Manage payment**, new since 2026-12-05, will answer 502 until the Customer Portal is switched on in Stripe's dashboard. | Create the Price as recurring $2.00 USD a month, set the three secrets, register the endpoint for `invoice.paid` and the three subscription events, switch on the Customer Portal and "Send emails when card payments fail" in the Stripe dashboard, and make one test-mode payment end to end. Then `GET /api/auth/me` must report `photoPlan.available` as true, and **Manage payment** must open Stripe's portal. |
+| **R17** | **Medium** | The WebGL engine is the default, and no real phone has ever been measured — only software GL on a desktop. Since 2026-12-05 a frame guard switches a device to the classic engine when WebGL draws slowly on it, so the worst case is a few slow drags, not a slow map for good. The guard's line — a frame slower than 40 ms — has not been checked on a real phone either, and WebGL is never measured outside a drag. Devices without WebGL2, and any lost context, fall back to the classic engine; the editor and the home-page carousel stay classic. It is still a second renderer to maintain. | Keep three.js to one file (`frontend/src/lib/threeScene.ts`) plus the shared overlay, and keep `frontend/src/lib/threeScene.test.ts` pinning its camera to the classic projection. Measure on real phones: after a drag, Settings → "3D renderer" shows "WebGL · N ms per frame", which is the number to collect. Then settle the default and the guard's line (K1 in IMPROVEMENTS.md). |
+| **R21** | **Medium — work paused** | The editor is not finished at catalogue scale. The public side pages now; the owner's side does not. The editor's boot request returns a whole catalogue — 62.7 MB at 120,000 products — and the Stock page 20.6 MB. The CSV export can grow past what one import request takes, and a store past 20,000 products can be exported as a bundle but not imported back, because the bundle import refuses more. The parts that shipped — the public payload's pages, the bulk CSV import, the paged `v1` lists — are live; the work on the editor itself was started and paused on request. | Resume it as one piece of work: page the editor's lists the way the public payload pages, and make the export, the import and the bundle agree on one size. Until then, keep the biggest real catalogue well below the scale the tests use. |
+| **R22** | **Low — work paused** | The Shopify sync was to be rewritten for big shops — one write per variant, paged, inside D1's limits — and was paused. The code is as it was: a sync writes one product at a time and can spend six database calls on each. Variants that share a SKU land on the same product, each setting its count in turn. Nothing of the rewrite is in the repository. | Leave it until a real shop is connected (R11) and its size is known. Migration `029` already has the column the rewrite needs. |
 | **R5** | Medium | The rotate screen was tested only in a desktop browser emulating a phone. On real devices the safe-area padding (notch, home bar) is expected to sit on the wrong edges when turned (not tested), and the turned layout still uses phone-width rules. | Try it on a real phone. |
+| **R25** | Low | Some writes do not refresh the cached map. Adding or removing a pin, a CSV import and the `v1` API's writes change the database without purging the store's public payload, so a shopper can see the map as it was up to five minutes earlier. The map, catalogue, photo, floor and plan routes do purge it. | Purge the store after those writes too — `touchStore` in `worker/src/ownership.ts`, called after the write, is all it takes — and add each route to the test that checks a purge. |
+| **R24** | Low | A **stock**-role member can create API keys for the store — the `v1` API can then change stock and products from outside — although the role's description is "adjust stock, edit products". Only the owner can revoke a key. Since 2026-12-05 every key created is in the activity log, so the owner can see it. Small and old: the CSV cap's message says "5,000 rows" while 4,999 is the most a file can carry. | Decide whether **stock** may hold keys. If not, raise the gate on key creation to manager; if yes, say so in the Team panel. Either way, make the cap's message count the header. |
+| **R23** | Info | The rate limits are Cloudflare's since 2026-12-05, so they hold across the Worker's instances — but each Cloudflare location counts for itself, the numbers are approximate, and the limiters that share one of the five bindings share one budget: the Photo plan's routes, floor-plan uploads and item reports all draw on `RL_STRICT` (20 a minute), and product photos and the geocoder on `RL_IMAGE` (30 a minute). | Accept it. If one route is ever starved by another on the same binding, give it a binding of its own in `wrangler.jsonc`. |
 | **R18** | Low | three.js is a large second download: its chunk is ≈530 KB, 134 KB gzipped. | Already contained: the chunk is lazy-loaded, and only when a 3D view opens with WebGL chosen, so a visitor who stays in 2D never downloads it. Keep nothing in the main bundle from importing it. |
 | **R11** | Info | Shopify has never run against a real shop. | Connect one store when you have a custom app token. |
 | **R12** | Info | A Shopify event that fails mid-processing is not retried. | Consider recording failures on the integration and showing them in the editor. |
@@ -610,15 +810,40 @@ Update this section after each deploy. Status legend:
 | `8eefe55` lintrefactor | 2026-12-04 | The four shopper-view fixes; the CI e2e job fixed, ESLint and the unused checks; the bug fixes; the refactoring of the editor, the 3D engine and the Worker (156 files, +13,581 / −8,652) | Yes — deployed 2026-12-04 as Worker version `420174cc` |
 | `9f8f8a9` Rename project to 'item.place' and simplify README | 2026-12-04 | README only: the title and two trimmed sentences, edited on GitHub | Nothing to deploy — the README is not served |
 | `534d865` cijourney | 2026-12-04 | The editor's end-to-end journey reads its click points off the map (1 file) | Nothing to deploy — a test only |
+| `fc36137` reviewlive | 2026-12-04 | Docs only: this review's notes on what was live (3 files) | Nothing to deploy — documentation |
+| `1b99782` safetyandscale | 2026-12-05 | Safety and scale: the cross-site check, Rate Limiting bindings, backups, error tracking, the activity log, CSV import under Products with bulk writes, paged lists for big catalogues, the idle 3D build and the frame guard, the Customer Portal; migrations 027–029 (104 files, +14,996 / −329) | Yes — deployed 2026-12-05 as Worker version `17596edb-c68e-4a5e-8eb0-3fa728226cf8` |
+| `0fd670a` noticecopy | 2026-12-05 | The wording of the viewer's engine notice, and its test (2 files) | Yes — deployed with the next commit, 2026-12-05 17:33 UTC |
+| `2ba45aa` healthbackup | 2026-12-05 | `/api/health` reports the newest backup (`backupStatus` in `worker/src/backup.ts`), with one unit test and one on the real runtime (4 files) | Yes — deployed 2026-12-05, 17:33 UTC, as Worker version `438ca888-1c5a-4c03-81c3-a487bfc1fa5e` |
 
-All five commits went live in one deploy. On its first request the live database ran
+The first five commits went live in one deploy. On its first request the live database ran
 migrations 024–026; its six stores (the three examples and three customer stores) and
 1,965 products were the same before and after. The demo photos were then loaded into it:
 20 written (the 18 the live database lacked and the 2 re-picked below), none removed.
 
 `8eefe55` then went live in a second deploy, with no new migration: the live database's
-schema is still at `026-sessions`. The three example stores' public data — counts, ids
+schema stayed at `026-sessions`. The three example stores' public data — counts, ids
 and each pin's shelf — was compared before and after and had not changed.
+
+`1b99782` went live on 2026-12-05 as Worker version
+`17596edb-c68e-4a5e-8eb0-3fa728226cf8`. On its first request the live database ran
+migrations 027–029; its schema now ends at `029-shopify-inventory-item`. The three
+example stores were the same before and after — Walmart 179 elements / 1,100 products /
+1,100 pins, Home Depot 363 / 704 / 704, Convenience Store 65 / 160 / 160 — and a
+cross-site POST was refused with 403.
+
+`0fd670a` and `healthbackup` then went live together in one deploy — as `2ba45aa`,
+Worker version `438ca888-1c5a-4c03-81c3-a487bfc1fa5e`, at 17:33 UTC on 2026-12-05 —
+with no new migration. That deploy ran from a tree whose only uncommitted changes were
+documents, so the deployed code is exactly `2ba45aa`'s. Because the tree was not clean,
+the build's stamp is the build time rather than the commit; that only matters for
+matching source maps, and no tracker is configured. The first production dump had been
+written an hour before, by the cron on the previous version, and the new
+`/api/health` reports it: `backup: { newest:
+"backups/storemap-2026-12-05T17:00:06.877Z.sql.gz", taken_at:
+"2026-12-05T17:00:06.877Z", age_hours: 0.6, kept: 1 }`. After the deploy the three
+example stores are byte-identical to before the round's first deploy, the home page
+serves the new build, and a cross-site POST answers 403. Nothing is left on `main`
+undeployed.
 
 ### 6.2 Feature tracker
 
@@ -660,20 +885,83 @@ and each pin's shelf — was compared before and after and had not changed.
 | Eleven bug fixes: export/import in the signed-in editor, a bundle's pin placement, the migration runner, orphaned crops in R2, the N+1 duplicate, webhook dedupe, the JWKS key lookup, the public search limit, sandbox pin-move parity, the error boundary | ✅ live — each has a test that fails on the old code | The signed-in editor's Export and Import buttons were not exercised in a browser; try them once |
 | Refactoring: the editor split into panels and hooks, the 3D engine into modules, typed meta and the element union, lazy routes, dead code removed; Hono conventions and one source for the demo plans in the Worker | ✅ live — no behaviour meant to change | `MapCanvas.tsx` (1,951 lines) is the next file to split |
 | CI green on GitHub, e2e job included | ✅ since `534d865` | The editor journey only covers the desktop layout (1280 px wide); at 1024×600 it stops on B11 |
+| Cross-site request check on every route under `/api` that changes something | ✅ live since 2026-12-05 | — |
+| Rate limits counted by Cloudflare's Rate Limiting bindings (five of them) | ✅ live since 2026-12-05 | Accept that they are per location and approximate (R23) |
+| Backups: a dump every 20 hours on the hourly cron, the last 14 kept, a restore drill | 🟡 live; the first production dump is in the bucket (2026-12-05 17:00 UTC) | Run the drill on it, switch on R2 versioning (R20) |
+| `/api/health` reports the newest backup | ✅ live since 2026-12-05, 17:33 UTC (`2ba45aa`) | — |
+| Error tracking for the Worker and the browser, with privacy masking | 🟡 built and live; sends nothing | A project and its DSNs (R19) |
+| Release stamp and source maps on deploy | ✅ in the deploy script | Source maps upload only with a Sentry token (R19) |
+| Activity log per store: "recent activity" in the Team modal, "invited by" on the roster | ✅ live since 2026-12-05 | Decide whether a **stock**-role member may create API keys (R24) |
+| CSV import under Products in the editor: preview, column mapping, a row-by-row report, failed rows to copy | ✅ live since 2026-12-05 | Make the cap's message count the header (R24); test a failed batch |
+| Bulk writes: the CSV import in batches; `setStock` writes a movement only when the count moves | ✅ live since 2026-12-05 | — |
+| The public payload pages past 2,000 items; item pages cached for a minute; 409 on a changed store | ✅ live since 2026-12-05 | No example store is big enough to page, so watch the first real one |
+| The `v1` lists page by cursor; the CSV export streams | ✅ live since 2026-12-05 | — |
+| The editor and the Stock page at catalogue scale | ⚪ not finished — paused; the editor's boot request still returns a whole catalogue (62.7 MB at 120,000 products) | Resume (R21) |
+| The Shopify sync rewritten for big shops | ⚪ not finished — paused; none of it is in the repository | Resume once a real shop's size is known (R22) |
+| The classic 3D engine builds its trees in idle slices, one tree per layer | ✅ live since 2026-12-05 | — |
+| Frame guard: a slow device switches itself to the classic engine once, and says why | ✅ live since 2026-12-05 | Measure on real phones, then settle the guard's line (R17, K1) |
+| Stripe Customer Portal ("Manage payment") | 🟡 built and live | Switch the portal on in Stripe's dashboard; never run against real Stripe (R16) |
+| The cached map is purged after every write | 🟡 not after a pin change, a CSV import or a `v1` write | Purge on those routes too (R25) |
+| Docs: this review, IMPROVEMENTS.md, the reference docs and `worker/README.md` updated for this round; the README's local-setup and deploy sections removed, to be written up separately; the deploy runbook and the quiz not updated | ✅ | The runbook and the quiz still describe the code before this round |
+| CI green on `1b99782` (frontend, worker and e2e) | ✅ since 2026-12-05 | The two commits since it have no CI result in this review |
 
 ### 6.3 What is not built yet
 
 The ranked list lives in [IMPROVEMENTS.md](IMPROVEMENTS.md), under "What is not built
 yet, most important first"; the status of every item is in its "Status (December 2026)"
-section. It is not repeated here. Its first items are the checks to add around this
-round's work: backups with a tested restore (K5), error tracking (J2), a Stripe customer
-portal so an expired card does not silently end a plan (K3), and the real-device
-measurement of the WebGL engine (K1).
+section. It is not repeated here. Its first items are now the two pieces of work that
+were paused this round — the editor at catalogue scale (K6, R21) and the Shopify sync
+rewrite (K7, R22) — and then the checks to finish around what shipped: a first backup
+confirmed and versioning switched on (K5, R20), a tracking project for the error
+reports (J2, R19), the Stripe dashboard switches (K3, R16), the purge on the writes that
+skip it (K8, R25), and the real-device measurement of the WebGL engine (K1).
 
 One item the previous review could not verify is now confirmed: imported media goes
 through the same image-bytes check as uploads (§3.16).
 
-### 6.4 What this round changed on the live site (deployed 2026-12-04)
+### 6.4 What this round changed on the live site (deployed 2026-12-05)
+
+**Shoppers see**
+
+- A store with more than 2,000 items opens with its first 2,000 and a "Show more
+  products" button; the rest arrives a page at a time. No example store is that big
+  yet, so nobody has seen this on item.place.
+- On a slow device the 3D map switches itself to the classic engine once and says why;
+  the WebGL button switches it back. (The notice's final wording came with `0fd670a`.)
+- A big store's 3D view builds its draw order in the background, so opening it no longer
+  freezes the page; "Preparing the 3D view…" shows until its first trees are ready.
+- Settings → "3D renderer" has a line under the switch: "WebGL · not measured yet"
+  until the map has been dragged, then "WebGL · N ms per frame" — or why this device is
+  on Classic.
+- The plan dialog offers **Manage payment** to a subscriber. It will not work until the
+  Customer Portal is switched on in Stripe's dashboard.
+- Nothing else moved for shoppers: nobody was signed out, and stores, photos and plans
+  are as they were.
+
+**Owners see**
+
+- **⇪ Import CSV** under Products in the editor, with a preview, a column mapping, a
+  row-by-row report and "Copy failed rows as CSV". An empty `Stock` cell now means "no
+  count".
+- The Team modal lists "recent activity", and the roster says who invited each member.
+- The Stock page's log: setting a count that is already right adds no movement.
+
+**Behind the scenes**
+
+- Three migrations ran: the activity log (027), the catalogue's name order (028) and a
+  Shopify inventory-item id (029).
+- Every request that changes something under `/api` passes the cross-site check.
+- Rate limits are counted by five of Cloudflare's Rate Limiting bindings.
+- The hourly cron re-syncs Shopify stores, drops expired sessions, and takes a backup
+  when the newest is over 20 hours old; the last 14 are kept.
+- A failed request, webhook or cron is reported to Sentry or GlitchTip once a DSN is
+  set. None is, so failures are only logged.
+- The Worker and the site carry the commit they were built from, as their release.
+- `/api/health` carries `backup: { newest, taken_at, age_hours, kept }`: the newest
+  dump, when it was taken, how old it is and how many are kept. The first production
+  dump was written at 17:00 UTC on 2026-12-05, an hour before the last deploy.
+
+#### The round before it (deployed 2026-12-04)
 
 **Shoppers and owners see**
 
@@ -701,11 +989,45 @@ through the same image-bytes check as uploads (§3.16).
 
 ### 6.5 Checks after deploying
 
-**Run against item.place on 2026-12-04, after the deploy of `df58c7c`.** Checks 1–6, 9 and
-10 passed (1 and 10 by `curl`, the rest by a scripted browser — 2, 3, 4, 5, 6 and 9). Checks
-7 and 8 need a signed-in account, so they are still to do. Two further checks passed: the
-two re-picked photos are served byte-for-byte as committed, and the Worker's log showed 35
-requests, all answered, with no error.
+**Run against item.place on 2026-12-05, after the round's two deploys.** After
+`1b99782`: `/api/health` answered OK, and the live database ran migrations 027–029 on
+boot. The three example stores' counts were the same before and after, a cross-site
+POST was refused with 403, the two new owner routes answered 401 to an anonymous
+caller, and the account accepted the five Rate Limiting bindings. After `2ba45aa`
+(17:33 UTC): `/api/health` answers OK and names the first production dump — `backup:
+{ newest: "backups/storemap-2026-12-05T17:00:06.877Z.sql.gz", taken_at:
+"2026-12-05T17:00:06.877Z", age_hours: 0.6, kept: 1 }` — the three example stores are
+byte-identical to before the round's first deploy, the home page serves the new build,
+and a cross-site POST answers 403 (§1). Not exercised on the live site: anything that
+needs a signed-in account (checks 5–7 below), a store big enough to page, a device slow
+enough for the frame guard, and a restore.
+
+About five minutes, all read-only:
+
+1. `curl https://item.place/api/health` → `ok: true`, and `backup` names the newest
+   dump with its age in hours and how many are kept. It is `null` only while the
+   bucket holds none — which, from now on, would mean the cron has stopped.
+2. `curl -X POST https://item.place/api/stores -H 'Origin: https://example.com'` → 403
+   `Cross-site request refused`, before any sign-in is asked for.
+3. `curl 'https://item.place/api/public/stores/walmart-example/products?cursor=abc'` →
+   400 `Bad cursor`.
+4. Open a demo store in 3D and drag it. A desktop will almost certainly stay on WebGL —
+   the guard is for slow devices.
+5. Sign in, open an editor → Products: **⇪ Import CSV** sits beside the CSV button, and
+   its preview shows the column mapping before anything is sent.
+6. Still signed in, open Team: "recent activity" lists the store's latest actions, and
+   each member says who invited them.
+7. Account menu → Photo plan: there is no **Manage payment** while the account has no
+   plan.
+8. Settings → "3D renderer": the line under the switch reads "WebGL · not measured yet"
+   until a 3D map has been dragged, then "WebGL · N ms per frame".
+
+#### The round before it (run on 2026-12-04, after the deploy of `df58c7c`)
+
+Checks 1–6, 9 and 10 passed (1 and 10 by `curl`, the rest by a scripted browser — 2, 3,
+4, 5, 6 and 9). Checks 7 and 8 need a signed-in account, so they are still to do. Two
+further checks passed: the two re-picked photos are served byte-for-byte as committed,
+and the Worker's log showed 35 requests, all answered, with no error.
 
 About five minutes, all read-only:
 
@@ -731,27 +1053,133 @@ About five minutes, all read-only:
 
 ### 6.6 Decisions needed from you
 
-1. **Stripe.** Whether to sell the Photo plan from today: it takes three secrets and one
-   webhook endpoint (§3.14). Test-mode keys first; live keys after one test payment.
-2. **The default 3D engine.** WebGL is the default wherever WebGL2 exists, on the strength
-   of software-GL numbers. Keep it until real phones are measured (K1), or start on the
-   classic engine until then?
-3. **The rotate screen on a real phone** (R5).
-4. **What to build next.** The ranking is in IMPROVEMENTS.md; say which item to pick up.
+1. **Error tracking.** Sentry or GlitchTip, and when. It is one project, two DSNs and a
+   deploy (R19).
+2. **Backups.** Whether to switch on versioning for the media bucket, which keeps the
+   older version of every overwritten or deleted file. It is one command (R20).
+3. **Stripe.** Whether to sell the Photo plan from today: it takes three secrets, one
+   webhook endpoint and two switches in Stripe's dashboard — the Customer Portal and
+   failed-payment emails (§3.14). Test-mode keys first; live keys after one test payment.
+4. **API keys for the stock role.** A **stock**-role member can create keys for the `v1`
+   API and always could. Keep that, or raise it to manager? (R24)
+5. **The paused work.** The editor at catalogue scale (R21) and the Shopify sync rewrite
+   (R22) were both stopped on request. Resume one now, or wait until a real shop and a
+   real big catalogue exist?
+6. **The default 3D engine.** WebGL is the default wherever WebGL2 exists, with a guard
+   that switches a slow device to classic. Keep that until real phones are measured (K1),
+   or start on the classic engine until then?
+7. **The rotate screen on a real phone** (R5).
+8. **What to build next.** The ranking is in IMPROVEMENTS.md; say which item to pick up.
 
 ### 6.7 Next actions, in order
 
-1. Sign in once with Hanko (the deploy ended every session), then run checks 7 and 8 in
-   §6.5 — the Photo plan dialog, and Sign out followed by Back.
-2. Set the three Stripe secrets and the webhook endpoint; make one test-mode payment and
-   watch the allowance rise to 10 GB (R16).
-3. Try the rotate screen on a real phone (R5).
-4. Measure the WebGL engine on real phones, then settle the default (R17, K1).
-5. Pick the next item from the ranked list in IMPROVEMENTS.md.
+1. Run the restore drill on the first dump, which is in the bucket:
+   `worker/scripts/restore-drill.mjs`, from `worker/`, with `--remote --key` and the
+   key `/api/health` names (R20). It reads the bucket once and touches nothing else.
+2. Switch on versioning for the media bucket (R20).
+3. Create the tracking project, set `SENTRY_DSN` and `VITE_SENTRY_DSN`, deploy again, make
+   a request fail on purpose and find it (R19).
+4. Set the three Stripe secrets, the webhook endpoint and the two dashboard switches;
+   make one test-mode payment and open **Manage payment** (R16).
+5. Sign in and run checks 5–7 in §6.5 — the CSV import, the Team modal, the plan dialog —
+   and the two still open from the round before.
+6. Try the rotate screen on a real phone (R5), and measure WebGL on one (R17, K1).
+7. Purge the cached map on the writes that skip it, with a test each (R25).
+8. Resume the paused work you pick: the editor at catalogue scale (R21) or the Shopify
+   sync rewrite (R22).
+9. Pick the next item from the ranked list in IMPROVEMENTS.md.
 
 ---
 
 ## 7. Change log
+
+**2026-12-05 — live since that day: safety and scale**
+
+- **The cross-site check.** Every POST, PUT, PATCH and DELETE under `/api` now has to come
+  from the site itself. A request marked `Sec-Fetch-Site: cross-site` is refused, and so
+  is one whose `Origin` is another site's — a sibling subdomain included. The answer is
+  403, given before anything touches the database. Webhooks (checked by signature) and
+  the `v1` API (opened with a key) are exempt (§3.1).
+- **Rate limits moved to Cloudflare's own counters.** Five Rate Limiting bindings in
+  `wrangler.jsonc`, one per group of routes: the `v1` API, sign-in, the public search and
+  its beacon, product photos and the geocoder, and the Photo plan with uploads and item
+  reports. A limit now holds across the Worker's instances; where no binding is declared,
+  as in a test run, an in-memory count is used instead (§3.1, R23).
+- **Backups.** The hourly cron dumps the whole database to the media bucket when the
+  newest dump is over 20 hours old, and keeps the last 14. The dump is planned to fit one
+  cron run; the manifest says what was taken and what was left out. A restore is three
+  commands, and a drill script proves a dump restores to its own counts (§3.20, R20). It
+  replaces the hand-run `wrangler d1 export` that the deploy runbook still describes.
+- **Error tracking.** A failed request, a failed webhook and a failed cron are reported
+  in Sentry's format — to Sentry or GlitchTip, only once a DSN is set — with request
+  bodies, cookies, query strings, email addresses and IP addresses kept out. The browser
+  reports a page that throws the same way (§3.20, R19).
+- **The activity log.** Twelve actions per store, written once the action has succeeded:
+  members invited, changed and removed, stores deleted, duplicated and imported, Shopify
+  connected and synced, API keys created and revoked. The Team modal shows the latest 30,
+  and the roster says who invited whom. Migration 027 (§3.2).
+- **CSV import, rebuilt.** The dialog lives under Products in the editor: a preview with
+  the column mapping before anything is sent, a row-by-row report after, the failed rows
+  to copy out. The Worker writes a file in a few large batches — the largest request is
+  about forty database calls where it was thousands — and `setStock` writes a movement
+  only when the count moves. An empty `Stock` cell means "no count"; it used to mean
+  zero, so a re-imported file used to zero every count it left blank. The export streams
+  a page at a time, byte for byte as before (§3.3, §3.16).
+- **Big catalogues page.** The public payload carries a store's first 2,000 items and
+  says where the rest is; item pages of 200 follow, cached for a minute, and a page asked
+  with a cursor from before an edit is answered 409 so the map reloads. The `v1` lists
+  page by cursor, 2,000 at a time. Migration 028 gives the catalogue its name order
+  (§3.8, §3.16).
+- **3D: an idle build and a frame guard.** The classic engine builds its BSP trees in
+  short slices while the browser is idle, one tree per layer of the scene, so that
+  building them no longer freezes the page and a change to the stocking re-orders one
+  layer instead of the whole scene. WebGL is still the default, and a device whose WebGL
+  frames are slow while the map is dragged is switched to classic once, with a notice;
+  the WebGL button switches it back (§3.4, R17).
+- **Stripe Customer Portal.** "Manage payment" in the plan dialog opens Stripe's portal
+  for a subscriber and brings them back (§3.14). It needs the portal switched on in
+  Stripe's dashboard, which is not done.
+- **The deploy chain.** `npm run deploy` in `worker/` now builds the site and the Worker
+  as one release, stamped with the commit's sha; with a Sentry token it also uploads
+  source maps for that release. `-- --dry-run` runs everything but the deploy (§3.18).
+- **Migration 029** adds a column for Shopify's inventory-item id. Nothing writes it yet;
+  it is the first stone of the Shopify sync rewrite, which was paused (R22).
+- **Not finished, paused on request.** The editor's boot request still returns a whole
+  catalogue — 62.7 MB at 120,000 products, and 20.6 MB for the Stock page — and a store
+  past 20,000 products can be exported but not imported back, because the bundle import
+  refuses more. Some writes do not purge the cached map: pin changes, CSV imports and the
+  `v1` API's (R21, R25).
+- **Tests.** Worker 486 in 44 files (422 unit in 34, 64 on the real runtime in 10) — up
+  from 193 in 19; frontend 666 in 53 files, from 485 in 37; e2e 9. Lint is unchanged at 0
+  errors: 50 `no-explicit-any` warnings in the Worker and 20 hook-dependency suppressions
+  in the frontend. No suite was run for this documentation pass; the counts are read off
+  the files. CI on `1b99782` is green — frontend, worker and e2e all succeeded (run
+  47541714336) — with 484 Worker tests there; the two commits since add one unit test and
+  one on the real runtime.
+- **Committed** as `1b99782` (104 files, +14,996 / −329) and **deployed** on 2026-12-05
+  as Worker version `17596edb-c68e-4a5e-8eb0-3fa728226cf8`; on its first request the live
+  database ran migrations 027–029. Two small commits followed — `0fd670a` re-words the
+  engine notice, and `healthbackup` (`2ba45aa`) puts the newest backup on `/api/health`
+  (`backup: { newest, taken_at, age_hours, kept }`) — and went live together at 17:33 UTC
+  as Worker version `438ca888-1c5a-4c03-81c3-a487bfc1fa5e`. That deploy ran from a tree
+  whose only uncommitted changes were documents, so the deployed code is exactly
+  `2ba45aa`'s; its build stamp is the build time rather than the commit, which only
+  matters for matching source maps, and no tracker is configured.
+- **The first backup.** The hourly cron wrote the first production dump at 17:00:06 UTC
+  on 2026-12-05, while the previous version was still serving; the new version reports
+  it: `backup: { newest: "backups/storemap-2026-12-05T17:00:06.877Z.sql.gz", taken_at:
+  "2026-12-05T17:00:06.877Z", age_hours: 0.6, kept: 1 }`. After that deploy the three
+  example stores are byte-identical to before the round's first deploy, the home page
+  serves the new build, and a cross-site POST answers 403.
+- **Not verified** (§1 has what was): nothing against a real Sentry or GlitchTip project;
+  a restore from the real bucket — the first dump is in it, and the drill has only ever
+  run on local dumps; the
+  Customer Portal and the dashboard switches against real Stripe; the frame guard and the
+  rotate screen on a real phone; "Show more products" on item.place, where no store is big
+  enough to page (the 120,000-item figures come from a local test harness); which
+  Cloudflare plans offer the Rate Limiting binding; a CSV import whose later batch fails,
+  which has no test.
+- **Risks.** R19–R25 added; R16 and R17 updated for the portal and the guard.
 
 **2026-12-04 — live since that evening: safety nets, eleven fixes, the refactoring**
 
