@@ -4,9 +4,10 @@
  * under frontend/public/demo-products; now a product references its photo by
  * url (`/media/<file>`) and the bytes live in D1.
  *
- * A Worker cannot bundle the photo set (several MB of images), so
- * scripts/load-demo-photos.mjs writes the files of demo-products into
- * D1 — the local database of `wrangler dev`, or the deployed one.
+ * A Worker cannot bundle the photo set (several MB of images), and it does not
+ * write the table either: the set is loaded into D1 once, by hand — a loader
+ * kept, like the photo files, outside this repository (src/backup.ts says
+ * where) — and served from here after that.
  */
 import type { Env } from './config';
 
@@ -46,22 +47,22 @@ export function demoPhotoUrl(url: unknown): string | null {
 export async function serveMedia(env: Env, file: string, ifNoneMatch?: string): Promise<Response | null> {
   if (!isMediaFile(file)) return null;
   // CAST on the read too: a row stored typed as text (SQLite's `||` returns
-  // TEXT even for two blobs — see scripts/load-demo-photos.mjs) still holds
-  // the right bytes, and this hands them back as a blob
+  // TEXT even for two blobs, so a photo written in pieces can land as text)
+  // still holds the right bytes, and this hands them back as a blob
   const row = await env.DB
     .prepare('SELECT mime, etag, CAST(data AS BLOB) AS data FROM media WHERE id = ?')
     .bind(file)
     .first<{ mime: string; etag: string; data: ArrayBuffer | number[] }>();
   if (!row) {
-    // the example maps reference these from their first boot: with nothing
-    // stored at all, the photo set was never loaded into this database (a
-    // single missing photo is just that — no need to cry wolf over it)
+    // the example stores' items reference these: with nothing stored at all,
+    // the photo set is not in this database (a single missing photo is just
+    // that — no need to cry wolf over it)
     if (!warnedEmpty) {
       // claimed BEFORE the probe: the first burst of photo requests to reach a
       // cold isolate would otherwise all pass the check, and each log it
       warnedEmpty = true;
       if (!(await env.DB.prepare('SELECT 1 FROM media LIMIT 1').first())) {
-        console.warn('[media] no stored photos — the demo photo set was not loaded into this database. Run `npm run photos` in worker/ (scripts/load-demo-photos.mjs)');
+        console.warn('[media] no stored photos — the demo photo set is not in this database. Its offline copy and the loader that writes it are outside this repository: see NOT_DUMPED in src/backup.ts');
       }
     }
     return null;

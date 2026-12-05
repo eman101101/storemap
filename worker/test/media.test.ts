@@ -67,7 +67,7 @@ describe('stored demo photos', () => {
     expect(await Promise.all([serveMedia(env, 'a.jpg'), serveMedia(env, 'b.jpg'), serveMedia(env, 'c.jpg')])).toEqual([null, null, null]);
     expect(await serveMedia(env, 'd.jpg')).toBeNull();
     expect(warn).toHaveBeenCalledTimes(1);
-    expect(String(warn.mock.calls[0][0])).toMatch(/not loaded.*npm run photos/);
+    expect(String(warn.mock.calls[0][0])).toMatch(/not in this database.*src\/backup\.ts/);
     // one "is anything stored" probe for the four requests, not one each
     expect(queries.filter((q) => q.startsWith('SELECT 1 FROM media'))).toHaveLength(1);
     warn.mockRestore();

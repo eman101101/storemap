@@ -11,7 +11,6 @@ import { productPhoto } from '../lib/productPhoto';
 import { aisleContents, aisleIcon, shelfContents } from '../lib/aisleInfo';
 import { placeGlyph } from '../lib/placeSymbols';
 import { shelfDepartments } from '../lib/departments';
-import { appPoint, elPoint, localRect, ROTATE_EVENT } from '../lib/screenRotation';
 import { AisleTooltip } from './Map3D';
 
 export type EditorTool = 'select' | 'shelf' | 'wall' | 'aisle' | 'entrance' | 'poi' | 'product';
@@ -148,17 +147,13 @@ export default function MapCanvas(props: Props) {
     const el = svgRef.current;
     if (!el) return;
     const measure = () => {
-      const r = localRect(el);
+      const r = el.getBoundingClientRect();
       if (r.width && r.height) setSize({ w: r.width, h: r.height });
     };
     const ro = new ResizeObserver(measure);
     ro.observe(el);
-    window.addEventListener(ROTATE_EVENT, measure);
     measure();
-    return () => {
-      ro.disconnect();
-      window.removeEventListener(ROTATE_EVENT, measure);
-    };
+    return () => ro.disconnect();
   }, []);
 
   const fit = useCallback(() => {
@@ -189,7 +184,8 @@ export default function MapCanvas(props: Props) {
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      const p = elPoint(el, e);
+      const r = el.getBoundingClientRect();
+      const p = { x: e.clientX - r.left, y: e.clientY - r.top };
       const k = Math.exp(-e.deltaY * 0.0016);
       zoomAt(p, k);
     };
@@ -298,7 +294,8 @@ export default function MapCanvas(props: Props) {
   }, [focus?.seq]);
 
   const toWorld = (e: { clientX: number; clientY: number }): WorldPt => {
-    const p = elPoint(svgRef.current!, e);
+    const r = svgRef.current!.getBoundingClientRect();
+    const p = { x: e.clientX - r.left, y: e.clientY - r.top };
     return {
       x: (p.x - viewport.tx) / viewport.scale,
       y: (p.y - viewport.ty) / viewport.scale,
@@ -369,7 +366,7 @@ export default function MapCanvas(props: Props) {
     } catch {
       // synthetic/untracked pointer (e.g. automated events) — capture is best-effort
     }
-    const pt = appPoint(e);
+    const pt = { x: e.clientX, y: e.clientY };
     pointers.current.set(e.pointerId, pt);
     // a press starts a gesture — hide hover cards until the pointer settles again
     setHoverShelf(null);
@@ -379,7 +376,7 @@ export default function MapCanvas(props: Props) {
     // Two pointers → pinch zoom takes over (viewer and editor).
     if (pointers.current.size === 2) {
       const pts = [...pointers.current.values()];
-      const rect = localRect(svg);
+      const rect = svg.getBoundingClientRect();
       const mid = { x: (pts[0].x + pts[1].x) / 2 - rect.left, y: (pts[0].y + pts[1].y) / 2 - rect.top };
       pinch.current = {
         dist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y),
@@ -601,7 +598,7 @@ export default function MapCanvas(props: Props) {
       setHoverGroupShelfId(null);
     }
 
-    const pt = appPoint(e);
+    const pt = { x: e.clientX, y: e.clientY };
     if (pointers.current.has(e.pointerId)) pointers.current.set(e.pointerId, pt);
     if (pinch.current && pointers.current.size === 2) {
       const pts = [...pointers.current.values()];
@@ -1137,7 +1134,10 @@ export default function MapCanvas(props: Props) {
     () => (hoverShelfEl?.type === 'shelf' ? shelfContents(hoverShelfEl, stockPins) : null),
     [hoverShelfEl, stockPins]
   );
-  const svgPoint = (e: React.PointerEvent) => elPoint(svgRef.current!, e);
+  const svgPoint = (e: React.PointerEvent) => {
+    const r = svgRef.current!.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
 
   return (
     <>
@@ -1150,7 +1150,7 @@ export default function MapCanvas(props: Props) {
         onContextMenu={(e) => {
           e.preventDefault(); // the browser menu breaks gesture state here
           onMapContextMenu?.(
-            appPoint(e),
+            { x: e.clientX, y: e.clientY },
             toWorld(e as unknown as React.PointerEvent<SVGSVGElement>)
           );
         }}

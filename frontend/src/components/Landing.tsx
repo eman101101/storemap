@@ -15,10 +15,10 @@ import { buildNavGrid, computeRoute } from '../lib/navgrid';
 import PricingModal from './PricingModal';
 import { useExamplePayloads, type ExampleLoad } from './useExamplePayloads';
 import { useTheme } from '../theme';
-import { localRect, rootScrollTop, ROTATE_EVENT } from '../lib/screenRotation';
 
-/** The homepage examples — the seeded demo stores, opened as no-account
- *  sandbox copies from the hero. */
+/** The homepage examples — the three example stores on item.place, opened as
+ *  no-account sandbox copies from the hero. A database without them (a fresh
+ *  local one) shows the hero without them. */
 const EXAMPLES = [
   { slug: 'walmart-example', name: 'Walmart Example', kind: 'Supercenter' },
   { slug: 'home-depot-example', name: 'Home Depot Example', kind: 'Hardware Store' },
@@ -61,17 +61,13 @@ function HeroMap({ data, kind }: { data: PublicStorePayload; kind: string }) {
     const el = boxRef.current;
     if (!el) return;
     const measure = () => {
-      const r = localRect(el);
+      const r = el.getBoundingClientRect();
       if (r.width && r.height) setBox((b) => (b && b.w === r.width && b.h === r.height ? b : { w: r.width, h: r.height }));
     };
     const ro = new ResizeObserver(measure);
     ro.observe(el);
-    window.addEventListener(ROTATE_EVENT, measure);
     measure();
-    return () => {
-      ro.disconnect();
-      window.removeEventListener(ROTATE_EVENT, measure);
-    };
+    return () => ro.disconnect();
   }, []);
   // the preview is a live map: any visitor gesture takes over the camera and
   // cancels the intro swing
@@ -495,16 +491,14 @@ export default function Landing() {
     const hero = heroRef.current;
     if (!hero) return;
     const publish = () =>
-      hero.style.setProperty('--hero-above', `${Math.round(localRect(hero).top + rootScrollTop())}px`);
+      hero.style.setProperty('--hero-above', `${Math.round(hero.getBoundingClientRect().top + window.scrollY)}px`);
     publish();
     const ro = new ResizeObserver(publish);
     ro.observe(document.body);
     window.addEventListener('resize', publish);
-    window.addEventListener(ROTATE_EVENT, publish);
     return () => {
       ro.disconnect();
       window.removeEventListener('resize', publish);
-      window.removeEventListener(ROTATE_EVENT, publish);
     };
   }, []);
 

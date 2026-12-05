@@ -1277,11 +1277,10 @@ html[data-mode='dark'] .gh-walker circle { stroke: #131518; }
 }
 
 @media (max-width: 480px) {
-  /* the top bar's one line gets tighter: smaller gaps, a smaller Account and
-     rotate button, so the logo keeps most of its size (scoped under .topnav:
-     their base rules come later in this file) */
+  /* the top bar's one line gets tighter: smaller gaps, a smaller Account
+     button, so the logo keeps most of its size (scoped under .topnav: its
+     base rule comes later in this file) */
   .topnav { gap: 4px; padding: 8px 10px; }
-  .topnav .topnav-rotate { width: 30px; height: 30px; }
   .topnav .account-btn { padding-right: 8px; gap: 5px; font-size: 13px; }
 }
 @media (max-width: 340px) {
@@ -1608,56 +1607,6 @@ kbd {
 .el-label.isle { paint-order: stroke; stroke: #ffffff; }
 html[data-mode='dark'] .el-label { paint-order: stroke; stroke: rgba(8, 10, 9, 0.6); stroke-width: 0.09em; }
 html[data-mode='dark'] .el-label.isle { stroke: rgba(8, 10, 9, 0.85); stroke-width: 0.14em; }
-
-/* ---------- Mobile rotate-screen (90° clockwise software landscape) ---------- */
-.rotate-screen-btn, .zoom-column .rotate-screen-btn { display: none; }
-.topnav-rotate {
-  border: 1px solid var(--line); background: var(--surface); color: var(--ink-soft);
-  border-radius: 9px; width: 34px; height: 34px; padding: 0; cursor: pointer;
-  align-items: center; justify-content: center; flex-shrink: 0;
-}
-.topnav-rotate:hover { background: var(--hover); color: var(--ink); }
-.rotate-screen-btn.active, .zoom-column .rotate-screen-btn.active {
-  background: var(--green); border-color: var(--green); color: #ffffff;
-}
-.rotate-screen-btn.active:hover, .zoom-column .rotate-screen-btn.active:hover { background: var(--green-dark); color: #ffffff; }
-@media (max-width: 860px), (pointer: coarse) {
-  .rotate-screen-btn, .zoom-column .rotate-screen-btn { display: inline-flex; }
-  /* editor already shows the rotate button in its ZoomPad — avoid a duplicate in TopNav */
-  .app-shell.has-editor .topnav .topnav-rotate { display: none; }
-}
-html.rotate-90 {
-  --app-w: 100dvh;
-  --app-h: 100dvw;
-}
-html.rotate-90 body { overflow: hidden; }
-html.rotate-90 #root {
-  position: fixed;
-  top: 0;
-  left: 100vw;
-  width: 100vh;
-  width: 100dvh;
-  height: 100vw;
-  height: 100dvw;
-  transform: rotate(90deg);
-  transform-origin: 0 0;
-  overflow: auto;
-}
-/* keep the toggle reachable if the user resizes while rotated */
-html.rotate-90 .rotate-screen-btn, html.rotate-90 .zoom-column .rotate-screen-btn { display: inline-flex; }
-html.rotate-90 .app-shell.has-editor .topnav .topnav-rotate { display: none; }
-/* in rotated landscape, width is generous (~844px) and height is tight (~390px):
-   keep the viewer top bar on one row so the map keeps its vertical room */
-html.rotate-90 .viewer-top-break { display: none; }
-html.rotate-90 .viewer-ui-top { flex-wrap: nowrap; }
-html.rotate-90 .store-pill { flex: 0 1 auto; max-width: 240px; }
-html.rotate-90 .search-float { flex: 1 1 220px; }
-html.rotate-90 .editor-top .store-name { flex-basis: auto; }
-html.rotate-90 .zoom-column button { width: 40px; height: 40px; font-size: 18px; }
-html.rotate-90 .editor-side { width: min(320px, calc(var(--app-w) * 0.45)); }
-html.rotate-90 .side-open .side-handle { right: min(320px, calc(var(--app-w) * 0.45)); }
-html.rotate-90 .side-open .pan-pad { right: calc(min(320px, calc(var(--app-w) * 0.45)) + 12px); }
-html.rotate-90 .side-open .zoom-column { right: calc(min(320px, calc(var(--app-w) * 0.45)) + 12px); }
 
 /* Team modal: the recent-activity list — one line per entry, its age at the right */
 .activity-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }

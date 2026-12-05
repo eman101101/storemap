@@ -34,6 +34,15 @@ export default defineConfig(({ mode }) => {
         '/media': 'http://localhost:8787',
       },
     },
+    // @jsquash/avif — the upload pipeline's AVIF encoder (lib/avifEncode.ts) —
+    // needs two things from Vite. In a dev server it must be served without
+    // pre-bundling: it fetches its wasm from beside its own code, which
+    // pre-bundling moves elsewhere. In a build its worker — the multi-thread
+    // build, which only a cross-origin-isolated page ever starts — must be
+    // emitted as an ES module, and that takes the "es" worker format. Nothing
+    // else in the app bundles a worker.
+    optimizeDeps: { exclude: ['@jsquash/avif'] },
+    worker: { format: 'es' },
     // Source maps only for a build that asks (VITE_SOURCEMAPS: npm run deploy
     // in worker/, and CI's "Source maps" step), which uploads them. They carry
     // the source, so every other build — a plain `npm run build`, the Worker's

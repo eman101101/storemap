@@ -4,7 +4,8 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { pinMetaJson } from '../src/routes/catalog';
-import { startApi, makeStore, addMember, noNetwork, rows, JSONH, type Api, type Caller } from './helpers/api';
+import { startApi, makeStore, addMember, noNetwork, fakeBucket, rows, JSONH, type Api, type Caller } from './helpers/api';
+import { AVIF, JPEG, LINE_ART_BYTES, NOT_LINE_ART_BYTES, REFUSED } from './helpers/images';
 
 let api: Api;
 let owner: Caller;
@@ -164,7 +165,7 @@ describe('a product photo', () => {
       return { status: res.status, body: await res.json() };
     };
     const notAnImage = new TextEncoder().encode('<script>alert(1)</script>xxxx');
-    expect(await upload(notAnImage, 'text/html')).toEqual({ status: 400, body: { error: 'Only PNG, JPEG or WebP images are accepted' } });
+    expect(await upload(notAnImage, 'text/html')).toEqual({ status: 400, body: { error: 'Only PNG, JPEG, WebP, AVIF or SVG line-art images are accepted' } });
     expect(await upload(new Uint8Array(), 'image/png')).toEqual({ status: 400, body: { error: 'Empty upload' } });
     expect(await upload(notAnImage, 'image/png')).toEqual({ status: 400, body: { error: 'File content does not match its image type' } });
     // a crop needs a photo to cut from
@@ -172,6 +173,36 @@ describe('a product photo', () => {
     expect({ status: crop.status, body: await crop.json() }).toEqual({ status: 400, body: { error: 'Add the product photo first — the crop is cut from it' } });
     // nothing was kept
     expect((await rows(api.env, 'SELECT image_url, image_crop_url FROM products WHERE id = ?', product.id))[0]).toMatchObject({ image_url: '', image_crop_url: '' });
+  });
+
+  it('takes an AVIF and SVG line art like any photo; an SVG that is not line art is refused, and keeps nothing', async () => {
+    const media = fakeBucket();
+    (api.env as { MEDIA: unknown }).MEDIA = media.bucket;
+    const { product } = await catalogue(owner);
+    /** A photo upload's answer: the stored url with the product, or the reason it was refused. */
+    type Answer = { status: number; body: { url: string; error?: string; product: { image_url: string } } };
+    const upload = async (bytes: Uint8Array, type: string): Promise<Answer> => {
+      const res = await owner.fetch(`/api/products/${product.id}/image`, { method: 'POST', headers: { 'content-type': type }, body: bytes as unknown as BodyInit });
+      return { status: res.status, body: (await res.json()) as Answer['body'] };
+    };
+
+    const photo = await upload(AVIF, 'image/avif');
+    expect(photo.status).toBe(200);
+    expect(photo.body.url).toMatch(/^\/uploads\/[0-9a-f-]+\.avif$/);
+    expect(photo.body.product.image_url).toBe(photo.body.url);
+
+    const art = await upload(LINE_ART_BYTES, 'image/svg+xml');
+    expect(art.status).toBe(200);
+    expect(art.body.url).toMatch(/^\/uploads\/[0-9a-f-]+\.svg$/);
+    // the photo it replaced is gone
+    expect(media.deleted).toEqual([`uploads/${photo.body.url.split('/').pop()}`]);
+
+    // an SVG that is not line art is refused for what it holds, with a reason of its own
+    expect(await upload(NOT_LINE_ART_BYTES, 'image/svg+xml')).toEqual({ status: 400, body: { error: REFUSED.svg } });
+    expect(await upload(JPEG, 'image/avif')).toEqual({ status: 400, body: { error: REFUSED.mismatch } });
+    // the product still carries the line art, by its own size, and nothing else was kept
+    expect((await rows(api.env, 'SELECT image_url, image_bytes FROM products WHERE id = ?', product.id))[0]).toEqual({ image_url: art.body.url, image_bytes: LINE_ART_BYTES.length });
+    expect(media.put.map((key) => key.slice(key.lastIndexOf('.')))).toEqual(['.avif', '.svg']);
   });
 });
 

@@ -170,7 +170,7 @@ describe('a backup, end to end', () => {
     const secret = (await rows(live, "SELECT value FROM app_settings WHERE key = 'session_secret'"))[0]!.value as string;
     expect(sql).toContain(`'session_secret', '${secret}'`);
     expect(manifest.counts).toMatchObject({ products: 2, product_locations: 2, map_elements: 6, store_members: 1, floor_snapshots: 3, products_fts: 2 });
-    expect(manifest.skipped).toEqual({ media: { rows: 0, reason: expect.stringContaining('npm run photos') } });
+    expect(manifest.skipped).toEqual({ media: { rows: 0, reason: expect.stringContaining('load-demo-photos.mjs') } });
     // …and every count is what the database holds: a restore is checked against these
     for (const [table, expected] of Object.entries(manifest.counts)) {
       expect((await rows(live, `SELECT COUNT(*) AS n FROM "${table}"`))[0]!.n, table).toBe(expected);
@@ -341,7 +341,7 @@ describe('a 120,000-product store', () => {
     sql = await gunzip(new Uint8Array(await object.arrayBuffer()));
     console.log(`[scale] ${PRODUCTS} products + ${PRODUCTS} pins + ${BLOBS} blobs: ${plan.reads.length + 3} queries, ${object.size} bytes gzipped, ${Buffer.byteLength(sql)} bytes of SQL; the cron took ${took} ms`);
     expect(manifest.counts).toMatchObject({ products: PRODUCTS, product_locations: PRODUCTS, products_fts: PRODUCTS, payloads: BLOBS });
-    expect(manifest.skipped).toEqual({ media: { rows: 0, reason: expect.stringContaining('npm run photos') } });
+    expect(manifest.skipped).toEqual({ media: { rows: 0, reason: expect.stringContaining('load-demo-photos.mjs') } });
     // no statement is too big for D1, and there is not one a row: 120,000
     // products go in a few hundred INSERTs
     const lines = sql.split('\n');

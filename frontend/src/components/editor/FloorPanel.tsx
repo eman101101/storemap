@@ -126,7 +126,7 @@ export function FloorPanel({
             <div className="stack" style={{ marginTop: 8 }}>
               <label className="btn sm">
                 Replace image
-                <input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => e.target.files?.[0] && uploadPlan(e.target.files[0])} />
+                <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden onChange={(e) => e.target.files?.[0] && uploadPlan(e.target.files[0])} />
               </label>
               <button className="btn sm" onClick={async () => onUpdated((await api.updateFloor(floor.id, { background_url: '' })).floor)}>
                 Remove image
@@ -140,7 +140,7 @@ export function FloorPanel({
             </p>
             <label className="btn block">
               {busy ? 'Uploading…' : 'Upload floor plan image'}
-              <input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => e.target.files?.[0] && uploadPlan(e.target.files[0])} />
+              <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden onChange={(e) => e.target.files?.[0] && uploadPlan(e.target.files[0])} />
             </label>
           </>
         )}

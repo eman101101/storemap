@@ -9,9 +9,9 @@
  * shelf is an element too, so it travels the same way: as `shelf`, the index
  * of the element in `elements`, with the rest of the pin's meta beside it.
  *
- * Imported images get the same gate as uploads — real PNG/JPEG/WebP bytes or
- * nothing is stored — and a product's photo is metered to the account doing
- * the import, exactly as if they had uploaded it.
+ * Imported images get the same gate as uploads — real PNG/JPEG/WebP/AVIF
+ * bytes, or SVG line art, or nothing is stored — and a product's photo is
+ * metered to the account doing the import, exactly as if they had uploaded it.
  */
 import type { Env } from './config';
 import { decodeBase64, encodeBase64 } from 'hono/utils/encode';
@@ -233,8 +233,8 @@ export async function importBundle(
   if ((bundle.media || []).length > LIMITS.media) throw new TransferError('Export too large: media');
 
   // Decode and check every embedded image before anything is written: only
-  // real PNG/JPEG/WebP bytes are stored, and each one's extension comes from
-  // its bytes, never from what the file claims to be.
+  // real PNG/JPEG/WebP/AVIF bytes, or SVG line art, are stored, and each
+  // one's extension comes from its bytes, never from what the file claims to be.
   const images = new Map<string, { bytes: Uint8Array; ext: string }>();
   let mediaBytes = 0;
   for (const m of bundle.media || []) {

@@ -9,9 +9,8 @@ the Playwright suite, and the deploy config is the repo-root
 
 ## Deploy
 
-The ordered runbook (deploy, lock-down, sign-in, the Photo plan, custom
-domain) is [docs/DEPLOY-CLOUDFLARE.md](../docs/DEPLOY-CLOUDFLARE.md). From a
-checkout:
+The ordered steps are below; the longer runbook (lock-down, sign-in, the
+Photo plan, custom domain) is kept outside this repository. From a checkout:
 
 ```bash
 npm install --prefix worker && npm install --prefix frontend
@@ -57,10 +56,10 @@ do not fit it either.
 - **Worker** `storemap` + the built SPA served from the edge (`frontend/dist`)
   — only `/api/*`, `/uploads/*`, `/media/*`, `/s/*` and the SEO paths invoke
   the Worker; every other path is answered straight from the assets.
-- **D1 database** `storemap` — schema migrations + the three example stores
-  (Walmart, Home Depot, Convenience Store) apply automatically on first request.
-  No manual migration step. `MIGRATIONS` runs to `029`; on item.place all 29
-  are applied.
+- **D1 database** `storemap` — schema migrations apply automatically on first
+  request. No manual migration step. `MIGRATIONS` runs to `029`; on item.place
+  all 29 are applied. Nothing is seeded: the three example stores (Walmart,
+  Home Depot, Convenience Store) are ordinary stores owned by an account.
 - **R2 bucket** `storemap-media` — floor-plan images, logos, product photos
   uploaded by owners, and `backups/` (below).
 - **Five Rate Limiting bindings** (`ratelimits`) — `RL_API` 300, `RL_SIGNIN`
@@ -82,31 +81,26 @@ deploy button for other people's own copies is a separate project's business,
 and is not wired in this repository.
 
 After the deploy you get a `https://storemap.<your-subdomain>.workers.dev`
-URL — open it: the homepage hero cycles the demo maps (**View live** opens
-the shopper viewer, **Edit a copy — free** the no-account sandbox editor).
-To sign in and publish your own maps, use the sign-in modal (Hanko,
+URL — open it. On item.place the homepage hero cycles the three example
+stores (**View live** opens the shopper viewer, **Edit a copy — free** the
+no-account sandbox editor); they are not seeded into a new deployment. To
+sign in and publish your own maps, use the sign-in modal (Hanko,
 once `HANKO_API_URL` is set). There is no built-in local login.
 
-## Load the demo photos (once per database)
+## The example stores and their photos
 
-The example maps' product photos are stored **in the database** (the `media`
-table), not shipped with the frontend — and a Worker can't bundle several MB
-of images. So they are loaded from `demo-products/`:
+The three example stores (`walmart-example`, `home-depot-example`,
+`convenience-store-example`) are ordinary stores owned by an account. Nothing
+is seeded — a first request only migrates — and neither the stores' specs nor
+the scripts that once loaded them are in this repository.
 
-```bash
-cd worker
-npm run photos                  # the local D1 of `wrangler dev`
-npm run photos -- --remote      # the deployed D1 (after `wrangler login`)
-```
-
-Until that's done the example maps work but show no photos. The command is
-idempotent (only new or changed files are written) and verifies every stored
-image against its file.
-
-The example stores' big-box catalogues (Walmart 120,000 · Home Depot 40,000 ·
-Convenience Store 8,000 SKUs) are loaded the same way, from your machine after
-every deploy that changed a layout or the catalogue:
-`node scripts/load-demo-catalog.mjs --remote` — step 2a of the runbook.
+Their product photos are stored **in the database** (the `media` table), not
+shipped with the frontend — a Worker can't bundle several MB of images. The
+photo files are not in this repository either, and the Worker only serves the
+table (`src/media.ts`): `NOT_DUMPED` in `src/backup.ts` says where the one
+offline copy is and how it is loaded into a database again. The photos'
+credits stay with the project — `credits/ATTRIBUTION.md` and
+`credits/ATTRIBUTION-CC.md` (ODbL, CC BY, CC BY-SA).
 
 ## Configuration
 
@@ -115,7 +109,6 @@ Everything has a working default; no setup is required to try it:
 | Setting | Default | Notes |
 |---|---|---|
 | `PUBLIC_BASE_URL` | *(unset → request origin)* | canonical origin for share links + printed QR codes; set it to your custom domain when you attach one (a plain var in `wrangler.jsonc`) |
-| `SEED_DEMO` | *(on)* | the example stores are seeded on every cold start, demo-owned stores only; `"false"` turns it off |
 | `SESSION_SECRET` | *(unset → generated + stored in D1)* | used only for a database that has no stored secret yet: one is generated on first boot so sessions survive across isolates; override with `npx wrangler secret put SESSION_SECRET` for strict control |
 | `HANKO_API_URL` | *(unset)* | Hanko sign-in (passkeys, email passcodes, social) — the tenant URL from the Hanko console; the token audience is the App URL (= `PUBLIC_BASE_URL` or the request origin), override with `HANKO_APP_URL`. The only built-in way to sign in — there is no local login |
 | `STRIPE_SECRET_KEY` / `STRIPE_PHOTO_PRICE_ID` | *(unset)* | the Photo plan, sold as a Stripe subscription. The Price must be $2.00 USD billed monthly — `src/stripe.ts` checks it before the first checkout. Unset → the plan is explained but not sold (`providers.photoPlan.available` is false) |
@@ -242,9 +235,11 @@ hours old (`BACKUP_EVERY_MS`), so a missed run catches up the next hour.
   in the MEDIA bucket, with a manifest — `takenAt`, each table's row count and
   what was left out — in the object's custom metadata and on the dump's last
   line.
-- **What a dump holds:** every table except `media` (the demo photos, reloaded
-  with `npm run photos`), with indexes, triggers and views. `products_fts` is
-  created empty and rebuilt from `products`. It REPLACES every table it names,
+- **What a dump holds:** every table except `media` (the example stores'
+  photos — a static set that is not in the dump; `NOT_DUMPED` in `src/backup.ts`
+  says where its one offline copy is and how it is loaded again), with indexes,
+  triggers and views. `products_fts` is created empty and rebuilt from
+  `products`. It REPLACES every table it names,
   so it applies to an empty, a migrated or a populated database. **Treat a dump
   like the database**: it holds `app_settings`, the session secret and the
   Shopify credential key included.
@@ -280,8 +275,9 @@ hours old (`BACKUP_EVERY_MS`), so a missed run catches up the next hour.
   a throwaway local D1 in a temporary directory; the exit is 0 only if every
   table is at its manifest count and no foreign key dangles. Nothing else is
   touched.
-- **Still to do once:** `npx wrangler r2 bucket versioning enable
-  storemap-media` — not run yet.
+- **Still to do once:** run the drill once on a dump read from the real bucket.
+  The dumps hold the database only: uploaded images live in R2 alone, and R2 has
+  no bucket versioning, so an image that is deleted has no second copy.
 
 ## Error tracking
 
@@ -305,36 +301,35 @@ string). The release is the commit `npm run deploy` defines as
 # from the repo root (the wrangler.jsonc lives there)
 npm install --prefix worker && npm install --prefix frontend
 npm run build --prefix frontend                                  # the Worker serves frontend/dist
-npm run typecheck --prefix worker && npm run lint --prefix worker && npm test --prefix worker   # 486 tests — see Tests
+npm run typecheck --prefix worker && npm run lint --prefix worker && npm test --prefix worker   # 475 tests — see Tests
 cd worker && npm run dev            # = wrangler dev --config ../wrangler.jsonc
-# first request migrates + seeds: open http://localhost:8787
+# first request migrates: open http://localhost:8787
 ```
 
 ## Tests
 
-`npm test` in this directory runs **486 tests in 44 files** (Vitest):
+`npm test` in this directory runs **475 tests in 43 files** (Vitest):
 
-- **422 unit tests in 34 files**, over a D1 double backed by a real in-memory
+- **410 unit tests in 33 files**, over a D1 double backed by a real in-memory
   SQLite (`test/helpers/d1.ts`) — the Worker's SQL runs exactly as written.
   Crypto and sessions, Hanko and Access token verification, element
   validation, CSV, the photo meter, the Photo plan against a stand-in for
-  Stripe's API, Shopify sync and webhooks, the example specs (and that they
-  describe the same maps as `scripts/demo-specs.mjs`), bootstrap and example
-  rebuilds, the stored demo photos, backups (a dump round-trips a database and
+  Stripe's API, Shopify sync and webhooks, bootstrap, the stored demo photos,
+  backups (a dump round-trips a database and
   the restore drill), the audit log, error reports, the deploy chain and the
   source-map upload. The routes are tested in process through the real Hono
   app (`test/helpers/api.ts`): who may do what, what each field accepts,
   deleting and duplicating a store, the public search and its limit, the
   public pager and its cursor, the CSV import's report, the cross-site check,
   the transfer bundle.
-- **64 integration tests in 10 files** (`test/integration/`) through the
+- **65 integration tests in 10 files** (`test/integration/`) through the
   **real Worker runtime**: `test/harness.ts` (`startServer()`) boots Wrangler's
   test harness with the deployed `wrangler.jsonc` — a local D1, a local R2,
   the built SPA, real HTTP and the declared rate-limit bindings — and a local
   stand-in for Stripe's API, selected by `STRIPE_API_BASE`. They need
   `frontend/dist` built first.
 
-The same harness drives the Playwright suite in `e2e/` (9 journeys).
+The same harness drives the Playwright suite in `e2e/` (10 journeys).
 `npm run typecheck` (`tsc --noEmit`) is clean, and `npm run lint` (ESLint, flat
 config) reports no errors.
 
@@ -353,10 +348,9 @@ config) reports no errors.
 - **R2 only for media.** `src/storage.ts` puts and gets objects through the
   `MEDIA` binding; magic-byte validation (`detectImage`) and immutable caching
   are preserved, and every operation passes the daily budget counter.
-- **First boot** (`src/migrate.ts`) — migrations, a generated-and-persisted
-  session secret, and demo seeding run once per fresh database, guarded
-  against concurrent cold starts (unique slugs make a racing seed fail
-  harmlessly). `splitStatements` (exported — the backup and the restore use
+- **First boot** (`src/migrate.ts`) — migrations and a generated-and-persisted
+  session secret run once per fresh database, guarded against concurrent cold
+  starts. `splitStatements` (exported — the backup and the restore use
   it) splits SQL on `;` with string literals and comments blanked out, so a
   trigger is never cut in two and a `;` inside a value stays data.
 - **The edge cache instead of a purge API.** Public store payloads are served

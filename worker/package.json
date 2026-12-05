@@ -9,8 +9,7 @@
     "deploy": "node scripts/deploy.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "test": "vitest run",
-    "photos": "node scripts/load-demo-photos.mjs"
+    "test": "vitest run"
   },
   "dependencies": {
     "hono": "^4.6.0"

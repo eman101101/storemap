@@ -145,16 +145,21 @@ app.post('/stores/:storeId/products', requireAuth, async (c) => {
 
 const imageLimiter = rateLimit({ binding: 'RL_IMAGE', windowMs: 60_000, max: 30 });
 
+const SVG_NOT_LINE_ART = 'This SVG is not accepted: it may contain only simple paths (no scripts, links, styles or embedded images)';
+
 /** The raw bytes of an image upload. Anything else is a 400: the type, size
- *  and magic-byte checks each answer with the reason, as `{ error }`. */
+ *  and content checks each answer with the reason, as `{ error }`. */
 async function readImage<E extends AuthedEnv>(c: Context<E>, cfg: Config): Promise<{ buf: Uint8Array; ext: string }> {
   const type = (c.req.header('content-type') || '').split(';')[0].trim();
-  if (!['image/png', 'image/jpeg', 'image/webp'].includes(type)) throw new HTTPException(400, { message: 'Only PNG, JPEG or WebP images are accepted' });
+  if (!['image/png', 'image/jpeg', 'image/webp', 'image/avif', 'image/svg+xml'].includes(type))
+    throw new HTTPException(400, { message: 'Only PNG, JPEG, WebP, AVIF or SVG line-art images are accepted' });
   const buf = new Uint8Array(await c.req.arrayBuffer());
   if (!buf.length) throw new HTTPException(400, { message: 'Empty upload' });
   if (buf.length > cfg.maxUploadBytes) throw new HTTPException(400, { message: 'Image exceeds 10 MB limit' });
   const real = detectImage(buf);
-  if (!real || real.type !== type) throw new HTTPException(400, { message: 'File content does not match its image type' });
+  // an SVG is refused for what it holds as much as for what it claims to be, so it gets its own reason
+  if (!real || real.type !== type)
+    throw new HTTPException(400, { message: type === 'image/svg+xml' ? SVG_NOT_LINE_ART : 'File content does not match its image type' });
   return { buf, ext: real.ext };
 }
 

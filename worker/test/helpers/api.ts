@@ -62,7 +62,7 @@ function callerFor(env: Env, headers: Record<string, string>): Caller {
 
 /** A migrated, empty database with the app in front of it. */
 export async function startApi(vars: Record<string, string | undefined> = {}): Promise<Api> {
-  const { env, close } = sqliteEnv({ SESSION_SECRET, SEED_DEMO: 'false', ...vars });
+  const { env, close } = sqliteEnv({ SESSION_SECRET, ...vars });
   await migrate(env);
   // The public store payload is served through the edge cache; Node has no Cache API.
   vi.stubGlobal('caches', { default: { match: async () => undefined, put: async () => {} } });
@@ -137,18 +137,24 @@ export function noNetwork(): void {
   vi.stubGlobal('fetch', vi.fn(async () => new Response('offline: a test does not reach the network', { status: 503 })));
 }
 
-/** An R2 bucket that records what is written to and deleted from it. */
+/** An R2 bucket that records what is written to and deleted from it, and serves back what it holds. */
 export function fakeBucket() {
   const deleted: string[] = [];
   const put: string[] = [];
+  const objects = new Map<string, Uint8Array>();
   const bucket = {
     delete: async (key: string) => {
       deleted.push(key);
+      objects.delete(key);
     },
-    put: async (key: string) => {
+    put: async (key: string, value: ArrayBuffer) => {
       put.push(key);
+      objects.set(key, new Uint8Array(value));
     },
-    get: async () => null,
+    get: async (key: string) => {
+      const body = objects.get(key);
+      return body ? { key, size: body.byteLength, body, httpMetadata: {} } : null;
+    },
   } as unknown as R2Bucket;
   return { bucket, deleted, put };
 }

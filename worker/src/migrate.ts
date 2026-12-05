@@ -5,7 +5,6 @@
 import type { Env } from './config';
 import { all, first, run } from './db';
 import { randomToken } from './util';
-import { seedDemoMaps } from './seed';
 
 const MIGRATIONS: { name: string; sql: string; batch?: boolean }[] = [
   {
@@ -314,11 +313,10 @@ const MIGRATIONS: { name: string; sql: string; batch?: boolean }[] = [
     `,
   },
   {
-    // Demo product photos live in the database: one row per image with its
-    // bytes. They used to ship as static SPA assets;
-    // scripts/load-demo-photos.mjs now writes the files of demo-products in
-    // here and products reference them at
-    // /media/<file> (served by media.ts).
+    // Product photos can live in the database: one row per image with its
+    // bytes. The example stores' photos are such a set — loaded by hand; the
+    // Worker only serves it (media.ts) — and products reference them at
+    // /media/<file>.
     name: '015-media-table',
     sql: `
       CREATE TABLE IF NOT EXISTS media (
@@ -333,9 +331,9 @@ const MIGRATIONS: { name: string; sql: string; batch?: boolean }[] = [
   },
   {
     // A generated catalogue stocks hundreds of thousands of facings, each
-    // placed along its shelf (meta.u — scripts/demo-catalog.mjs). A
-    // shelf's planogram window asks for one shelf, one level and a run of
-    // positions; this index answers it without reading the whole catalogue
+    // placed along its shelf (meta.u). A shelf's planogram window asks for
+    // one shelf, one level and a run of positions; this index answers it
+    // without reading the whole catalogue
     name: '016-bulk-catalog-index',
     sql: `
       CREATE INDEX IF NOT EXISTS idx_locations_shelf_window ON product_locations (
@@ -728,8 +726,8 @@ function follow(attempt: Promise<string>): Promise<string | null> {
 }
 
 /**
- * Full first-boot bootstrap: migrations, the session secret, and the example
- * stores. Resolves with the session secret.
+ * First-boot bootstrap: migrations, then the session secret. Resolves with
+ * the session secret.
  *
  * Once per isolate: requests that arrive while it is in flight share the one
  * run. `keepAlive` is that run's lifeline — the request that starts it hands
@@ -740,7 +738,6 @@ function follow(attempt: Promise<string>): Promise<string | null> {
  */
 export async function bootstrap(
   env: Env,
-  seedDemo: boolean,
   keepAlive?: (pending: Promise<unknown>) => void
 ): Promise<string> {
   if (booted !== null) return booted;
@@ -755,21 +752,7 @@ export async function bootstrap(
   }
   const attempt = (async () => {
     await migrate(env);
-    const secret = await resolveSessionSecret(env);
-    // Seed on every cold start — per-store idempotency in seedExample skips
-    // present stores, so this is a handful of cheap SELECTs, and it also lets
-    // the seeder retire replaced examples (seedDemoMaps deletes stores whose
-    // slugs are no longer in the set). SEED_DEMO=false turns it off.
-    if (seedDemo) {
-      try {
-        await seedDemoMaps(env);
-      } catch (err) {
-        // A concurrent cold start may have seeded first — unique slugs make the
-        // second run fail harmlessly.
-        console.error('[boot] demo seed failed (likely already seeded):', (err as Error).message);
-      }
-    }
-    return secret;
+    return resolveSessionSecret(env);
   })();
   booting = attempt;
   // the derived promise never rejects: waitUntil() logs a rejection as an uncaught exception

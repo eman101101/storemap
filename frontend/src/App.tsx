@@ -11,7 +11,6 @@ import ViewerPage from './components/ViewerPage';
 import AccountMenu from './components/AccountMenu';
 import PricingModal from './components/PricingModal';
 import ErrorBoundary from './components/ErrorBoundary';
-import { RotateScreenButton } from './components/ui';
 
 // The owner's pages load on demand. A shopper never opens them, and together
 // they were a third of the code in the main bundle. The storefront (Landing)
@@ -182,7 +181,6 @@ function TopNav() {
       </Link>
       <div className="spacer" />
       <Link to="/stores" className="topnav-link">Find a store</Link>
-      <RotateScreenButton className="topnav-rotate" />
       <AccountMenu />
     </nav>
   );

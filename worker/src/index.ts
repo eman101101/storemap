@@ -51,10 +51,10 @@ function keepAlive(c: Context<AppEnv>, pending: Promise<unknown>): void {
 app.use('*', async (c, next) => {
   const origin = new URL(c.req.url).origin;
   const cfg = makeConfig(c.env, origin);
-  // First boot on a fresh isolate: migrations + session secret + example stores.
+  // First boot on a fresh isolate: migrations + the session secret.
   // The request that starts the bootstrap keeps it alive: a promise dies with
   // the request that created it (see bootstrap()).
-  cfg.sessionSecret = await bootstrap(c.env, cfg.seedDemo, (pending) => keepAlive(c, pending));
+  cfg.sessionSecret = await bootstrap(c.env, (pending) => keepAlive(c, pending));
   c.set('config', cfg);
   await next();
 });
@@ -177,7 +177,7 @@ export default {
       // the same first-boot bootstrap a request gets (migrations, secret)
       const origin = env.PUBLIC_BASE_URL || 'https://cron.internal';
       const cfg = makeConfig(env, origin);
-      cfg.sessionSecret = await bootstrap(env, false, () => {});
+      cfg.sessionSecret = await bootstrap(env, () => {});
       if (controller.cron === '0 * * * *' || controller.cron === '* * * * *') await hourlyJobs(env);
     } catch (err) {
       // a cron has no caller to see it fail: hear about it, then let the

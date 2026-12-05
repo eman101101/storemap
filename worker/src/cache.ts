@@ -1,5 +1,5 @@
 /**
- * Edge caching for public payloads (Step 4 — INFRASTRUCTURE.md §6 on Workers).
+ * Edge caching for public payloads, on Workers.
  * Shopper map JSON is public and immutable-between-edits: serve repeats from
  * Cloudflare's cache (5 min TTL) and purge per store when an edit lands, so
  * shoppers see changes within seconds while D1 only sees cache misses.

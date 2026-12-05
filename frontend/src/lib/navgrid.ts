@@ -627,12 +627,12 @@ export interface TourStop {
 }
 
 /**
- * Nearest-neighbour tour from the entrance through every stop (IMPROVEMENTS A1):
+ * Nearest-neighbour tour from the entrance through every stop:
  * greedy nearest-next with full leg routing via astar — the classic shop-run
  * heuristic. Returns each leg's smoothed polyline plus a running distance.
  * Each leg ends in the aisle in front of its stop and the next one starts
  * from there, so the legs join into one line that never crosses a shelf.
- * Same-floor only (multi-floor hops are a future INFRASTRUCTURE §10 concern).
+ * Same-floor only (multi-floor hops are not built yet).
  */
 export function computeTrip(
   floor: Floor,

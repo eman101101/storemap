@@ -81,7 +81,6 @@ export async function startServer(vars: Record<string, string> = {}): Promise<Te
       config,
       vars: {
         SESSION_SECRET,
-        SEED_DEMO: 'false', // the example stores take a minute to build; tests make their own
         PUBLIC_BASE_URL: '', // the request origin, as in a browser
         ...vars,
       },

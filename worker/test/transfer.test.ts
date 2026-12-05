@@ -3,7 +3,8 @@
  * what an export carries, and what an import makes of it.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { startApi, makeStore, noNetwork, rows, JSONH, type Api, type Caller } from './helpers/api';
+import { startApi, makeStore, fakeBucket, noNetwork, rows, JSONH, type Api, type Caller } from './helpers/api';
+import { AVIF, LINE_ART_BYTES, NOT_LINE_ART_BYTES } from './helpers/images';
 
 let api: Api;
 let owner: Caller;
@@ -188,5 +189,40 @@ describe('an import', () => {
     ]);
     // an unknown kind of place is a store
     expect(await rows(api.env, 'SELECT kind FROM stores WHERE id = ?', store.id)).toEqual([{ kind: 'store' }]);
+  });
+
+  it('stores the AVIF and the SVG line art a bundle brings, and passes over an SVG that is not line art like any non-image', async () => {
+    const media = fakeBucket();
+    (api.env as { MEDIA: unknown }).MEDIA = media.bucket;
+    const b64 = (b: Uint8Array) => Buffer.from(b).toString('base64');
+    const { store, back } = await imported({
+      format: 'storemap.export/1',
+      store: { name: 'Traced Mart' },
+      floors: [{ name: 'Ground' }],
+      products: [
+        { name: 'Photo', image_url: '/uploads/photo.avif' },
+        { name: 'Logo', image_url: '/uploads/logo.svg' },
+        { name: 'Not line art', image_url: '/uploads/evil.svg' },
+        { name: 'Bare', image_url: '' },
+      ],
+      media: [
+        { path: '/uploads/photo.avif', ext: '.avif', data: b64(AVIF) },
+        { path: '/uploads/logo.svg', ext: '.svg', data: b64(LINE_ART_BYTES) },
+        { path: '/uploads/evil.svg', ext: '.svg', data: b64(NOT_LINE_ART_BYTES) },
+      ],
+    });
+    const photoOf = Object.fromEntries(back.products.map((p: { name: string; image_url: string }) => [p.name, p.image_url]));
+    expect(photoOf.Photo).toMatch(/^\/uploads\/[0-9a-f-]+\.avif$/);
+    expect(photoOf.Logo).toMatch(/^\/uploads\/[0-9a-f-]+\.svg$/);
+    expect(photoOf['Not line art']).toBe(''); // not line art: never stored
+    expect(photoOf.Bare).toBe('');
+    // the two that were stored, under the extensions their bytes gave them — and only those two are metered
+    expect(media.put.map((key) => key.slice(key.lastIndexOf('.'))).sort()).toEqual(['.avif', '.svg']);
+    expect(await rows(api.env, 'SELECT p.name, p.image_bytes FROM products p WHERE p.store_id = ? ORDER BY p.name', store.id)).toEqual([
+      { name: 'Bare', image_bytes: 0 },
+      { name: 'Logo', image_bytes: LINE_ART_BYTES.length },
+      { name: 'Not line art', image_bytes: 0 },
+      { name: 'Photo', image_bytes: AVIF.length },
+    ]);
   });
 });

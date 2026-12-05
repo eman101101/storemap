@@ -275,9 +275,9 @@ export const api = {
       `/api/floors/${floorId}/snapshots/${snapId}`
     ),
 
-  // Uploads — downscaled client-side first (E4) so the store never stores a
-  // 10 MB phone photo: max 2048 px, WebP q0.85, with a PNG passthrough when
-  // the canvas can't re-encode. Store-scoped: the target store id is required
+  // Uploads — converted client-side first (lib/image.ts) so the store never stores a
+  // 10 MB phone photo: max 2048 px, in the smallest of AVIF, a traced SVG and
+  // WebP q0.85 (lib/image.ts). Store-scoped: the target store id is required
   // and rides along as the `store` multipart field (server checks role ≥ stock).
   // (`file` stays first so the sandbox's single-arg uploadImage keeps matching
   // this signature via the derived EditorApi type.)

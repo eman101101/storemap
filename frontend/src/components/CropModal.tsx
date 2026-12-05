@@ -6,7 +6,6 @@
  */
 import { useRef, useState } from 'react';
 import { Modal } from './ui';
-import { elPoint, localRect } from '../lib/screenRotation';
 
 interface CropRect { x: number; y: number; w: number; h: number }
 
@@ -30,8 +29,8 @@ export default function CropModal({
   const rel = (e: React.PointerEvent) => {
     const el = imgRef.current;
     if (!el) return { x: 0, y: 0 };
-    const box = localRect(el);
-    const pt = elPoint(el, e);
+    const box = el.getBoundingClientRect();
+    const pt = { x: e.clientX - box.left, y: e.clientY - box.top };
     return {
       x: Math.max(0, Math.min(box.width, pt.x)),
       y: Math.max(0, Math.min(box.height, pt.y)),
@@ -63,10 +62,11 @@ export default function CropModal({
 
   const apply = () => {
     const img = imgRef.current;
-    const box = img ? localRect(img) : null;
+    const box = img ? img.getBoundingClientRect() : null;
     if (!img || !box || !rect || !nat || rect.w < MIN_SIZE || rect.h < MIN_SIZE) return;
     try {
-      // display px → natural px, then crop onto a canvas (WebP, q0.85)
+      // display px → natural px, then crop onto a canvas. PNG: the upload
+      // re-encodes once (lib/image.ts), so this is not a lossy generation too
       const sx = nat.w / box.width;
       const sy = nat.h / box.height;
       const cx = Math.round(rect.x * sx);
@@ -83,10 +83,9 @@ export default function CropModal({
       canvas.toBlob(
         (blob) => {
           if (!blob) { onError('Could not encode the cropped image'); return; }
-          onApply(new File([blob], 'crop.webp', { type: 'image/webp' }));
+          onApply(new File([blob], 'crop.png', { type: 'image/png' }));
         },
-        'image/webp',
-        0.85
+        'image/png'
       );
     } catch {
       onError('That photo cannot be cropped in the browser (cross-origin image)');

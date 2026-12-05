@@ -629,9 +629,9 @@ describe('the dump', () => {
       .sort();
     expect(expected.length).toBeGreaterThan(15);
     expect(Object.keys(counts).sort()).toEqual(expected);
-    // media is reloaded from the repo; its photos are not the dump's to carry
-    expect(skipped).toEqual({ media: { rows: 1, reason: expect.stringContaining('npm run photos') } });
-    expect(sql).toContain('CREATE TABLE media ('); // the table is recreated — empty, ready for `npm run photos`
+    // the photo set is not the dump's to carry: the reason says what loads it again
+    expect(skipped).toEqual({ media: { rows: 1, reason: expect.stringContaining('load-demo-photos.mjs') } });
+    expect(sql).toContain('CREATE TABLE media ('); // the table is recreated — empty, ready for the loader
     expect(sql).not.toMatch(/^INSERT INTO "media" /m);
     // the search index is rebuilt from products: one index row per product
     expect(counts.products_fts).toBe(counts.products);
@@ -990,7 +990,7 @@ describe('reading within the query budget', () => {
     // …and nothing else gave anything up: every other table is whole
     expect(counts).toEqual({ ...whole.counts, floor_snapshots: counts.floor_snapshots });
     expect(skipped).toEqual({
-      media: { rows: 1, reason: expect.stringContaining('npm run photos') },
+      media: { rows: 1, reason: expect.stringContaining('load-demo-photos.mjs') },
       floor_snapshots: { rows: 21 - counts.floor_snapshots!, reason: expect.stringMatching(/read budget.*12/) },
     });
     expect(skipped.floor_snapshots?.reason).toMatch(/after its first \d+ pages/);

@@ -22,7 +22,7 @@ export default defineConfig([
     },
   },
   {
-    // the demo scripts are plain JavaScript run with Node
+    // the scripts are plain JavaScript run with Node
     files: ['scripts/**/*.mjs'],
     languageOptions: { globals: { ...globals.node } },
   },

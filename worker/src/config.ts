@@ -20,8 +20,6 @@ export interface Env {
   SESSION_SECRET?: string;
   HANKO_API_URL?: string;
   HANKO_APP_URL?: string;
-  /** "false" turns off seeding the example stores on boot. */
-  SEED_DEMO?: string;
   /**
    * Stripe — the Photo plan (see stripe.ts). Billing is on when the secret key
    * and the plan's Price id are both set; webhook events need the webhook
@@ -51,8 +49,6 @@ export interface Config {
   sessionSecret: string; // resolved during bootstrap (binding or D1-stored generated one)
   publicBaseUrl: string; // var or request origin
   maxUploadBytes: number;
-  /** Seed the example stores on a cold start (SEED_DEMO=false turns it off). */
-  seedDemo: boolean;
   // Hanko (hanko.io): passkeys, email passcodes and social sign-in in one
   // widget. apiUrl is the tenant URL from the Hanko console; appUrl is the
   // "App URL" registered there — it is the token's audience.
@@ -93,7 +89,6 @@ export function makeConfig(env: Env, origin: string): Config {
     sessionSecret: env.SESSION_SECRET || '', // filled in by bootstrap (app_settings)
     publicBaseUrl: (env.PUBLIC_BASE_URL || origin).replace(/\/+$/, ''),
     maxUploadBytes: Number(env.MAX_UPLOAD_BYTES) || 10 * 1024 * 1024,
-    seedDemo: env.SEED_DEMO !== 'false',
     hanko: {
       apiUrl: (env.HANKO_API_URL || '').replace(/\/+$/, ''),
       appUrl: (env.HANKO_APP_URL || env.PUBLIC_BASE_URL || origin).replace(/\/+$/, ''),

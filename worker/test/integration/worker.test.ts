@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startServer, type SignedIn, type TestServer } from '../harness';
 import { FREE_PHOTO_BYTES, PLAN_PHOTO_BYTES } from '../../src/photos';
 import { saveIntegration, removeIntegration } from '../../src/shopify';
+import { AVIF, JPEG, LINE_ART_BYTES, NOT_LINE_ART_BYTES, REFUSED } from '../helpers/images';
 
 /** A 1×1 PNG. */
 const PNG = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64'));
@@ -280,6 +281,39 @@ describe('stores, maps and the catalogue', () => {
     expect((await userRow(stranger.user.id)).photo_bytes_used).toBe(PNG.length);
     expect((await stranger.fetch(`/api/stores/${imported.id}`, { method: 'DELETE' })).status).toBe(200);
     expect((await userRow(stranger.user.id)).photo_bytes_used).toBe(0);
+  });
+
+  // Last of the catalogue: it leaves objects in the bucket that the tests above count their way to.
+  it('takes an AVIF and SVG line art as uploads, and serves each back as itself; an SVG that is not line art is refused', async () => {
+    const upload = (bytes: Uint8Array, type: string) =>
+      owner.fetch(`/api/uploads?store=${storeId}`, { method: 'POST', headers: { 'content-type': type }, body: bytes as unknown as BodyInit });
+
+    const avif = await upload(AVIF, 'image/avif');
+    expect(avif.status).toBe(201);
+    const avifUrl = (JSON.parse(await avif.text())).url as string;
+    expect(avifUrl).toMatch(/^\/uploads\/[0-9a-f-]+\.avif$/);
+    const avifServed = await server.fetch(avifUrl);
+    expect(avifServed.status).toBe(200);
+    expect(avifServed.headers.get('content-type')).toBe('image/avif');
+    expect(avifServed.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
+    expect(new Uint8Array(await avifServed.arrayBuffer())).toEqual(AVIF);
+
+    const art = await upload(LINE_ART_BYTES, 'image/svg+xml');
+    expect(art.status).toBe(201);
+    const artUrl = (JSON.parse(await art.text())).url as string;
+    expect(artUrl).toMatch(/^\/uploads\/[0-9a-f-]+\.svg$/);
+    const artServed = await server.fetch(artUrl);
+    expect(artServed.status).toBe(200);
+    expect(artServed.headers.get('content-type')).toBe('image/svg+xml');
+    // served inert, on top of the gate: an SVG may run nowhere, not even as a document of its own
+    expect(artServed.headers.get('content-security-policy')).toBe("default-src 'none'; sandbox");
+    expect(artServed.headers.get('x-content-type-options')).toBe('nosniff');
+
+    const evil = await upload(NOT_LINE_ART_BYTES, 'image/svg+xml');
+    expect(evil.status).toBe(400);
+    expect(JSON.parse(await evil.text())).toEqual({ error: REFUSED.svg });
+    // a JPEG is an image, but not the AVIF it was declared to be
+    expect((await upload(JPEG, 'image/avif')).status).toBe(400);
   });
 });
 

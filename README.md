@@ -159,19 +159,19 @@ from its own folder once that package's dependencies are installed:
 cd worker
 npm run typecheck     # tsc --noEmit
 npm run lint          # ESLint (flat config)
-npm test              # 486 tests in 44 files
+npm test              # 475 tests in 43 files
 ```
 
-422 unit tests in 34 files run over a SQLite-backed D1 double
+410 unit tests in 33 files run over a SQLite-backed D1 double
 (`worker/test/helpers/d1.ts`), so the real SQL runs: crypto and sessions,
 Hanko and Access token verification, element validation, CSV, the photo meter,
-the Photo plan against a stand-in for Stripe, Shopify, the example specs,
+the Photo plan against a stand-in for Stripe, Shopify,
 backups, the audit log, error reports, the deploy chain — and the routes
 themselves, called in process through the real Hono app
 (`worker/test/helpers/api.ts`): who may do what, what each field accepts,
 deleting and duplicating a store, the public search and its limit, the public
 pager, the cross-site check, the transfer bundle. The
-other 64, in 10 files under `worker/test/integration/`, run the **real Worker
+other 65, in 10 files under `worker/test/integration/`, run the **real Worker
 runtime** through Wrangler's test harness (`worker/test/harness.ts`) — a local
 D1, a local R2, the built SPA, real HTTP and the declared rate-limit
 bindings — so they need the SPA built first
@@ -182,7 +182,7 @@ bindings — so they need the SPA built first
 ```bash
 cd frontend
 npm run lint           # ESLint (flat config); react-hooks/exhaustive-deps is an error
-npm test               # 666 tests in 53 files: coordinate transforms, hit-testing, resize/translate,
+npm test               # 699 tests in 54 files: coordinate transforms, hit-testing, resize/translate,
                        # shelf planogram computation, element parse/serialise,
                        # ShelfDetail component (bays, levels, facings, interactions),
                        # wayfinding (nav grid, A* around shelves, unreachable goals,
@@ -207,10 +207,11 @@ drawing, selection and tapping rely on.
 
 ```bash
 cd e2e && npm ci && npx playwright install chromium && npm test
-# 9 journeys: shopper search→route→2D/3D, multi-stop trips, OG meta,
+# 10 journeys: shopper search→route→2D/3D, multi-stop trips, OG meta,
 # Hanko-only sign-in, signing out ends the session on the server, the 3D
 # engine switch, buying the Photo plan against a Stripe stand-in, the plan
-# without Stripe, editor draw→autosave→history snapshots
+# without Stripe, editor draw→autosave→history snapshots, and an upload
+# (a logo traced to SVG and a photo as AVIF, served back)
 ```
 
 `npm test` there builds the SPA first; the suite needs the Worker's
@@ -266,13 +267,11 @@ worker/            the only engine — a Cloudflare Worker (Hono + D1 + R2)
   src/session.ts   one row per sign-in  ·  src/transfer.ts  store export/import
   src/backup.ts    the hourly backup  ·  src/audit.ts  the activity log
   src/errors.ts    error reports to Sentry or GlitchTip
-  src/migrate.ts   migrations + first-boot bootstrap  ·  src/seed.ts  the example stores
-  demo-products/   the example maps' photo files (loaded into the `media` table)
-  test/            422 unit tests + 64 integration tests over the real runtime
-  scripts/         demo-specs.mjs — the three example stores as specs
-                   load-demo-catalog.mjs / load-demo-photos.mjs — load them
-                   deploy.mjs — the deploy chain  ·  restore-drill.mjs — restore a backup
+  src/migrate.ts   migrations + first-boot bootstrap
+  test/            410 unit tests + 65 integration tests over the real runtime
+  scripts/         deploy.mjs — the deploy chain  ·  restore-drill.mjs — restore a backup
                    upload-sourcemaps.mjs — give a release its source maps
+  credits/         the example stores' photo credits (ODbL, CC BY, CC BY-SA)
 frontend/           React + TypeScript + Vite SPA
   src/App.tsx       routes, each page lazy-loaded behind an ErrorBoundary
   src/contexts.ts   the shared React contexts  ·  src/types.ts  rows, elements, meta
@@ -292,18 +291,16 @@ frontend/           React + TypeScript + Vite SPA
                     frameGuard (switches a slow device to classic) ·
                     reporter (error reports)
 e2e/                Playwright journeys against the real Worker
-docs/PLAN.md        the original design plan (a historical document)
-docs/ARCHITECTURE.md deep technical reference — data model, API, both 3D engines,
-                    camera/clip math, wayfinder, seeder, tests
-docs/CODE_REFERENCE.md function-level documentation of the Worker and frontend files
-docs/DEPLOY-CLOUDFLARE.md the deploy runbook — sign-in, the Photo plan, rollbacks
-docs/INFRASTRUCTURE.md hosting & scale plan — 100K maps worldwide, backups,
-                    employee roles, warehouses, offline maps, cost model
-docs/PROJECT-REVIEW.md plain-language review of every system, its risks and a tracker
-docs/QUIZ-HOW-IT-WORKS.md a quiz on how the project works, with an answer key
-docs/IMPROVEMENTS.md  the prioritized improvement backlog — review of every page
-                     and subsystem with impact/effort ratings
 ```
+
+The three example stores (`walmart-example`, `home-depot-example`,
+`convenience-store-example`) are ordinary stores owned by an account: nothing
+is seeded. Their photos are rows of the database's `media` table — the photo
+files are not in the repository, only their credits are.
+
+The longer documents — the architecture and code references, the deploy
+runbook, the infrastructure plan, the review and the improvement backlog —
+are kept outside this repository.
 
 ## API overview
 

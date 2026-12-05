@@ -85,8 +85,6 @@
 		// it, images/upload pause until tomorrow and the rest of the site keeps
 		// working. "0" disables the breaker.
 		"R2_DAILY_BUDGET": "25000"
-		// The example stores are seeded on every cold start (demo-owned stores
-		// only; a claimed store is never touched). "SEED_DEMO": "false" turns it off.
 	},
 	// Hourly: re-sync every store connected to Shopify, drop expired sign-in
 	// sessions, and take a backup when the newest is over 20 hours old (see

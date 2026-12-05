@@ -411,3 +411,103 @@ test('editor: opens, outline lists elements, history snapshots', async ({ page }
   await expandOutline();
   await expect(page.locator('.outline-row')).toHaveCount(4, { timeout: 10_000 });
 });
+
+test('uploads: a flat logo goes out as a traced SVG and a photo as AVIF — and both are served back', async ({ page }) => {
+  // the suite's account, signed in by its session cookie (see beforeAll); a
+  // store of its own, with one item to hold a photo
+  await page.context().addCookies([{ name: 'st_session', value: owner.token, url: server.origin }]);
+  const H = { 'content-type': 'application/json' };
+  const { store } = await owner.json('/api/stores', { method: 'POST', headers: H, body: JSON.stringify({ name: 'Upload Mart' }) });
+  const created = await owner.json(`/api/stores/${store.id}/products`, { method: 'POST', headers: H, body: JSON.stringify({ name: 'Photo item', price: 1 }) });
+  await page.goto(at(`/dashboard/stores/${store.id}`));
+  // both files are drawn in the page — no image fixtures in the repo: a flat
+  // logo (three solid shapes on white) and a photo-like image (noise over a
+  // gradient — seeded, so it is the same picture every run)
+  const drawn = await page.evaluate(async () => {
+    const png = (draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void, w: number, h: number) => {
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      draw(c.getContext('2d')!, w, h);
+      return c.toDataURL('image/png').split(',')[1];
+    };
+    const logo = png((ctx) => {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, 2048, 2048);
+      ctx.fillStyle = '#1f6f43';
+      ctx.beginPath();
+      ctx.arc(1024, 1024, 900, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#f4c430';
+      ctx.beginPath();
+      ctx.moveTo(450, 1270);
+      ctx.lineTo(820, 615);
+      ctx.lineTo(1065, 1065);
+      ctx.lineTo(1270, 737);
+      ctx.lineTo(1640, 1270);
+      ctx.closePath();
+      ctx.fill();
+    }, 2048, 2048);
+    const photo = png((ctx, w, h) => {
+      const img = ctx.createImageData(w, h);
+      let seed = 7;
+      const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const i = (y * w + x) * 4;
+          img.data[i] = (x / w) * 200 + rnd() * 55;
+          img.data[i + 1] = (y / h) * 200 + rnd() * 55;
+          img.data[i + 2] = 120 + rnd() * 60;
+          img.data[i + 3] = 255;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+    }, 1024, 1024);
+    return { logo, photo };
+  });
+  const file = (name: string, b64: string) => ({ name, mimeType: 'image/png', buffer: Buffer.from(b64, 'base64') });
+  // the first-run tour covers the editor until it is skipped, and the side
+  // panel starts closed (as in the editor journey above)
+  const skipTour = page.getByRole('button', { name: 'Skip tour' });
+  await expect(skipTour).toBeVisible({ timeout: 10_000 });
+  await skipTour.click();
+  await expect(page.getByRole('dialog', { name: 'Editor tour' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Show the side panel' }).click();
+  // the Store tab's logo control: the browser traces the flat logo (vtracer,
+  // in its wasm) and uploads the SVG
+  await page.locator('.side-tab', { hasText: 'Store' }).click();
+  const logoUploaded = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/uploads' && r.request().method() === 'POST');
+  await page.locator('label:has-text("Upload logo") input[type=file]').setInputFiles(file('logo.png', drawn.logo));
+  const logoRes = await logoUploaded;
+  expect(logoRes.status()).toBe(201);
+  const logoUrl = (await logoRes.json()).url as string;
+  expect(logoUrl).toMatch(/^\/uploads\/.+\.svg$/);
+  // the Items tab's photo control: the photo is encoded as AVIF (in its wasm)
+  // and stored with the item
+  await page.locator('.side-tab', { hasText: 'Items' }).click();
+  await page.locator('button[title="Edit product"]').first().click();
+  const photoUploaded = page.waitForResponse((r) => new URL(r.url()).pathname === `/api/products/${created.product.id}/image` && r.request().method() === 'POST');
+  await page.locator("label:has-text('Upload') input[type=file]").setInputFiles(file('photo.png', drawn.photo));
+  const photoRes = await photoUploaded;
+  expect(photoRes.status()).toBe(200);
+  const photoUrl = (await photoRes.json()).url as string;
+  expect(photoUrl).toMatch(/^\/uploads\/.+\.avif$/);
+  // served back with their types — an SVG inert, nothing in it allowed to run
+  const logoGet = await page.request.get(at(logoUrl));
+  expect(logoGet.status()).toBe(200);
+  expect(logoGet.headers()['content-type']).toBe('image/svg+xml');
+  expect(logoGet.headers()['content-security-policy']).toBe("default-src 'none'; sandbox");
+  const photoGet = await page.request.get(at(photoUrl));
+  expect(photoGet.status()).toBe(200);
+  expect(photoGet.headers()['content-type']).toBe('image/avif');
+  // and both decode in the browser that uploaded them
+  for (const url of [logoUrl, photoUrl]) {
+    const width = await page.evaluate(async (u: string) => {
+      const img = new Image();
+      img.src = u;
+      await img.decode();
+      return img.naturalWidth;
+    }, url);
+    expect(width).toBeGreaterThan(0);
+  }
+});

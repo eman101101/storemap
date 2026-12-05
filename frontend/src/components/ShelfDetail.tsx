@@ -23,7 +23,6 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Modal } from './ui';
-import { appPoint, localRect } from '../lib/screenRotation';
 import type { MapElement, Product, ProductLocation, ShelfWindow } from '../types';
 import {
   compactFilledLayout, computeShelfLayout, fitFacingImage, photoTurn, shelfPlanogramView, worldToShelfLocal,
@@ -209,10 +208,10 @@ export function PlanogramSvg({
     // (capturing on the facing itself loses the pointer when facings re-sort
     // mid-drag — items stopped moving to the left across a neighbour)
     svgRef.current?.setPointerCapture?.(e.pointerId);
-    const pt = appPoint(e);
+    const pt = { x: e.clientX, y: e.clientY };
     dragBase.current = {
       u: s.u, level: s.level, px: pt.x, py: pt.y,
-      k: svgRef.current ? localRect(svgRef.current).width / svgW : 1,
+      k: svgRef.current ? svgRef.current.getBoundingClientRect().width / svgW : 1,
     };
     setDrag({ locationId: s.locationId, u: s.u, level: s.level, moved: false });
     onSelectFacing?.(s.locationId);
@@ -221,7 +220,7 @@ export function PlanogramSvg({
   const onPointerMove = (e: React.PointerEvent) => {
     const base = dragBase.current;
     if (!base || !drag) return;
-    const pt = appPoint(e);
+    const pt = { x: e.clientX, y: e.clientY };
     const du = (pt.x - base.px) / (widthPx * base.k);
     // screen-up = a higher row on the planogram (level 1 is the bottom board)
     const dLevel = Math.round((base.py - pt.y) / (levelH * base.k));

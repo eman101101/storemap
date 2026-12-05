@@ -16,7 +16,6 @@ import { snap, elementPoints, shelfAnchor, translateElement, type WorldPt } from
 import { productPhoto } from '../lib/productPhoto';
 import { aisleContents, aisleIcon, shelfContents, AISLE_REACH_M, SHELF_TOL_M } from '../lib/aisleInfo';
 import { shelfBoardZs, shelfItemSize, shelfSideOf, shelfRunLength } from '../lib/shelfLayout';
-import { appPoint, elPoint, localRect, ROTATE_EVENT } from '../lib/screenRotation';
 
 export interface Pin {
   location: { id: string; x: number; y: number; product_id: string; meta?: string };
@@ -411,17 +410,13 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
     const el = canvasRef.current;
     if (!el) return;
     const measure = () => {
-      const r = localRect(el);
+      const r = el.getBoundingClientRect();
       if (r.width && r.height) setSize({ w: r.width, h: r.height });
     };
     const ro = new ResizeObserver(measure);
     ro.observe(el);
-    window.addEventListener(ROTATE_EVENT, measure);
     measure();
-    return () => {
-      ro.disconnect();
-      window.removeEventListener(ROTATE_EVENT, measure);
-    };
+    return () => ro.disconnect();
   }, []);
 
   // A5: floor changes keep the shopper's angle and zoom — only re-aim the
@@ -683,7 +678,10 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
   /** Ray-pick the fixture under a screen pixel (nearest hit wins). */
   const fixtureAt = (px: number, py: number) => pickFixture(camRef.current, size.w, size.h, px, py, elements);
 
-  const screenPx = (e: { clientX: number; clientY: number }) => elPoint(canvasRef.current!, e);
+  const screenPx = (e: { clientX: number; clientY: number }) => {
+    const r = canvasRef.current!.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
 
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     try {
@@ -691,7 +689,7 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
     } catch {
       // synthetic/untracked pointer — capture is best-effort
     }
-    const pt = appPoint(e);
+    const pt = { x: e.clientX, y: e.clientY };
     // middle mouse: pan the camera target (preventDefault stops autoscroll via the matching mousedown guard)
     if (e.button === 1) {
       e.preventDefault();
@@ -759,7 +757,7 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const pt = appPoint(e);
+    const pt = { x: e.clientX, y: e.clientY };
     // middle-mouse pan runs regardless of pointer bookkeeping
     const mp = midPan.current;
     if (mp) {
@@ -778,7 +776,9 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
       if (pointers.current.size === 0 && !drag.current && !elDrag.current) {
         const canvas = canvasRef.current;
         if (canvas) {
-          const { x: px, y: py } = elPoint(canvas, e);
+          const r = canvas.getBoundingClientRect();
+          const px = e.clientX - r.left;
+          const py = e.clientY - r.top;
           let best: AisleHit | null = null;
           let bestD = 16;
           for (const hit of hitsRef.current.aisles) {

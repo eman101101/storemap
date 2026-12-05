@@ -22,7 +22,6 @@ import { BROWSE_ROWS, browseHits, mergePage, moreToSee, searchesOnServer } from 
 import { parseListParam, listUrl, linesToList, fuzzyMatch } from '../lib/shopList';
 import { formatStoreHours } from '../lib/storeHours';
 import { getViewPref, setViewPref, getEnginePref, setEnginePref, ENGINE_EVENT, isAutoEngineEvent, type EnginePref } from '../lib/prefs';
-import { localRect, ROTATE_EVENT } from '../lib/screenRotation';
 import { fitCamera, MODERN_THEME, DARK_THEME, DIST_MIN, DIST_MAX, type Camera3D } from '../lib/render3d';
 import { useAuth } from '../contexts';
 import { useTheme } from '../theme';
@@ -41,9 +40,6 @@ interface FloorRoute {
   distanceM: number;
 }
 
-/** How often, and for how long, the store view asks again while the API says the store is being updated. */
-const UPDATING_RETRY_MS = 3000;
-const UPDATING_RETRIES = 30;
 /** What the list says when a page of a store's items could not be loaded — what is loaded stays. */
 const MORE_FAILED = "Couldn't load more products — check your connection and try again.";
 
@@ -97,9 +93,6 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   const [params] = useSearchParams();
   const [data, setData] = useState<PublicStorePayload | null>(preview?.payload ?? null);
   const [error, setError] = useState('');
-  // the store is being laid out again (a new layout has just shipped): its
-  // map is asked for again until it is whole, and the shopper is told so
-  const [updating, setUpdating] = useState(false);
   const [q, setQ] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   // A store too big for its map lists the items it has loaded while nothing
@@ -150,7 +143,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   // the store opens in 3D unless this device chose 2D (Account → Settings)
   const [view3d, setView3d] = useState(() => getViewPref() === '3d');
   const [route, setRoute] = useState<FloorRoute | null>(null);
-  // multi-stop trip (IMPROVEMENTS A1): ordered stops + routed legs
+  // multi-stop trip: ordered stops + routed legs
   const [trip, setTrip] = useState<{ product: Product; loc: ProductLocation }[]>([]);
   // a section picked in the search — an aisle, a department, an area, a shelf group: its shelves light
   // up on the map, the walk is drawn to it and its shelf groups are listed in a card
@@ -383,35 +376,20 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
     }
     if (!slug) return;
     let live = true;
-    let timer = 0;
-    setUpdating(false);
-    const load = (again: number): void => {
-      api.publicStore(slug)
-        .then((d) => {
-          if (!live) return;
-          setUpdating(false);
-          setData(d);
-          setElements(d.elements.map(parseElement));
-          setActiveFloorId(d.floors[0]?.id ?? '');
-          setShown(BROWSE_ROWS); // a map lists its items from the top
-        })
-        .catch((e: unknown) => {
-          if (!live) return;
-          // "try again": the store's layout is being replaced behind the API,
-          // which holds off rather than serve it half-done. Not an error to
-          // show, nor one to give up on at once — asked again until it is whole.
-          if (e instanceof ApiError && e.status === 503 && again > 0) {
-            setUpdating(true);
-            timer = window.setTimeout(() => load(again - 1), UPDATING_RETRY_MS);
-            return;
-          }
-          setError((e instanceof Error && e.message) || 'Store not found');
-        });
-    };
-    load(UPDATING_RETRIES);
+    api.publicStore(slug)
+      .then((d) => {
+        if (!live) return;
+        setData(d);
+        setElements(d.elements.map(parseElement));
+        setActiveFloorId(d.floors[0]?.id ?? '');
+        setShown(BROWSE_ROWS); // a map lists its items from the top
+      })
+      .catch((e: unknown) => {
+        if (!live) return;
+        setError((e instanceof Error && e.message) || 'Store not found');
+      });
     return () => {
       live = false;
-      window.clearTimeout(timer);
     };
   }, [slug, previewPayload]);
 
@@ -446,21 +424,17 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
     const bar = topBarRef.current;
     if (!map || !bar) return;
     const measure = () => {
-      const m = localRect(map);
+      const m = map.getBoundingClientRect();
       if (!m.width || !m.height) return;
-      const top = Math.ceil(localRect(bar).bottom - m.top);
+      const top = Math.ceil(bar.getBoundingClientRect().bottom - m.top);
       map.style.setProperty('--viewer-top', `${top}px`);
       setChrome((c) => (c && c.w === m.width && c.h === m.height && c.top === top ? c : { w: m.width, h: m.height, top }));
     };
     const ro = new ResizeObserver(measure);
     ro.observe(map);
     ro.observe(bar);
-    window.addEventListener(ROTATE_EVENT, measure);
     measure();
-    return () => {
-      ro.disconnect();
-      window.removeEventListener(ROTATE_EVENT, measure);
-    };
+    return () => ro.disconnect();
   }, [mapMounted]);
   /** Canvas width ÷ height — what the 3D camera is fitted to. */
   const aspect = chrome ? chrome.w / chrome.h : undefined;
@@ -717,7 +691,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
     const camTarget = view3d && cam3d ? { x: cam3d.tx, y: cam3d.ty } : null;
     if (camTarget) return camTarget;
     const mapEl = document.querySelector('.viewer-map');
-    const mrect = mapEl ? localRect(mapEl) : undefined;
+    const mrect = mapEl ? mapEl.getBoundingClientRect() : undefined;
     return mrect && viewport.scale
       ? { x: (mrect.width / 2 - viewport.tx) / viewport.scale, y: (mrect.height / 2 - viewport.ty) / viewport.scale }
       : null;
@@ -993,7 +967,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   if (!data || !floor) {
     return (
       <main className="viewer-loading" role="status">
-        <p className="muted">{updating ? 'This store is being updated — its map is a moment away…' : 'Loading map…'}</p>
+        <p className="muted">Loading map…</p>
       </main>
     );
   }

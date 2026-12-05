@@ -559,7 +559,7 @@ export function ProductModal({
                 🖼 Upload
                 <input
                   type="file"
-                  accept="image/png,image/jpeg,image/webp"
+                  accept="image/png,image/jpeg,image/webp,image/svg+xml"
                   hidden
                   onChange={(e) => { pickImage(e.target.files?.[0]); e.target.value = ''; }}
                 />

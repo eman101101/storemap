@@ -6,6 +6,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { startApi, makeStore, addMember, noNetwork, fakeBucket, JSONH, type Api, type Caller } from './helpers/api';
+import { AVIF, JPEG, LINE_ART, LINE_ART_BYTES, NOT_LINE_ART_BYTES, REFUSED } from './helpers/images';
 
 let api: Api;
 let owner: Caller;
@@ -244,5 +245,46 @@ describe('uploads', () => {
     const { url } = (await stored.json()) as { url: string };
     expect(url).toMatch(/^\/uploads\/[0-9a-f-]+\.png$/);
     expect(media.put).toEqual([`uploads/${url.split('/').pop()}`]);
+  });
+
+  it('takes an AVIF and SVG line art as images of their own, and serves each back as itself', async () => {
+    const media = fakeBucket();
+    (api.env as { MEDIA: unknown }).MEDIA = media.bucket;
+    const { store } = await makeStore(owner);
+    /** An upload's answer: the stored url, or the reason it was refused. */
+    type Answer = { status: number; body: { url: string; error?: string } };
+    const upload = async (bytes: Uint8Array, type: string): Promise<Answer> => {
+      const res = await owner.fetch(`/api/uploads?store=${store.id}`, { method: 'POST', headers: { 'content-type': type }, body: bytes as unknown as BodyInit });
+      return { status: res.status, body: (await res.json()) as Answer['body'] };
+    };
+
+    const avif = await upload(AVIF, 'image/avif');
+    expect(avif.status).toBe(201);
+    expect(avif.body.url).toMatch(/^\/uploads\/[0-9a-f-]+\.avif$/);
+    const avifBack = await api.anon.fetch(avif.body.url);
+    expect(avifBack.status).toBe(200);
+    expect(avifBack.headers.get('content-type')).toBe('image/avif');
+    expect(avifBack.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
+    expect(new Uint8Array(await avifBack.arrayBuffer())).toEqual(AVIF);
+
+    const art = await upload(LINE_ART_BYTES, 'image/svg+xml');
+    expect(art.status).toBe(201);
+    expect(art.body.url).toMatch(/^\/uploads\/[0-9a-f-]+\.svg$/);
+    const artBack = await api.anon.fetch(art.body.url);
+    expect(artBack.status).toBe(200);
+    expect(artBack.headers.get('content-type')).toBe('image/svg+xml');
+    // an SVG is served inert, on top of the gate: it may run nowhere, not even as a document of its own
+    expect(artBack.headers.get('content-security-policy')).toBe("default-src 'none'; sandbox");
+    expect(artBack.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(await artBack.text()).toBe(LINE_ART);
+
+    // a JPEG is an image, but not the AVIF it was declared to be
+    expect(await upload(JPEG, 'image/avif')).toEqual({ status: 400, body: { error: REFUSED.mismatch } });
+    // an SVG that is not line art is refused for what it holds, with a reason of its own
+    expect(await upload(NOT_LINE_ART_BYTES, 'image/svg+xml')).toEqual({ status: 400, body: { error: REFUSED.svg } });
+    expect(await upload(NOT_LINE_ART_BYTES, 'image/png')).toEqual({ status: 400, body: { error: REFUSED.mismatch } });
+    expect(await upload(AVIF, 'image/heic')).toEqual({ status: 400, body: { error: REFUSED.types } });
+    // only the two were kept
+    expect(media.put.map((key) => key.slice(key.lastIndexOf('.')))).toEqual(['.avif', '.svg']);
   });
 });

@@ -1,7 +1,7 @@
 /** Upload route — raw image bytes to R2 (port of uploads.js). */
 import { Hono } from 'hono';
 import type { AuthedEnv } from '../config';
-import { saveImage } from '../storage';
+import { saveImage, isAvif, isSvgLineArt } from '../storage';
 import { json, badRequest, rateLimit } from '../http';
 import { requireAuth } from '../session';
 import { ownedStore, catalogCap } from '../ownership';
@@ -16,9 +16,14 @@ const ALLOWED: Record<string, { ext: string; magic: (b: Uint8Array) => boolean }
     magic: (b) =>
       b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50,
   },
+  // the browser converts uploads to these two; their checks are the gate's own (detectImage in storage.ts)
+  'image/avif': { ext: '.avif', magic: isAvif },
+  'image/svg+xml': { ext: '.svg', magic: isSvgLineArt },
 };
 
 const limiter = rateLimit({ binding: 'RL_STRICT', windowMs: 60_000, max: 20 });
+
+const SVG_NOT_LINE_ART = 'This SVG is not accepted: it may contain only simple paths (no scripts, links, styles or embedded images)';
 
 app.post('/', requireAuth, limiter, async (c) => {
   const env = c.env;
@@ -44,10 +49,11 @@ app.post('/', requireAuth, limiter, async (c) => {
   await ownedStore(c, env, storeId, catalogCap); // the catalogue's media: everyone but Layout
 
   const spec = ALLOWED[type];
-  if (!spec) return badRequest(c, 'Only PNG, JPEG or WebP images are accepted');
+  if (!spec) return badRequest(c, 'Only PNG, JPEG, WebP, AVIF or SVG line-art images are accepted');
   if (!buf || !buf.length) return badRequest(c, 'Empty upload');
   if (buf.length > cfg.maxUploadBytes) return badRequest(c, 'Image exceeds 10 MB limit');
-  if (!spec.magic(buf)) return badRequest(c, 'File content does not match its image type');
+  // an SVG is refused for what it holds as much as for what it claims to be, so it gets its own reason
+  if (!spec.magic(buf)) return badRequest(c, type === 'image/svg+xml' ? SVG_NOT_LINE_ART : 'File content does not match its image type');
 
   try {
     const { url } = await saveImage(env, buf, spec.ext);

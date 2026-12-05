@@ -77,7 +77,7 @@ describe('bootstrap — once per isolate', () => {
     const lifeline = (pending: Promise<unknown>) => handed.push(pending);
 
     // a page's worth of requests lands on a cold isolate together
-    const requests = Array.from({ length: 25 }, () => bootstrap(env, false, lifeline));
+    const requests = Array.from({ length: 25 }, () => bootstrap(env, lifeline));
     release();
     const secrets = await Promise.all(requests);
 
@@ -88,7 +88,7 @@ describe('bootstrap — once per isolate', () => {
     expect(await handed[0]).toBe(secrets[0]);
     // done means done: a later request reads the secret and asks the database nothing
     const asked = statements.length;
-    expect(await bootstrap(env, false, lifeline)).toBe(secrets[0]);
+    expect(await bootstrap(env, lifeline)).toBe(secrets[0]);
     expect(statements).toHaveLength(asked);
     expect(handed).toHaveLength(1);
   });
@@ -100,7 +100,7 @@ describe('bootstrap — once per isolate', () => {
       if (sql.startsWith('CREATE TABLE IF NOT EXISTS migrations')) throw new Error('D1 is down');
     });
     // the request still sees the failure…
-    await expect(bootstrap(broken.env, false, (p) => handed.push(p))).rejects.toThrow('D1 is down');
+    await expect(bootstrap(broken.env, (p) => handed.push(p))).rejects.toThrow('D1 is down');
     // …but waitUntil() must not be handed a rejection (it logs one as uncaught)
     await expect(handed[0]).resolves.toBeUndefined();
   });
@@ -112,12 +112,12 @@ describe('bootstrap — when a run cannot be waited on', () => {
     const { bootstrap } = await coldIsolate();
     // the first request's bootstrap never gets another step: its request is gone
     const abandoned = stubEnv(() => new Promise<void>(() => {}));
-    void bootstrap(abandoned.env, false).catch(() => {});
+    void bootstrap(abandoned.env).catch(() => {});
     await vi.advanceTimersByTimeAsync(0);
 
     // the next request must not be stuck with it
     const mine = stubEnv();
-    const waiting = bootstrap(mine.env, false);
+    const waiting = bootstrap(mine.env);
     await vi.advanceTimersByTimeAsync(10_000);
     const secret = await waiting;
     expect(typeof secret).toBe('string');
@@ -127,7 +127,7 @@ describe('bootstrap — when a run cannot be waited on', () => {
 
     // and the isolate is healthy again
     const later = stubEnv();
-    expect(await bootstrap(later.env, false)).toBe(secret);
+    expect(await bootstrap(later.env)).toBe(secret);
     expect(later.statements).toHaveLength(0);
   });
 
@@ -138,8 +138,8 @@ describe('bootstrap — when a run cannot be waited on', () => {
     const gate = new Promise<void>((resolve) => (release = resolve));
     // a slow but living run, and a request waiting on it
     const slow = stubEnv(() => gate);
-    const owner = bootstrap(slow.env, false);
-    const waiter = bootstrap(stubEnv().env, false);
+    const owner = bootstrap(slow.env);
+    const waiter = bootstrap(stubEnv().env);
     await vi.advanceTimersByTimeAsync(9_999);
     release();
     expect(await owner).toBe(await waiter);
@@ -156,15 +156,15 @@ describe('bootstrap — when a run cannot be waited on', () => {
         throw new Error('D1 hiccup');
       }
     });
-    const first = bootstrap(flaky.env, false).catch((err: Error) => err.message);
-    const waiting = bootstrap(flaky.env, false); // arrives while the first is in flight
+    const first = bootstrap(flaky.env).catch((err: Error) => err.message);
+    const waiting = bootstrap(flaky.env); // arrives while the first is in flight
 
     expect(await first).toBe('D1 hiccup');
     // the waiter does not inherit the failure: it runs a bootstrap of its own
     const secret = await waiting;
     expect(typeof secret).toBe('string');
     expect(bootstraps(flaky.statements)).toBe(2);
-    expect(await bootstrap(flaky.env, false)).toBe(secret);
+    expect(await bootstrap(flaky.env)).toBe(secret);
   });
 });
 
@@ -172,12 +172,12 @@ describe('migrate', () => {
   it('leaves a recorded migration alone', async () => {
     const { bootstrap } = await coldIsolate();
     const fresh = stubEnv();
-    await bootstrap(fresh.env, false);
+    await bootstrap(fresh.env);
     expect(fresh.statements.some((s) => s.includes('CREATE TABLE IF NOT EXISTS users ('))).toBe(true);
 
     const { bootstrap: again } = await coldIsolate();
     const applied = stubEnv(undefined, { applied: ['001_initial_schema'] });
-    await again(applied.env, false);
+    await again(applied.env);
     expect(applied.statements.some((s) => s.includes('CREATE TABLE IF NOT EXISTS users ('))).toBe(false);
     // …while everything after it still runs (015 creates the photo table)
     expect(applied.statements.some((s) => s.includes('CREATE TABLE IF NOT EXISTS media ('))).toBe(true);

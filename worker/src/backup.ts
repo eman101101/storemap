@@ -67,9 +67,17 @@ export const KEEP_BACKUPS = 14;
 const PREFIX = 'backups/';
 const KEY_STAMP = /^storemap-(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)\.sql\.gz$/;
 
-/** Tables whose rows are not the dump's to carry: reloaded from the repo. */
+/**
+ * Tables whose rows are not the dump's to carry. The example stores' product
+ * photos (`media`, served by src/media.ts) are a static set: loaded into the
+ * database once, and never written through the app. The photo files are not in
+ * this repository — their one offline copy is a local folder named `grocerymapsdemo` on the owner's machine,
+ * with the loader that writes them (load-demo-photos.mjs) — so every dump
+ * leaves the table out, and restoring them means running that loader against
+ * the restored database.
+ */
 const NOT_DUMPED: Record<string, string> = {
-  media: 'the demo product photos, reloaded from the repo with `npm run photos`',
+  media: "the example stores' product photos, a static set that is not in the dump; their one offline copy is a local folder named grocerymapsdemo, with the loader that writes them (load-demo-photos.mjs)",
 };
 
 /**

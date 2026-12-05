@@ -8,15 +8,17 @@ import App from './App';
 import 'allo-font';
 import '@fontsource-variable/inter';
 import './styles.css';
-import { initScreenRotation } from './lib/screenRotation';
 import { installGlobalReporter } from './lib/reporter';
 
 // Errors nobody catches are reported to the tracker when a DSN is configured
 // (lib/reporter.ts); before anything runs, so a fault at start-up is heard of.
 installGlobalReporter();
-initScreenRotation();
+// a preference earlier builds saved; nothing reads it now, so it is not left behind
+try {
+  localStorage.removeItem('storemap.rotate');
+} catch { /* private mode */ }
 
-// PWA (INFRASTRUCTURE §11.1): offline shell + cached map payloads
+// PWA: offline shell + cached map payloads
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js').catch(() => { /* offline features degrade quietly */ });

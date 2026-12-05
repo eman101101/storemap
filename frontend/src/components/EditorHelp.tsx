@@ -8,7 +8,6 @@
  */
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { Modal } from './ui';
-import { appViewport, localRect } from '../lib/screenRotation';
 
 export interface TourStep {
   /** CSS selector of the element to spotlight — missing targets centre the card */
@@ -49,7 +48,7 @@ export function EditorTour({ steps, onClose }: { steps: TourStep[]; onClose: () 
     const look = () => {
       const el = step.selector ? document.querySelector(step.selector) : null;
       if (el) {
-        const r = localRect(el);
+        const r = el.getBoundingClientRect();
         if (r.width > 0 && r.height > 0) {
           setRect({ left: r.left, top: r.top, width: r.width, height: r.height });
           return;
@@ -107,7 +106,11 @@ export function EditorTour({ steps, onClose }: { steps: TourStep[]; onClose: () 
   // else clamped into the viewport
   const pop: React.CSSProperties = (() => {
     if (!rect) return { left: '50%', top: '38%', transform: 'translate(-50%, -50%)' };
-    const vp = appViewport();
+    // clientWidth/Height: the viewport without its scrollbars
+    const vp = {
+      width: document.documentElement.clientWidth || window.innerWidth,
+      height: document.documentElement.clientHeight || window.innerHeight,
+    };
     const below = rect.top + rect.height + POPOVER_MARGIN;
     const above = rect.top - POPOVER_MARGIN;
     const left = Math.min(
