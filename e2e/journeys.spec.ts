@@ -350,10 +350,28 @@ test('editor: opens, outline lists elements, history snapshots', async ({ page }
     await page.mouse.move(x0 + 130, midY + 10, { steps: 4 });
     await page.mouse.up();
   }
-  // the shelf tool auto-selects its row (Map tab shows the element panel) —
-  // click empty canvas to deselect and bring the outline back (Escape only
-  // cancels product placement). Aim between the shelves, right of everything.
-  await page.mouse.click(box.x + box.width * 0.8, box.y + box.height * 0.33);
+  // empty floor, read off the two shelf labels rather than as a fraction of
+  // the canvas: the canvas letterboxes the floor differently from one
+  // machine's fonts to the next (CI's among them), so a fraction that is open
+  // floor on one is a shelf on another. The aisle between the shelves is 7 m
+  // deep, so its middle is clear of both; `below` is one aisle-gap under the
+  // lower shelf, clear of the entrance too.
+  const emptyFloor = async () => {
+    const one = await shelfAt('Aisle 1');
+    const two = await shelfAt('Aisle 2');
+    const y1 = one.y + one.height / 2;
+    const y2 = two.y + two.height / 2;
+    const x = two.x + two.width / 2;
+    return { mid: { x, y: (y1 + y2) / 2 }, below: { x, y: y2 + (y2 - y1) / 2 } };
+  };
+  // back to the Select tool, then click empty floor to deselect and bring
+  // the outline back (Escape only cancels product placement). Drawing leaves
+  // the shelf tool active, and a click on the canvas with it draws a
+  // default-size shelf — so the order matters. `below`: clear of the shelf
+  // just drawn (which sits across the middle of the aisle) and of the entrance
+  await page.getByRole('button', { name: 'Select', exact: true }).click();
+  const below = (await emptyFloor()).below;
+  await page.mouse.click(below.x, below.y);
   await expandOutline();
   await expect(page.locator('.outline-row')).toHaveCount(5, { timeout: 10_000 });
   await expect(page.locator('.save-state')).toContainText('Saved', { timeout: 10_000 });
@@ -374,9 +392,13 @@ test('editor: opens, outline lists elements, history snapshots', async ({ page }
   // the tool rail keeps "Add item group" across all store kinds
   await page.getByRole('button', { name: /Add item group/ }).click();
   await page.getByRole('button', { name: '📍 Single' }).click();
-  // mid-map empty space: clear of the shelves, the left tool rail and the
-  // open side-panel drawer that overlays the right edge
-  await page.mouse.click(box.x + box.width * 0.45, box.y + box.height * 0.28);
+  // empty floor in the middle of the aisle between the shelves (see
+  // emptyFloor; read again, as the view may have moved since the shelf was
+  // drawn). A fixed fraction of the canvas once landed ON a shelf here, on
+  // CI's fonts — and the new item joined that shelf's group as a planogram-
+  // only facing instead of standing on the floor as a free pin.
+  const mid = (await emptyFloor()).mid;
+  await page.mouse.click(mid.x, mid.y);
   const form = page.getByRole('dialog', { name: 'Add product' });
   await expect(form).toBeVisible();
   await form.getByLabel('Name').fill('Map Made Cola');
