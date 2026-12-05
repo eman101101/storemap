@@ -1,10 +1,8 @@
-# StoreMap 🛒🗺️
+# item.place
 
 **An in-store product mapping web app.** Shoppers search a product and see exactly where
-it is on an interactive, top-down 2D map of the store — on any device, with no app to
-install. Store owners draw and edit their maps with a built-in browser editor and sign in
-with **Hanko** (passkeys, email passcodes, or social sign-in).
-
+it is. Store owners draw and edit their maps with a built-in browser editor and sign in
+with **Hanko**
 ```
 ┌────────────────────────────────────────────────────────────────┐
 │  Shopper (any device)            Store owner                   │
@@ -13,7 +11,7 @@ with **Hanko** (passkeys, email passcodes, or social sign-in).
 └───────────────┬──────────────────────────┬─────────────────────┘
                 │        one origin        │
         ┌───────▼──────────────────────────▼───────┐
-        │  Cloudflare Worker (Hono) — one engine   │
+        │  Cloudflare Worker (Hono).               │
         │  · Hanko sign-in (RS256 JWT, verified)   │
         │  · REST API  · Photo plan (Stripe)       │
         │  · D1 (SQLite)  · R2 media  · static SPA │
