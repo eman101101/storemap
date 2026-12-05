@@ -115,7 +115,7 @@ once.
 | `slugify(text)` | lowercase, NFKD, non-letter/number runs to `-`, trimmed, ≤ 48 chars, fallback `store` |
 | `rateLimit({windowMs, max})` | Hono middleware: a fixed-window limiter per client IP (`cf-connecting-ip`, then `x-forwarded-for`), held in a Map **per isolate** — best-effort burst control, not a global quota. 429 + `Retry-After`. Each route that is open to anyone or expensive sets its own: the v1 API (300 a minute), sign-in (60), the Photo plan (20), product images (30), the public search and the search beacon (120 each), reports (20), geocoding (30), uploads (20) |
 
-There is no `cookies.ts` any more: `getCookie`, `setCookie` and `deleteCookie`
+There is no cookies.ts any more: `getCookie`, `setCookie` and `deleteCookie`
 from `hono/cookie` do it, with the same attributes the hand-rolled helpers set
 (`Path=/; SameSite=Lax; HttpOnly; Secure`).
 

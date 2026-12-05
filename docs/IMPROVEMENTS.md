@@ -39,6 +39,7 @@ are at the end: [Status](#status-december-2026) ·
 | B8 | **Bulk product import UX.** CSV import lives under Stock → integrations; owners expect it under Products. Move/duplicate the dropzone there with column preview + row-error report. | H | S |
 | B9 | **Pin many products at once.** A pin-mode where the Products tab shows checkboxes → click shelf positions in sequence. | H | M |
 | B10 | **History diff view.** Show a diff (added/removed/moved elements between the selected snapshot and now) before confirming a restore. | M | M |
+| B11 | **The side panel's handle covers a dialog on narrow windows.** At about 1024 px wide and under (a tablet in landscape), the drawer's `close »` handle paints above the Restore button of the History tab's "Restore this snapshot?" dialog, so part of that button cannot be clicked. Found by running the editor's end-to-end journey at 1024×600. | M | S |
 
 ## C. Discovery, landing & SEO
 
