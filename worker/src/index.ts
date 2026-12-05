@@ -25,7 +25,7 @@ import { connectedStoreIds, syncStore } from './shopify';
 import { run } from './db';
 import memberRoutes from './routes/members';
 import { sitemap, robots, serveSpa } from './seo';
-import { BACKUP_EVERY_MS, newestBackup, writeBackup } from './backup';
+import { BACKUP_EVERY_MS, backupStatus, newestBackup, writeBackup } from './backup';
 
 const app = new Hono<AppEnv>();
 // An error that escapes a handler answers in JSON, like every deliberate
@@ -85,8 +85,14 @@ app.use('/api/*', csrfGuard);
 
 app.use('/api/*', attachUser);
 
-app.get('/api/health', (c) => {
-  return json(c, 200, { ok: true, service: 'storemap', runtime: 'cloudflare-workers', time: new Date().toISOString() });
+app.get('/api/health', async (c) => {
+  // the newest backup, so an operator can see from outside that they run:
+  // one listing of the bucket a call; a bucket that cannot be asked says nothing
+  const backup = await backupStatus(c.env).catch(() => undefined);
+  return json(c, 200, {
+    ok: true, service: 'storemap', runtime: 'cloudflare-workers', time: new Date().toISOString(),
+    ...(backup !== undefined && { backup }),
+  });
 });
 
 app.route('/api/auth', authRoutes);

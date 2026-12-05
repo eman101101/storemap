@@ -149,6 +149,12 @@ describe('a backup, end to end', () => {
     expect(newest.takenAt.toISOString()).toBe(manifest.takenAt);
   }, 60_000);
 
+  it('is on /api/health: the newest one, how old it is, and how many are kept', async () => {
+    const { backup } = await live.json('/api/health');
+    expect(backup).toMatchObject({ newest: key, kept: 14 });
+    expect(backup.age_hours).toBeLessThan(1);
+  });
+
   it('is a SQLite script of the whole database, no statement past D1’s 100,000 bytes', async () => {
     expect(sql.startsWith('-- StoreMap database backup, taken ')).toBe(true);
     expect(sql.trimEnd().split('\n').at(-1)).toBe(`-- storemap-backup ${JSON.stringify(manifest)}`);

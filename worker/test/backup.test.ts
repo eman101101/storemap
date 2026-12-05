@@ -20,7 +20,7 @@ import { migrate, splitStatements } from '../src/migrate';
 import { sqliteEnv, insertUser } from './helpers/d1';
 import {
   applyDump, dumpChunks, exportDatabase, planBackup, verifyRestore,
-  gzip, writeBackup, newestBackup, pruneBackups, KEEP_BACKUPS,
+  gzip, writeBackup, newestBackup, backupStatus, pruneBackups, KEEP_BACKUPS,
   type BackupManifest, type DumpLimits,
 } from '../src/backup';
 import worker from '../src/index';
@@ -444,6 +444,21 @@ describe('newestBackup', () => {
     expect(newest.key).toBe('backups/storemap-2026-12-03T08:00:00.000Z.sql.gz');
     expect(newest.takenAt.toISOString()).toBe('2026-12-03T08:00:00.000Z');
     expect(newest.uploaded).toEqual(new Date('2026-12-05T08:00:00.000Z'));
+  });
+});
+
+describe('backupStatus', () => {
+  it('names the newest backup, its age and how many are kept — and is null with none', async () => {
+    const { source, r2 } = await withBucket();
+    expect(await backupStatus(source.env)).toBeNull();
+    await r2.bucket.put('backups/notes.txt', 'not a backup');
+    await r2.bucket.put(`backups/storemap-${new Date(Date.now() - 5 * 60 * 60 * 1000).toISOString()}.sql.gz`, 'five hours old');
+    await r2.bucket.put(`backups/storemap-${new Date(Date.now() - 29 * 60 * 60 * 1000).toISOString()}.sql.gz`, 'older');
+    const status = (await backupStatus(source.env))!;
+    expect(status.newest).toMatch(/^backups\/storemap-.*\.sql\.gz$/);
+    expect(status.kept).toBe(2);
+    expect(status.age_hours).toBeGreaterThan(4.9);
+    expect(status.age_hours).toBeLessThan(5.1);
   });
 });
 

@@ -895,6 +895,24 @@ export async function newestBackup(env: Env): Promise<Stored | null> {
   return all.at(-1) ?? null;
 }
 
+/**
+ * What /api/health says of the backups — the newest one, how old it is and
+ * how many are kept — so an operator can see from outside that they run.
+ * Null when the bucket holds none.
+ */
+export async function backupStatus(env: Env): Promise<{ newest: string; taken_at: string; age_hours: number; kept: number } | null> {
+  const all = await listBackups(env);
+  const newest = all.at(-1);
+  if (!newest) return null;
+  const ageHours = (Date.now() - newest.takenAt.getTime()) / 3_600_000;
+  return {
+    newest: newest.key,
+    taken_at: newest.takenAt.toISOString(),
+    age_hours: Math.round(ageHours * 10) / 10,
+    kept: all.length,
+  };
+}
+
 /** Keep the newest `keep` backups; delete the rest. Returns what was deleted. */
 export async function pruneBackups(env: Env, keep = KEEP_BACKUPS): Promise<string[]> {
   const excess = (await listBackups(env)).slice(0, -keep).map((b) => b.key);
