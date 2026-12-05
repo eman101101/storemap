@@ -1,8 +1,9 @@
 /** Component tests: shelf detail modal, CSV-free unit paths of the types module. */
 import { useState } from 'react';
-import { describe, it, expect } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import ShelfDetail from './ShelfDetail';
+import { LoadedImage } from '../test/loadedImage';
 import { parseElement, elementToRow, isRect, isPoint, isPoly } from '../types';
 import type { MapElementRow, Product, ProductLocation, ShelfWindow, ShelfWindowSlot } from '../types';
 
@@ -259,7 +260,7 @@ describe('ShelfDetail', () => {
 
   it('a densely stocked shelf is drawn longer, not squashed (80 items on a 2 m planogram)', () => {
     const { container } = stocked(80);
-    const [x, y, w, h] = viewBoxOf(container);
+    const [, , w, h] = viewBoxOf(container);
     // 4 rows of 20: each facing keeps a readable width in the drawing itself
     expect(w).toBeGreaterThanOrEqual(20 * 56);
     // rows keep their fixed height — the drawing is wide, not a tall sliver
@@ -290,7 +291,7 @@ describe('ShelfDetail', () => {
 
   it('three facings on a short shelf still get the readable tile width', () => {
     const { container } = stocked(3);
-    const [x, y, w] = viewBoxOf(container);
+    const [, , w] = viewBoxOf(container);
     // one row of three on 2 m: 46 px/m would give 30 px tiles, so the scale
     // rises to fit three 56 px tiles
     expect(w).toBe(3 * 56 + 20);
@@ -405,7 +406,37 @@ describe('ShelfDetail', () => {
     fireEvent.click(screen.getByRole('button', { name: '⟳ Rotate 180°' }));
     expect(edits).toEqual([['l1', 180], ['l1', 270]]);
   });
+
+  it('a turned photo is clipped to its upright frame — the clip itself is never turned (it cut off top and bottom)', async () => {
+    vi.stubGlobal('Image', LoadedImage); // every photo 400×200
+    const shelf = parseElement(row);
+    const turned = { ...product('p1', 'Oat Milk'), image_url: '/media/turned-oat.jpg' };
+    const { container } = render(
+      <ShelfDetail
+        shelf={shelf}
+        pins={[{ location: pin('l1', 'p1', 1, 0.5, '{"imgRot":90}'), product: turned }]}
+        onClose={() => {}}
+      />
+    );
+    // the photo's size is read: a sized photo is drawn exact (no "meet")
+    await waitFor(() => expect(container.querySelector('image')?.getAttribute('preserveAspectRatio')).toBe('none'));
+    const image = container.querySelector('image')!;
+    expect(image.getAttribute('transform')).toMatch(/^rotate\(90 /);
+    // the turn is the image's own; the clip belongs to a wrapper that does not turn
+    expect(image.hasAttribute('clip-path')).toBe(false);
+    const wrapper = image.parentElement!;
+    expect(wrapper.getAttribute('clip-path')).toMatch(/^url\(#.+\)$/);
+    const clipId = wrapper.getAttribute('clip-path')!.slice(5, -1);
+    const cut = container.getElementsByTagName('clipPath')[0]!.querySelector('rect')!;
+    expect(cut.parentElement!.id).toBe(clipId);
+    // …and the clip is exactly the frame the turned photo stands in: tall, as the photo is upright now
+    const frame = container.querySelector('rect[stroke-width="1.6"]')!;
+    for (const attr of ['x', 'y', 'width', 'height']) expect(cut.getAttribute(attr)).toBe(frame.getAttribute(attr));
+    expect(Number(frame.getAttribute('height'))).toBeGreaterThan(Number(frame.getAttribute('width')));
+  });
 });
+
+afterEach(() => vi.unstubAllGlobals());
 
 describe('ShelfDetail: a window on a long shelf (a store with a loaded catalogue)', () => {
   // three boards; the server sends a stretch of the shelf, not the whole of it

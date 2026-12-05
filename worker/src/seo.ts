@@ -4,11 +4,11 @@
  * The SPA HTML comes from the ASSETS binding.
  */
 import type { Context } from 'hono';
-import type { Env } from './config';
+import type { AppEnv } from './config';
 import { all, first, count } from './db';
 
-export async function sitemap(c: Context): Promise<Response> {
-  const env = c.env as Env;
+export async function sitemap(c: Context<AppEnv>): Promise<Response> {
+  const env = c.env;
   const cfg = c.get('config');
   const rows = await all(env, 'SELECT slug, updated_at FROM stores WHERE is_public = 1');
   const urls = rows
@@ -23,14 +23,14 @@ export async function sitemap(c: Context): Promise<Response> {
   );
 }
 
-export function robots(c: Context): Response {
+export function robots(c: Context<AppEnv>): Response {
   const cfg = c.get('config');
   return new Response(`User-agent: *\nAllow: /\nSitemap: ${cfg.publicBaseUrl}/sitemap.xml\n`, {
     headers: { 'Content-Type': 'text/plain' },
   });
 }
 
-async function assetIndex(c: Context): Promise<string | null> {
+async function assetIndex(c: Context<AppEnv>): Promise<string | null> {
   const res = await c.env.ASSETS.fetch(new Request(new URL('/index.html', c.req.url).toString()));
   if (!res.ok) return null;
   return await res.text();
@@ -41,8 +41,8 @@ async function assetIndex(c: Context): Promise<string | null> {
  * shared links preview the store name/logo instead of the generic SPA tag.
  * All other GETs fall through to the plain SPA index.
  */
-export async function serveSpa(c: Context): Promise<Response> {
-  const env = c.env as Env;
+export async function serveSpa(c: Context<AppEnv>): Promise<Response> {
+  const env = c.env;
   const cfg = c.get('config');
   const path = new URL(c.req.url).pathname;
   const html = await assetIndex(c);

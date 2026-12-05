@@ -11,7 +11,7 @@
  * rest (Restrooms, Checkouts…) are places in the store.
  */
 import type { MapElement, RectGeom } from '../types';
-import { groupDisplayName } from '../types';
+import { groupDisplayName, metaOf, type RectElement, isShelfRect } from '../types';
 import type { MapPin } from '../components/MapCanvas';
 import { shelfDepartments } from './departments';
 import { bboxOf, distToPolyline, elementContains, polyPoints, rectCorners, type WorldPt } from './geometry';
@@ -51,16 +51,12 @@ const unique = (list: (string | null | undefined)[]) => [...new Set(list.filter(
 
 /** The department a zone records in its meta, where that is not its own name. */
 function zoneDepartment(z: MapElement): string {
-  try {
-    const d = JSON.parse(z.meta || '{}').department;
-    return typeof d === 'string' ? d.trim() : '';
-  } catch {
-    return '';
-  }
+  const d = metaOf(z).department;
+  return typeof d === 'string' ? d.trim() : '';
 }
 
-const centerOf = (el: MapElement): WorldPt => {
-  const r = el.geom as RectGeom;
+const centerOf = (el: RectElement): WorldPt => {
+  const r = el.geom;
   return { x: r.x + r.w / 2, y: r.y + r.h / 2 };
 };
 
@@ -80,7 +76,7 @@ function union(boxes: Box[]): Box {
 }
 
 const boxOfZone = (z: MapElement): Box => {
-  if (z.shape === 'rect') return boxOfRect(z.geom as RectGeom);
+  if (z.shape === 'rect') return boxOfRect(z.geom);
   if (z.shape === 'polygon' || z.shape === 'polyline') return boxOfPoints(polyPoints(z));
   const p = z.geom as { x: number; y: number };
   return { x0: p.x - 2, y0: p.y - 2, x1: p.x + 2, y1: p.y + 2 };
@@ -92,7 +88,7 @@ const shelvesLabel = (n: number) => (n === 1 ? '1 shelf' : `${n} shelves`);
 /** Every section of one floor. `pins` is the floor's own stock — what names a
  *  shelf that carries no seeded department. */
 export function buildSections(elements: MapElement[], pins: MapPin[]): Section[] {
-  const shelves = elements.filter((e) => e.type === 'shelf' && e.shape === 'rect');
+  const shelves = elements.filter(isShelfRect);
   const byId = new Map(shelves.map((s) => [s.id, s]));
   const deptOf = shelfDepartments(elements, pins);
   const labelledAreas = elements.filter((e) => e.type === 'zone' && !!e.label?.trim());
@@ -101,13 +97,13 @@ export function buildSections(elements: MapElement[], pins: MapPin[]): Section[]
   const lining = (aisle: MapElement) =>
     shelves.filter((s) => {
       if (aisle.shape === 'polyline') {
-        const r = s.geom as RectGeom;
+        const r = s.geom;
         return distToPolyline(centerOf(s), polyPoints(aisle)) <= AISLE_LINING_M + Math.min(r.w, r.h) / 2;
       }
       return aisle.shape === 'rect' && elementContains(aisle, centerOf(s), 0);
     });
   const boxOf = (ids: string[]): Box | null => {
-    const boxes = ids.map((id) => byId.get(id)).filter((s): s is MapElement => !!s).map((s) => boxOfRect(s.geom as RectGeom));
+    const boxes = ids.map((id) => byId.get(id)).filter((s): s is RectElement => !!s).map((s) => boxOfRect(s.geom));
     return boxes.length ? union(boxes) : null;
   };
 
@@ -129,13 +125,13 @@ export function buildSections(elements: MapElement[], pins: MapPin[]): Section[]
   }
 
   // ── departments: every shelf of one department, wherever it stands ──
-  const deptShelves = new Map<string, MapElement[]>();
+  const deptShelves = new Map<string, RectElement[]>();
   for (const s of shelves) {
     const dept = deptOf.get(s.id);
     if (!dept) continue;
     deptShelves.set(dept, [...(deptShelves.get(dept) ?? []), s]);
   }
-  const areaName = (s: MapElement) => unique(labelledAreas.filter((z) => elementContains(z, centerOf(s), 0)).map((z) => z.label.trim()));
+  const areaName = (s: RectElement) => unique(labelledAreas.filter((z) => elementContains(z, centerOf(s), 0)).map((z) => z.label.trim()));
   const deptSections: Section[] = [];
   for (const [dept, list] of deptShelves) {
     const shelfIds = list.map((s) => s.id);
@@ -203,7 +199,7 @@ export function buildSections(elements: MapElement[], pins: MapPin[]): Section[]
       color: s.color || '#2f6f3e',
       sub: unique([dept, ...areaName(s)]).filter((a) => a !== name),
       shelfIds: [s.id],
-      box: boxOfRect(s.geom as RectGeom),
+      box: boxOfRect(s.geom),
     });
   }
 
@@ -226,7 +222,7 @@ function score(name: string, needle: string): number {
   const at = lower.indexOf(needle);
   if (at < 0) return Infinity;
   if (lower === needle) return 0;
-  return at === 0 || /[\s&,'’\/-]/.test(lower[at - 1]) ? 1 : 2;
+  return at === 0 || /[\s&,'’/-]/.test(lower[at - 1]) ? 1 : 2;
 }
 
 const natural = (a: Section, b: Section) => a.name.localeCompare(b.name, undefined, { numeric: true });

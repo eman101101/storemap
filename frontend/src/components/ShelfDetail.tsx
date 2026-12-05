@@ -21,10 +21,10 @@
  * PlanogramSvg is the drawing itself, exported so other surfaces (the
  * homepage planogram example) can render a planogram inline.
  */
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Modal } from './ui';
 import { appPoint, localRect } from '../lib/screenRotation';
-import type { MapElement, Product, ProductLocation, RectGeom, ShelfWindow } from '../types';
+import type { MapElement, Product, ProductLocation, ShelfWindow } from '../types';
 import {
   compactFilledLayout, computeShelfLayout, fitFacingImage, photoTurn, shelfPlanogramView, worldToShelfLocal,
   type PlanogramView, type ShelfLayout, type ShelfPin, type ShelfSlot,
@@ -85,7 +85,7 @@ function facingsPerRow(layout: ShelfLayout): Map<number, number> {
 /** The planogram's own (unscaled) drawing size in px. Facings in the fullest
  *  row set the scale — every one of them must get MIN_TILE_W, so a densely
  *  stocked shelf is drawn longer, never squashed. */
-export function planogramSize(layout: ShelfLayout): { svgW: number; svgH: number; widthPx: number; pxPerM: number } {
+function planogramSize(layout: ShelfLayout): { svgW: number; svgH: number; widthPx: number; pxPerM: number } {
   const fullest = Math.max(1, ...facingsPerRow(layout).values());
   const pxPerM = Math.max(M, (fullest * MIN_TILE_W) / layout.width);
   const widthPx = Math.round(pxPerM * layout.width);
@@ -131,14 +131,20 @@ export function PlanogramSvg({
   // clip-path ids are document-global — namespace per shelf so multiple
   // rendered planograms (the Landing demo pair) can't cross-clip each other
   const clipBase = `pf-${(layout.shelfId || 'x').replace(/[^a-zA-Z0-9_-]/g, '')}`;
-  const slotBox = (s: { u: number; facingWidth: number; level: number }) => {
-    // a facing is as wide as its real width (metres × scale), but never a
-    // sliver — dense shelves get a longer drawing so tiles don't overlap
-    const w = Math.max(MIN_TILE_W, s.facingWidth * pxPerM);
-    const x = s.u * widthPx - w / 2;
-    const y = FRAME + (layout.levels - s.level) * levelH + 8;
-    return { x: Math.max(2, Math.min(widthPx - w - 2, x)), y, w, h: levelH - 18 };
-  };
+  // keyed on the layout: everything the box reads (the scale, the row height,
+  // the level count) comes from it, so the function keeps its identity between
+  // renders and flatSlots below can depend on it without recomputing each render
+  const slotBox = useCallback(
+    (s: { u: number; facingWidth: number; level: number }) => {
+      // a facing is as wide as its real width (metres × scale), but never a
+      // sliver — dense shelves get a longer drawing so tiles don't overlap
+      const w = Math.max(MIN_TILE_W, s.facingWidth * pxPerM);
+      const x = s.u * widthPx - w / 2;
+      const y = FRAME + (layout.levels - s.level) * levelH + 8;
+      return { x: Math.max(2, Math.min(widthPx - w - 2, x)), y, w, h: levelH - 18 };
+    },
+    [layout, pxPerM, widthPx, levelH]
+  );
 
   const flatSlots: { slot: ShelfSlot; box: ReturnType<typeof slotBox>; lines: string[] }[] = useMemo(
     () =>
@@ -148,8 +154,7 @@ export function PlanogramSvg({
           return { slot, box, lines: tileLabel(slot.product.name, box.w) };
         })
       ),
-    // eslint-disable-line react-hooks/exhaustive-deps
-    [layout, mode, editing, drag]
+    [layout, drag, slotBox]
   );
 
   // the photos this drawing shows, and each one's natural size once read
@@ -339,22 +344,26 @@ export function PlanogramSvg({
               {selected && <rect x={fx - 3} y={fy - 3} width={fw + 6} height={fh + 6} rx={6} fill="none" stroke="#2f9e44" strokeWidth={2.5} />}
               <clipPath id={`${clipBase}-${i}`}><rect x={fx} y={fy} width={fw} height={fh} rx={4} /></clipPath>
               <rect x={fx} y={fy} width={fw} height={fh} rx={4} fill={color} fillOpacity={0.16} />
-              <image
-                href={photo}
-                x={fit ? fit.image.x + box.x + FRAME : fx}
-                y={fit ? fit.image.y + box.y : fy}
-                width={fit ? fit.image.w : fw}
-                height={fit ? fit.image.h : fh}
-                // before the size is read: the whole product, standing on the
-                // board — its own proportions kept (a "slice" fill cropped
-                // bottles to slivers). After: exact, to the frame's measure
-                preserveAspectRatio={fit ? 'none' : 'xMidYMax meet'}
-                transform={fit && fit.deg ? `rotate(${fit.deg} ${fit.cx + box.x + FRAME} ${fit.cy + box.y})` : undefined}
-                clipPath={`url(#${clipBase}-${i})`}
-                onError={() =>
-                  setNoPhoto((seen) => (seen.has(s.locationId) ? seen : new Set(seen).add(s.locationId)))
-                }
-              />
+              {/* the rounded clip sits on a wrapper that is never turned: on the
+                  image itself it would turn with it, and a photo set upright
+                  (its frame tall, the clip now a wide band) lost its top and bottom */}
+              <g clipPath={`url(#${clipBase}-${i})`}>
+                <image
+                  href={photo}
+                  x={fit ? fit.image.x + box.x + FRAME : fx}
+                  y={fit ? fit.image.y + box.y : fy}
+                  width={fit ? fit.image.w : fw}
+                  height={fit ? fit.image.h : fh}
+                  // before the size is read: the whole product, standing on the
+                  // board — its own proportions kept (a "slice" fill cropped
+                  // bottles to slivers). After: exact, to the frame's measure
+                  preserveAspectRatio={fit ? 'none' : 'xMidYMax meet'}
+                  transform={fit && fit.deg ? `rotate(${fit.deg} ${fit.cx + box.x + FRAME} ${fit.cy + box.y})` : undefined}
+                  onError={() =>
+                    setNoPhoto((seen) => (seen.has(s.locationId) ? seen : new Set(seen).add(s.locationId)))
+                  }
+                />
+              </g>
               <rect x={fx} y={fy} width={fw} height={fh} rx={4} fill="none" stroke={color} strokeWidth={1.6} />
               {halo}
             </g>
@@ -418,7 +427,7 @@ export function PlanogramSvg({
 }
 
 export default function ShelfDetail({
-  shelf, pins, onClose, onPickProduct, editing, onEditFacing, onMoveFacing, onAddCopy, onRemoveFacing, onShelfResize, onRowHeightChange, onRowsChange, onAddAnotherItem, onAddItem, onEditItem, highlightLocationId, onViewModeChange, onAddToList,
+  shelf, pins, onClose, onPickProduct, editing, onEditFacing, onMoveFacing, onAddCopy, onRemoveFacing, onShelfResize, onRowHeightChange, onRowsChange, onAddItem, onEditItem, highlightLocationId, onViewModeChange, onAddToList,
   shelfWindow, windowLoading, elsewhere, onShiftWindow,
 }: {
   shelf: MapElement;
@@ -462,8 +471,6 @@ export default function ShelfDetail({
   onAddItem?: () => void;
   /** open the product edit menu for a facing's item */
   onEditItem?: (productId: string) => void;
-  /** create a brand-new product straight into this area */
-  onAddAnotherItem?: () => void;
 }) {
   const layout = useMemo(() => computeShelfLayout(shelf, pins), [shelf, pins]);
   const [viewOverride, setViewOverride] = useState<ViewMode | null>(null);
@@ -496,6 +503,24 @@ export default function ShelfDetail({
     return { name: slot.product.name, where: whereOnShelf(place.u ?? shelfWindow.u, place.level ?? 1, displayLayout?.levels ?? 1) };
   }, [shelfWindow, highlightLocationId, displayLayout?.levels]);
 
+  // `outside` is every other pin on the floor; only the ones within arm's
+  // reach of the shelf are worth mentioning (the rest is simply the store).
+  // Computed before the layout check below (a hook cannot sit behind an early
+  // return); with no layout there is nothing to list
+  const nearby = useMemo(
+    () =>
+      layout && shelf.shape === 'rect'
+        ? layout.outside.filter((pin) => {
+            const r = shelf.geom;
+            const l = worldToShelfLocal(r, pin.location);
+            const dx = Math.max(0, -l.x, l.x - r.w);
+            const dy = Math.max(0, -l.y, l.y - r.h);
+            return Math.hypot(dx, dy) <= 1.5;
+          })
+        : [],
+    [layout, shelf]
+  );
+
   // the persisted per-shelf default (the owner's choice) wins; otherwise the
   // planogram starts on Image — tiles without a photo degrade to diagram
   const storedView = shelfPlanogramView(shelf);
@@ -509,27 +534,11 @@ export default function ShelfDetail({
     );
   }
 
-  const allSlots = layout.bays.flatMap((b) => b.slots);
   const totalSlots = displayLayout.bays.reduce((n, b) => n + b.slots.length, 0);
   // the dialog fits its drawing: a small shelf gets a snug dialog, a long
   // one the full width (the drawing grows up to 1.9× — see .planogram-svg)
   const size = planogramSize(displayLayout);
   const dialogWidth = Math.min(1240, Math.ceil(size.svgW * 1.9) + 68);
-  // `outside` is every other pin on the floor; only the ones within arm's
-  // reach of the shelf are worth mentioning (the rest is simply the store)
-  const nearby = useMemo(
-    () =>
-      shelf.shape === 'rect'
-        ? layout.outside.filter((pin) => {
-            const r = shelf.geom as RectGeom;
-            const l = worldToShelfLocal(r, pin.location);
-            const dx = Math.max(0, -l.x, l.x - r.w);
-            const dy = Math.max(0, -l.y, l.y - r.h);
-            return Math.hypot(dx, dy) <= 1.5;
-          })
-        : [],
-    [layout, shelf]
-  );
   // selected facing as DISPLAYED — the viewer's compact re-grid may place it
   // in a different bay/row than the raw layout — powers the bottom panel
   const selectedSlot = selectedId
@@ -768,7 +777,7 @@ export default function ShelfDetail({
       {nearby.length > 0 && (
         <p className="muted" style={{ marginTop: 10, fontSize: 12.5 }}>
           {nearby.length} pinned product{nearby.length === 1 ? '' : 's'} just outside this shelf's footprint
-          {nearby.length === 1 ? 'is' : ' are'} not shown here — drag {nearby.length === 1 ? 'it' : 'them'} onto the shelf
+          {nearby.length === 1 ? ' is' : ' are'} not shown here — drag {nearby.length === 1 ? 'it' : 'them'} onto the shelf
           to add {nearby.length === 1 ? 'it' : 'them'} to the planogram.
         </p>
       )}

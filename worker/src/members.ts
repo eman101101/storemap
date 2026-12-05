@@ -1,14 +1,32 @@
-/** Store organization on the Worker. */
+/**
+ * Store organization on the Worker: roles, and what a caller's role lets them
+ * reach (the guards in ownership.ts build on callerHolds), and invitations.
+ */
 import type { Context } from 'hono';
-import type { Env } from './config';
-import { all, first, run } from './db';
+import { HTTPException } from 'hono/http-exception';
+import type { AuthedEnv, Env } from './config';
+import { all, first, run, type D1Row } from './db';
 import { newId, randomToken, sha256Hex } from './util';
-import { notFound } from './http';
+import type { UserRow } from './session';
 
 export const ROLES: Record<string, number> = { viewer: 0, stock: 1, layout: 2, manager: 3, owner: 4 };
 export const INVITE_ROLES = ['manager', 'layout', 'stock', 'viewer'];
 
 export const roleAtLeast = (role: string, min: string): boolean => ROLES[role] >= ROLES[min];
+
+/**
+ * The least a caller must hold on a store: a rank on the ladder ('manager'),
+ * or a capability checked by name (canEditCatalog). The Layout role outranks
+ * Stock yet must not touch the catalogue, so the catalogue's gates check the
+ * power, not the ladder position.
+ */
+export type Access = string | ((role: string) => boolean);
+
+/** Whether the signed-in caller holds `min` on a store. */
+export async function callerHolds<E extends AuthedEnv>(c: Context<E>, env: Env, storeId: unknown, min: Access): Promise<boolean> {
+  const role = await roleForStore(env, c.get('user').id, String(storeId));
+  return role !== null && (typeof min === 'function' ? min(role) : roleAtLeast(role, min));
+}
 
 /** The two write powers, checked by name: Layout has the map, Stock the
  *  catalogue, Manager and Owner both. */
@@ -24,18 +42,20 @@ export async function roleForStore(env: Env, userId: string, storeId: string): P
 }
 
 export interface MemberContext {
-  store: Record<string, unknown>;
+  store: D1Row;
+  /** The caller's role — the routes that manage members need it, not just whether it is enough. */
   role: string;
 }
 
 /**
- * Membership-aware check: returns the store + role, or the error Response
- * (handlers do `if (m instanceof Response) return m;`).
+ * The store and the caller's role on it, when that role is at least `min`.
+ * No such store, no membership and too low a role are all the same 404 — a
+ * caller without access must not learn that the store exists.
  */
-export async function memberStore(c: Context, env: Env, storeId: unknown, min = 'stock'): Promise<MemberContext | Response> {
+export async function memberStore<E extends AuthedEnv>(c: Context<E>, env: Env, storeId: unknown, min = 'stock'): Promise<MemberContext> {
   const store = await first(env, 'SELECT * FROM stores WHERE id = ?', String(storeId));
   const role = store ? await roleForStore(env, c.get('user').id, String(store.id)) : null;
-  if (!store || !role || !roleAtLeast(role, min)) return notFound(c, 'Store not found');
+  if (!store || role === null || !roleAtLeast(role, min)) throw new HTTPException(404, { message: 'Store not found' });
   return { store, role };
 }
 
@@ -92,8 +112,11 @@ export async function findInvitation(env: Env, token: string) {
   return inv;
 }
 
+/** What accepting an invitation came to: the membership gained, or the refusal (with its status). */
+export type InvitationResult = { storeId: string; role: string } | { error: string; status: number };
+
 /** Accept: signed-in email must match the invited email; burns the token. */
-export async function acceptInvitation(env: Env, token: string, user: Record<string, unknown>) {
+export async function acceptInvitation(env: Env, token: string, user: Pick<UserRow, 'id' | 'email'>): Promise<InvitationResult> {
   const inv = await findInvitation(env, token);
   if (!inv) return { error: 'This invitation is invalid or has expired.', status: 404 };
   if (String(user.email || '').toLowerCase() !== String(inv.email)) {
@@ -117,5 +140,5 @@ export async function acceptInvitation(env: Env, token: string, user: Record<str
     newId(), inv.store_id, user.id, inv.role
   );
   await run(env, `UPDATE invitations SET accepted_at = datetime('now') WHERE id = ?`, inv.id);
-  return { storeId: inv.store_id, role: inv.role };
+  return { storeId: String(inv.store_id), role: String(inv.role) };
 }

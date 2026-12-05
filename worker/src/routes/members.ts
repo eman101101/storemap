@@ -1,27 +1,42 @@
 /** Store organization routes. */
-import { Hono } from 'hono';
-import type { AppEnv, Env } from '../config';
+import { Hono, type Context, type Next } from 'hono';
+import type { AuthedEnv } from '../config';
 import { first, run } from '../db';
 import { json, badRequest, notFound } from '../http';
 import { requireAuth } from '../session';
 import {
-  memberStore, listMembers, createInvitation, findInvitation, acceptInvitation, INVITE_ROLES,
+  memberStore, listMembers, createInvitation, findInvitation, acceptInvitation, INVITE_ROLES, type MemberContext,
 } from '../members';
 import { touchStore } from '../ownership';
 
-const app = new Hono<AppEnv>();
+/** The member routes are about one store — `/stores/:id/members…` — with the caller's own role on it. */
+type MemberEnv = AuthedEnv & { Variables: { member: MemberContext } };
 
-app.get('/stores/:id/members', requireAuth, async (c) => {
-  const env = c.env as Env;
-  const m = await memberStore(c, env, c.req.param('id'), 'viewer');
-  if (m instanceof Response) return m;
+const app = new Hono<MemberEnv>();
+
+/**
+ * The store of a `/stores/:id/members…` route and the caller's role on it,
+ * for a caller whose role is at least `min` — anyone else gets the 404
+ * memberStore gives. Registered on each ROUTE: the rank a route needs is the
+ * route's own, and the invitation routes beside them are about no store.
+ */
+/** `min` is a role name, as memberStore takes it. */
+function memberOf(min: string) {
+  return async (c: Context<MemberEnv>, next: Next): Promise<void> => {
+    c.set('member', await memberStore(c, c.env, c.req.param('id'), min));
+    await next();
+  };
+}
+
+app.get('/stores/:id/members', requireAuth, memberOf('viewer'), async (c) => {
+  const env = c.env;
+  const m = c.get('member');
   return json(c, 200, { members: await listMembers(env, String(m.store.id)), role: m.role });
 });
 
-app.post('/stores/:id/members/invite', requireAuth, async (c) => {
-  const env = c.env as Env;
-  const m = await memberStore(c, env, c.req.param('id'), 'manager');
-  if (m instanceof Response) return m;
+app.post('/stores/:id/members/invite', requireAuth, memberOf('manager'), async (c) => {
+  const env = c.env;
+  const m = c.get('member');
   const body = await c.req.json().catch(() => ({}));
   const email = String(body?.email || '').trim().toLowerCase().slice(0, 200);
   const role = String(body?.role || '');
@@ -45,10 +60,9 @@ app.post('/stores/:id/members/invite', requireAuth, async (c) => {
   return json(c, 201, { inviteUrl: `${cfg.publicBaseUrl}/invite/${token}`, role, email });
 });
 
-app.patch('/stores/:id/members/:userId', requireAuth, async (c) => {
-  const env = c.env as Env;
-  const m = await memberStore(c, env, c.req.param('id'), 'owner');
-  if (m instanceof Response) return m;
+app.patch('/stores/:id/members/:userId', requireAuth, memberOf('owner'), async (c) => {
+  const env = c.env;
+  const m = c.get('member');
   const body = await c.req.json().catch(() => ({}));
   const role = String(body?.role || '');
   if (!INVITE_ROLES.includes(role)) return badRequest(c, 'Role must be manager, stock or viewer');
@@ -58,10 +72,9 @@ app.patch('/stores/:id/members/:userId', requireAuth, async (c) => {
   return json(c, 200, { ok: true });
 });
 
-app.delete('/stores/:id/members/:userId', requireAuth, async (c) => {
-  const env = c.env as Env;
-  const m = await memberStore(c, env, c.req.param('id'), 'manager');
-  if (m instanceof Response) return m;
+app.delete('/stores/:id/members/:userId', requireAuth, memberOf('manager'), async (c) => {
+  const env = c.env;
+  const m = c.get('member');
   const target = await first(
     env,
     `SELECT m.*, CASE WHEN s.owner_id = m.user_id THEN 1 ELSE 0 END AS is_owner
@@ -80,17 +93,15 @@ app.delete('/stores/:id/members/:userId', requireAuth, async (c) => {
 /* ---------------- Invitations ---------------- */
 
 app.get('/invitations/:token', async (c) => {
-  const env = c.env as Env;
-  const inv = await findInvitation(env, c.req.param('token'));
+  const inv = await findInvitation(c.env, c.req.param('token'));
   if (!inv) return notFound(c, 'This invitation is invalid or has expired.');
   return json(c, 200, { invitation: { storeName: inv.store_name, role: inv.role, email: inv.email } });
 });
 
 app.post('/invitations/:token/accept', requireAuth, async (c) => {
-  const env = c.env as Env;
-  const result = (await acceptInvitation(env, String(c.req.param('token') || ''), c.get('user'))) as any;
-  if ((result as any).error) return json(c, (result as any).status || 403, { error: (result as any).error });
-  await touchStore(c, env, String((result as any).storeId));
+  const result = await acceptInvitation(c.env, String(c.req.param('token') || ''), c.get('user'));
+  if ('error' in result) return json(c, result.status, { error: result.error });
+  await touchStore(c, c.env, result.storeId);
   return json(c, 200, { storeId: result.storeId, role: result.role });
 });
 

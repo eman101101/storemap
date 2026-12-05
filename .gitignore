@@ -16,3 +16,6 @@ backend/data/
 e2e/test-results/*
 !e2e/test-results/.last-run.json
 e2e/playwright-report/
+
+# Vitest's results cache
+.vitest/

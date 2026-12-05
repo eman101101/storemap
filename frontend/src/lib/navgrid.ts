@@ -3,7 +3,7 @@
  * then A* a route from the entrance to a product pin and smooth it.
  * Pure geometry + typed arrays — no DOM, cheap enough to run per search.
  */
-import type { Floor, MapElement, PointGeom, RectGeom } from '../types';
+import type { Floor, MapElement, RectGeom } from '../types';
 import {
   bboxOf, closestPointOnSegment, elementContains, elementPoints, rectCorners, type WorldPt,
 } from './geometry';
@@ -158,10 +158,10 @@ function pointSegmentDistance(p: WorldPt, a: WorldPt, b: WorldPt): number {
 /** Point ↔ element distance: 0 inside, else the gap to the nearest edge. */
 export function pointElementDistance(el: MapElement, p: WorldPt): number {
   if (el.shape === 'point') {
-    const g = el.geom as PointGeom;
+    const g = el.geom;
     return Math.hypot(g.x - p.x, g.y - p.y);
   }
-  if (el.shape === 'rect') return pointRectDistance(p, el.geom as RectGeom);
+  if (el.shape === 'rect') return pointRectDistance(p, el.geom);
   const pts = elementPoints(el);
   if (pts.length < 2) return pts.length ? pointSegmentDistance(p, pts[0], pts[0]) : Infinity;
   const closed = el.shape === 'polygon';
@@ -201,9 +201,9 @@ function segmentDistance(a: WorldPt, b: WorldPt, c: WorldPt, d: WorldPt): number
 
 /** Segment ↔ element distance: 0 when the segment touches or crosses it. */
 export function segmentElementDistance(el: MapElement, a: WorldPt, b: WorldPt): number {
-  if (el.shape === 'point') return pointSegmentDistance(el.geom as PointGeom, a, b);
+  if (el.shape === 'point') return pointSegmentDistance(el.geom, a, b);
   if (el.shape === 'rect') {
-    const r = el.geom as RectGeom;
+    const r = el.geom;
     let d = Math.min(pointRectDistance(a, r), pointRectDistance(b, r));
     if (d === 0) return 0;
     const corners = rectCorners(r);

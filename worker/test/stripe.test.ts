@@ -2,7 +2,7 @@
 import { createHmac } from 'node:crypto';
 import { describe, it, expect, vi } from 'vitest';
 import {
-  safeReturnPath, verifyStripeSignature, verifyPlanPrice, createPlanCheckout,
+  safeReturnPath, verifyStripeSignature, createPlanCheckout,
   confirmPlanCheckout, setPlanCancellation, handleStripeWebhookEvent,
 } from '../src/stripe';
 import { migrate } from '../src/migrate';

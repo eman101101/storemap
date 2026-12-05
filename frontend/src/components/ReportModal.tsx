@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api } from '../api';
-import { useAuth, useLoginModal } from '../App';
+import { useAuth, useLoginModal } from '../contexts';
 import { Modal } from './ui';
 import type { Product } from '../types';
 

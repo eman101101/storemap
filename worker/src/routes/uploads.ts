@@ -1,12 +1,12 @@
 /** Upload route — raw image bytes to R2 (port of uploads.js). */
 import { Hono } from 'hono';
-import type { AppEnv, Env } from '../config';
+import type { AuthedEnv } from '../config';
 import { saveImage } from '../storage';
 import { json, badRequest, rateLimit } from '../http';
 import { requireAuth } from '../session';
 import { ownedStore, catalogCap } from '../ownership';
 
-const app = new Hono<AppEnv>();
+const app = new Hono<AuthedEnv>();
 
 const ALLOWED: Record<string, { ext: string; magic: (b: Uint8Array) => boolean }> = {
   'image/png': { ext: '.png', magic: (b) => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 },
@@ -21,7 +21,7 @@ const ALLOWED: Record<string, { ext: string; magic: (b: Uint8Array) => boolean }
 const limiter = rateLimit({ windowMs: 60_000, max: 20 });
 
 app.post('/', requireAuth, limiter, async (c) => {
-  const env = c.env as Env;
+  const env = c.env;
   const cfg = c.get('config');
   // Uploads are store-scoped: pass the target store as ?store=<id>, or as a
   // `store` field in a multipart body (the image rides along as another part).
@@ -41,8 +41,7 @@ app.post('/', requireAuth, limiter, async (c) => {
     buf = new Uint8Array(await c.req.arrayBuffer());
   }
   if (!storeId) return badRequest(c, 'Missing field: store');
-  const store = await ownedStore(c, env, storeId, catalogCap); // the catalogue's media: everyone but Layout
-  if (store instanceof Response) return store;
+  await ownedStore(c, env, storeId, catalogCap); // the catalogue's media: everyone but Layout
 
   const spec = ALLOWED[type];
   if (!spec) return badRequest(c, 'Only PNG, JPEG or WebP images are accepted');

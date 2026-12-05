@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+// @ts-expect-error — Node's crypto types are not in the worker's tsconfig; the test runs under Node
+import { createHmac, randomBytes } from 'node:crypto';
 import { signHs256, verifyHs256, decodeJwt } from '../src/crypto';
 import { toB64Url, fromB64Url, timingSafeEqual, randomToken } from '../src/util';
 import { validateElement } from '../src/validate';
@@ -16,6 +18,46 @@ describe('base64url', () => {
     const encoded = toB64Url(new TextEncoder().encode(s));
     expect(encoded).not.toMatch(/[+/=]/);
   });
+
+  // Pinned: a session cookie signed by an earlier build must keep decoding,
+  // and a new one must look exactly the same. These strings are what the
+  // hand-rolled encoder produced before it moved onto hono/utils/encode.
+  it('is byte-for-byte the encoding earlier builds used (unpadded, URL alphabet)', () => {
+    const at = (n: number) => Uint8Array.from({ length: n }, (_, i) => (i * 73 + 200 + n) & 255);
+    expect([0, 1, 2, 3, 4, 5, 6, 7, 8].map((n) => toB64Url(at(n)))).toEqual([
+      '', 'yQ', 'yhM', 'yxRd', 'zBVepw', 'zRZfqPE', 'zhdgqfI7', 'zxhhqvM8hQ', '0Bliq_Q9hs8',
+    ]);
+    expect(toB64Url(new Uint8Array(3).fill(255))).toBe('____'); // the bytes that become +// in standard base64
+    expect(toB64Url(Uint8Array.from([0xfb, 0xef, 0xff, 0xab, 0xcd, 0xef, 0x01, 0xfe]))).toBe('--__q83vAf4');
+    expect(toB64Url(Uint8Array.from({ length: 256 }, (_, i) => i))).toMatch(/^[A-Za-z0-9_-]{342}$/);
+    // and it agrees with Node's own base64url at every length, padding class by padding class
+    for (let n = 0; n <= 130; n++) {
+      const bytes = new Uint8Array(randomBytes(n));
+      expect(toB64Url(bytes), `length ${n}`).toBe(Buffer.from(bytes).toString('base64url'));
+      expect([...fromB64Url(toB64Url(bytes))], `length ${n}`).toEqual([...bytes]);
+    }
+  });
+
+  it('decodes padded and unpadded input in either alphabet, and refuses what is not base64', () => {
+    const hex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
+    expect(hex(fromB64Url('AAECAwQ='))).toBe('0001020304'); // standard, padded
+    expect(hex(fromB64Url('-_-_'))).toBe('fbffbf'); // url, unpadded
+    expect(hex(fromB64Url('Af8'))).toBe('01ff'); // a length the forgiving decoder has to pad
+    expect(hex(fromB64Url('Af8='))).toBe('01ff');
+    expect(hex(fromB64Url(''))).toBe('');
+    // one character past a group is not a length base64 has
+    const outcome = (s: string) => {
+      try {
+        fromB64Url(s);
+        return 'decoded';
+      } catch (e) {
+        return (e as Error).name;
+      }
+    };
+    expect(outcome('a-b_c')).toBe('InvalidCharacterError');
+    expect(outcome('a+b/c')).toBe('InvalidCharacterError');
+    expect(outcome(' ')).toBe('InvalidCharacterError');
+  });
 });
 
 describe('HS256 sessions', () => {
@@ -23,6 +65,37 @@ describe('HS256 sessions', () => {
     const token = await signHs256({ sub: 'u1', exp: Math.floor(Date.now() / 1000) + 60 }, 'secret');
     const payload = await verifyHs256(token, 'secret');
     expect(payload.sub).toBe('u1');
+  });
+
+  // Pinned: cookies issued by earlier builds (in every browser that is signed
+  // in right now) must keep verifying, and new ones must be identical in form.
+  it('is the token earlier builds signed — in every padding class — and verifies those', async () => {
+    const secret = 'unit-secret';
+    const earlier = [
+      // payload is 68 bytes: base64 needs one "=" of padding, which the token does not carry
+      {
+        payload: { sub: 'u1', sid: 'fixed-session', iat: 1700000000, exp: 4000000000 },
+        token: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1MSIsInNpZCI6ImZpeGVkLXNlc3Npb24iLCJpYXQiOjE3MDAwMDAwMDAsImV4cCI6NDAwMDAwMDAwMH0.bhmjA2IuulYkoow5sKWbDHOKLPktFVBQQpD4K5qrXdA',
+      },
+      // 117 bytes: no padding needed
+      {
+        payload: { sub: 'owner@example.com', sid: '6f1a2b3c-4d5e-4f60-8a7b-8c9d0e1f2a3b', iat: 1700000000, exp: 4000000000, note: 'x' },
+        token: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJvd25lckBleGFtcGxlLmNvbSIsInNpZCI6IjZmMWEyYjNjLTRkNWUtNGY2MC04YTdiLThjOWQwZTFmMmEzYiIsImlhdCI6MTcwMDAwMDAwMCwiZXhwIjo0MDAwMDAwMDAwLCJub3RlIjoieCJ9.3Cgj_G1Gr-mWU_zNQ9Os0ZkGhI6IFlfm6kjFA8-UVSA',
+      },
+      // 40 bytes: base64 needs two "=="
+      {
+        payload: { sub: 'u2', sid: 'sss', iat: 1, exp: 2 },
+        token: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1MiIsInNpZCI6InNzcyIsImlhdCI6MSwiZXhwIjoyfQ.a1v2usd1SjisNPjqmjHWTkcj0Jbjd94gDZDt3iWjh7E',
+      },
+    ];
+    for (const { payload, token } of earlier) {
+      expect(await signHs256(payload, secret)).toBe(token);
+      expect(await verifyHs256(token, secret)).toEqual(payload);
+      // the signature is the HMAC-SHA256 of the signing input, as Node computes it
+      const [header, body, signature] = token.split('.');
+      expect(signature).toBe(createHmac('sha256', secret).update(`${header}.${body}`).digest('base64url'));
+      expect(token).not.toContain('='); // a JWT is unpadded
+    }
   });
 
   it('rejects a wrong secret', async () => {

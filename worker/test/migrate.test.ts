@@ -8,36 +8,41 @@
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import type { Env } from '../src/config';
+import { migrate } from '../src/migrate';
+import { sqliteEnv } from './helpers/d1';
 
-type Stub = { env: Env; statements: string[] };
+type Stub = { env: Env; statements: string[]; ledger: string[] };
 
 /**
  * A D1 that records every statement it is asked to run, answers them all with
  * success (no rows), and lets `onCall` delay, fail or gate each one.
- * `applied` is what the migrations ledger holds.
+ * `applied` is what the migrations ledger holds; `ledger` is every name the
+ * run records as applied, in order.
  */
 function stubEnv(
-  onCall: (sql: string) => Promise<void> | void = () => {},
+  onCall: (sql: string, bound: unknown[]) => Promise<void> | void = () => {},
   { applied = [] as string[] } = {}
 ): Stub {
   const statements: string[] = [];
-  const answer = async (sql: string) => {
+  const ledger: string[] = [];
+  const answer = async (sql: string, bound: unknown[] = []) => {
     statements.push(sql);
-    await onCall(sql);
+    if (sql.startsWith('INSERT OR IGNORE INTO migrations')) ledger.push(String(bound[0]));
+    await onCall(sql, bound);
   };
-  const prepare = (sql: string) => ({
+  const prepare = (sql: string, bound: unknown[] = []) => ({
     sql,
-    bind: () => prepare(sql),
+    bind: (...params: unknown[]) => prepare(sql, params),
     first: async () => {
-      await answer(sql);
+      await answer(sql, bound);
       return null;
     },
     run: async () => {
-      await answer(sql);
+      await answer(sql, bound);
       return { success: true, meta: {}, results: [] };
     },
     all: async () => {
-      await answer(sql);
+      await answer(sql, bound);
       return { success: true, meta: {}, results: sql === 'SELECT name FROM migrations' ? applied.map((name) => ({ name })) : [] };
     },
   });
@@ -48,7 +53,7 @@ function stubEnv(
       return prepared.map(() => ({ success: true, meta: {}, results: [] }));
     },
   };
-  return { env: { DB } as unknown as Env, statements };
+  return { env: { DB } as unknown as Env, statements, ledger };
 }
 
 /** How many times the migrations were run — one ledger read per bootstrap. */
@@ -176,5 +181,68 @@ describe('migrate', () => {
     expect(applied.statements.some((s) => s.includes('CREATE TABLE IF NOT EXISTS users ('))).toBe(false);
     // …while everything after it still runs (015 creates the photo table)
     expect(applied.statements.some((s) => s.includes('CREATE TABLE IF NOT EXISTS media ('))).toBe(true);
+  });
+});
+
+/* ---- statements one by one: a statement another cold start already applied
+ * fails with a "duplicate" error, which is tolerated. What matters is that
+ * tolerating it does not abandon the statements AFTER it. ---- */
+
+const BEFORE_004 = ['001_initial_schema', '002_stock_tracking_and_integrations', '003-floor-snapshots'];
+const storeAlters = (statements: string[]) => statements.filter((s) => s.startsWith('ALTER TABLE stores ADD COLUMN'));
+
+describe('migrate — a statement that lost a race with another cold start', () => {
+  it('is skipped, and the statements after it still run', async () => {
+    const { env, statements, ledger } = stubEnv(
+      (sql) => {
+        // 004's first ALTER was applied by another isolate a moment earlier
+        if (sql.includes('ADD COLUMN lat REAL')) throw new Error('D1_ERROR: duplicate column name: lat: SQLITE_ERROR');
+      },
+      { applied: BEFORE_004 }
+    );
+    await migrate(env);
+    expect(storeAlters(statements).slice(0, 3)).toEqual([
+      'ALTER TABLE stores ADD COLUMN lat REAL',
+      'ALTER TABLE stores ADD COLUMN lng REAL',
+      'ALTER TABLE stores ADD COLUMN views INTEGER NOT NULL DEFAULT 0',
+    ]);
+    // …and it counts as applied only because every statement was in fact attempted
+    expect(ledger[0]).toBe('004-store-geo-views');
+    expect(ledger.at(-1)).toBe('026-sessions');
+  });
+
+  it('still fails the run for any other error, leaving that migration unrecorded', async () => {
+    const { env, statements, ledger } = stubEnv(
+      (sql) => {
+        if (sql.includes('ADD COLUMN lng REAL')) throw new Error('D1_ERROR: no such table: stores: SQLITE_ERROR');
+      },
+      { applied: BEFORE_004 }
+    );
+    await expect(migrate(env)).rejects.toThrow('no such table');
+    // stopped right there: nothing after the failing statement ran or was recorded
+    expect(storeAlters(statements)).toHaveLength(2);
+    expect(ledger).toEqual([]);
+  });
+
+  it('finishes, on real SQLite, a migration left half-applied by an interrupted cold start', async () => {
+    const { env, close } = sqliteEnv();
+    await migrate(env);
+    // rewind 004 to the moment another isolate had run only its FIRST of three ALTERs
+    for (const column of ['lng', 'views']) await env.DB.prepare(`ALTER TABLE stores DROP COLUMN ${column}`).run();
+    await env.DB.prepare("DELETE FROM migrations WHERE name = '004-store-geo-views'").run();
+    const columns = async () =>
+      ((await env.DB.prepare("SELECT name FROM pragma_table_info('stores')").all()).results as { name: string }[]).map((r) => r.name);
+    expect(await columns()).toEqual(expect.arrayContaining(['lat']));
+    expect(await columns()).not.toContain('lng');
+
+    await migrate(env); // "duplicate column name: lat" — tolerated, and lng and views still land
+
+    expect(await columns()).toEqual(expect.arrayContaining(['lat', 'lng', 'views']));
+    expect(await env.DB.prepare("SELECT name FROM migrations WHERE name = '004-store-geo-views'").first()).toEqual({
+      name: '004-store-geo-views',
+    });
+    // a statement that depends on the finished migration works
+    await env.DB.prepare('UPDATE stores SET views = 3').run();
+    close();
   });
 });

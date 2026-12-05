@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { register } from '@teamhanko/hanko-elements';
 import { api } from '../api';
-import { useAuth } from '../App';
+import { useAuth } from '../contexts';
 import { setHankoInstance } from '../lib/hankoSession';
 
 /**

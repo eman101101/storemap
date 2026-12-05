@@ -2,7 +2,7 @@
  *  states — on offer, active, and cancelled-but-still-running. */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
-import { AuthContext, LoginModalContext } from '../App';
+import { AuthContext, LoginModalContext } from '../contexts';
 import PricingModal, { photoSize, FREE_PHOTO_BYTES } from './PricingModal';
 import { api } from '../api';
 import type { AuthInfo, PhotoPlan, User } from '../types';

@@ -37,12 +37,12 @@ export const GRID_GLYPHS: Record<string, string[]> = {
  *  t→e, m/period→dot so "item" and "place" hug the dot, c→e, and "pla". */
 const KERN_AFTER: Record<string, number> = { i: -1, t: -1, m: -1, '.': -1, p: -2, l: -2, c: -1 };
 
-export const GLYPH_W = 5;
-export const GLYPH_H = 7;
+const GLYPH_W = 5;
+const GLYPH_H = 7;
 const LETTER_GAP = 1;
 const MARGIN = 4; // lanes of floor dots around the word — the grid fills the board
 
-export interface Pt {
+interface Pt {
   c: number;
   r: number;
 }
@@ -231,7 +231,7 @@ export default function GridHero({ text = WORD }: { text?: string }) {
   const [ti, setTi] = useState(() => Math.floor(Math.random() * targets.length));
   const path = useMemo(
     () => findGridPath(board, board.entrance, targets[ti] ?? board.target),
-    [board, ti]
+    [board, ti, targets]
   );
   const pts = useMemo(() => (path ?? []).map((p) => ({ x: (p.c + 0.5) * CS, y: (p.r + 0.5) * CS })), [path]);
   const routeD = useMemo(

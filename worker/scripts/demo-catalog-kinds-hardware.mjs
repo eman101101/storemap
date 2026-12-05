@@ -2,10 +2,7 @@
  * Kinds of hardware-store product — tools, paint, lumber, plumbing,
  * electrical, outdoor. See demo-catalog-kit.mjs.
  */
-import { BY, kind, PACKS, SINGLE } from "./demo-catalog-kit.mjs";
-
-const COUNTS = "1-Count|2-Count|4-Count|6-Count|8-Count|10-Count|12-Count|16-Count|20-Count|24-Count|30-Count|36-Count|40-Count|48-Count|50-Count|80-Count|100-Count|150-Count|200-Count";
-const TOOLQ = "Original|Heavy Duty|Professional|Compact|Ergonomic|Quick-Change|Keyless|Variable Speed|LED Light|High Torque|Durable|Lightweight|Premium|Commercial Grade|Impact-Rated|Corrosion-Resistant|Insulated|Non-Slip|Magnetic|Adjustable|Folding";
+import { kind, PACKS, SINGLE } from "./demo-catalog-kit.mjs";
 
 /* ── tools ── */
 kind("powerTool", "|Brushless|Brushed|Compact|High Torque|Variable Speed|LED Light|Keyless|Quick-Change|Right Angle|Drywall|Corded|Cordless|Pneumatic|Gas", "Drill|Impact Driver|Impact Wrench|Hammer Drill|Circular Saw|Reciprocating Saw|Jigsaw|Miter Saw|Table Saw|Band Saw|Oscillating Tool|Angle Grinder|Belt Sander|Random Orbit Sander|Router|Rotary Tool|Heat Gun|Brad Nailer|Finish Nailer|Paint Sprayer|Wet/Dry Vacuum|Blower|Chainsaw|Pole Saw|Hedge Trimmer|Demolition Hammer|Rotary Hammer|Cut-Off Tool|Die Grinder|Bench Grinder|Polisher|Planer|Drill Press|Combo Kit", "1/2 in|3/8 in|1/4 in|3/4 in|6-1/2 in|7-1/4 in|10 in|12 in|4-1/2 in|5 in|6 in|8 in|3 in|10-1/4 in|14 in|18V|20V|12V|60V|40V|36V|24V|120V|15 Amp|12 Amp|10 Amp|13 Amp|Bare Tool|Tool Only|Kit|2-Tool|3-Tool|4-Tool|5-Tool|6-Tool|2.0 Ah|4.0 Ah|5.0 Ah|6.0 Ah|8.0 Ah|12.0 Ah|1 Battery|2 Batteries|Battery & Charger|Set", SINGLE, [29, 899]);

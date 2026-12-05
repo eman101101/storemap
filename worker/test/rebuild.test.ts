@@ -14,7 +14,8 @@
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { Hono } from 'hono';
-import { seedDemoMaps, storeIsBuilding, waitForBuild, walmartSpec } from '../src/seed';
+import { seedDemoMaps, storeIsBuilding, waitForBuild } from '../src/seed';
+import { walmartSpec } from '../scripts/demo-specs.mjs';
 import publicRoutes from '../src/routes/public';
 import type { Env } from '../src/config';
 // @ts-expect-error — Node's sqlite types are not in the worker's tsconfig; the test runs under Node

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api';
-import { useAuth } from '../App';
+import { useAuth } from '../contexts';
 import { Modal, copyToClipboard } from './ui';
 
 /** Team management modal — roster, invite with copyable link, role changes. */

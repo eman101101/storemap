@@ -1,39 +1,36 @@
-/** Store routes. */
-import { Hono } from 'hono';
-import type { AppEnv, Env } from '../config';
-import { all, first, run, stmt } from '../db';
+/** Store routes: the store itself, its floors, export/import and duplicate. */
+import { Hono, type Context } from 'hono';
+import type { AuthedEnv, Env } from '../config';
+import { all, first, run, stmt, type D1Row } from '../db';
 import { newId } from '../util';
-import { json, badRequest, slugify } from '../http';
-import { str, num } from '../validate';
+import { json, badRequest, jsonBody, slugify } from '../http';
+import { readFields, invalidField, str, STORE_FIELDS, STORE_KINDS, FLOOR_FIELDS } from '../validate';
 import { ownedStore, touchStore } from '../ownership';
 import { maybeGeocode } from '../geocode';
-/** The kinds of place a map can be — mirrored in frontend/src/lib/vocab.ts. */
-const STORE_KINDS = new Set(['store', 'warehouse', 'library', 'office', 'pharmacy', 'facility']);
-
-/** Run a side-effect after the response without holding the response up
- *  (Workers cut a request's work at the response unless it is kept alive). */
-function background(c: any, p: Promise<unknown>): void {
-  try {
-    c.executionCtx?.waitUntil(p);
-  } catch {
-    /* no execution context (tests) — the promise runs on its own */
-  }
-  if (!c.executionCtx) void p.catch(() => {});
-}
 import { releaseStorePhotos } from '../photos';
 import { buildExportBundle, importBundle, TransferError } from '../transfer';
 import { storesForUser, roleForStore } from '../members';
+import { requireAuth } from '../session';
 import { locationJson } from './catalog';
 import { purgeStoreSlug } from '../cache';
 import { deleteImage } from '../storage';
 
-const app = new Hono<AppEnv>();
+const app = new Hono<AuthedEnv>();
+// Every route here is a signed-in owner's or member's: 401 for anybody else.
+app.use('*', requireAuth);
 
-// All store routes require a signed-in owner.
-app.use('*', async (c, next) => {
-  if (!c.get('user')) return json(c, 401, { error: 'Authentication required' });
-  await next();
-});
+/** Run a side-effect after the response without holding the response up
+ *  (Workers cut a request's work at the response unless it is kept alive).
+ *  With no execution context — outside a Worker request — it runs on its own. */
+function background(c: Context<AuthedEnv>, pending: Promise<unknown>): void {
+  try {
+    // Hono's executionCtx throws when the request has none
+    c.executionCtx.waitUntil(pending);
+  } catch {
+    /* no execution context: nothing keeps it alive, and nobody is told if it fails */
+    void pending.catch(() => {});
+  }
+}
 
 async function uniqueSlug(env: Env, name: string): Promise<string> {
   const base = slugify(name);
@@ -45,9 +42,7 @@ async function uniqueSlug(env: Env, name: string): Promise<string> {
   return `${base}-${newId().slice(0, 8)}`;
 }
 
-const EDITABLE_FIELDS = ['name', 'address', 'description', 'phone', 'website', 'hours', 'logo_url'];
-
-function storeJson(c: any, row: Record<string, unknown>) {
+function storeJson(c: Context<AuthedEnv>, row: D1Row) {
   const cfg = c.get('config');
   // verify_token is the owner's proof-of-ownership challenge — it never travels
   // back in a payload (the token route shows it once)
@@ -65,7 +60,7 @@ function storeJson(c: any, row: Record<string, unknown>) {
 }
 
 app.get('/mine', async (c) => {
-  const env = c.env as Env;
+  const env = c.env;
   // stores the caller owns OR is a member of (employees see their workplace)
   const owned = await storesForUser(env, c.get('user').id);
   const rows = [];
@@ -82,17 +77,15 @@ app.get('/mine', async (c) => {
  * local). `?media=0` skips embedding images for a small metadata-only file.
  */
 app.get('/:id/export', async (c) => {
-  const env = c.env as Env;
-  const store = await ownedStore(c, env, c.req.param('id'), 'manager');
-  if (store instanceof Response) return store;
-  const bundle = await buildExportBundle(env, store, c.req.query('media') !== '0');
+  const store = await ownedStore(c, c.env, c.req.param('id'), 'manager');
+  const bundle = await buildExportBundle(c.env, store, c.req.query('media') !== '0');
   c.header('Content-Disposition', `attachment; filename="${store.slug}-storemap.json"`);
   return json(c, 200, bundle);
 });
 
 /** POST /api/stores/import — restore an export bundle as a new draft store. */
 app.post('/import', async (c) => {
-  const env = c.env as Env;
+  const env = c.env;
   const bundle = await c.req.json().catch(() => null);
   try {
     const { storeId } = await importBundle(env, c.get('user').id, bundle, (name) => uniqueSlug(env, name));
@@ -108,32 +101,33 @@ app.post('/import', async (c) => {
 });
 
 app.post('/', async (c) => {
-  const env = c.env as Env;
-  const body = await c.req.json().catch(() => ({}));
-  const name = str(body?.name, { max: 100, allowEmpty: false });
+  const env = c.env;
+  const body = await jsonBody(c);
+  const fields = readFields(STORE_FIELDS, body);
+  const name = fields.name ?? '';
   if (!name) return badRequest(c, 'Store name is required');
+  const invalid = invalidField(fields);
+  if (invalid) return badRequest(c, `Invalid value for ${invalid}`);
   const id = newId();
   await run(
     env,
     `INSERT INTO stores (id, owner_id, name, slug, address, description, phone, website, hours, kind)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id, c.get('user').id, name, await uniqueSlug(env, name),
-    str(body?.address, { max: 300 }), str(body?.description, { max: 1000 }),
-    str(body?.phone, { max: 40 }), str(body?.website, { max: 300 }), str(body?.hours, { max: 300 }),
+    fields.address ?? '', fields.description ?? '', fields.phone ?? '', fields.website ?? '', fields.hours ?? '',
     // what kind of place — drives the vocabulary; unknown kinds are the store
     STORE_KINDS.has(String(body?.kind)) ? String(body.kind) : 'store'
   );
   // Every store starts with one floor so the editor opens ready to draw.
   await run(env, 'INSERT INTO floors (id, store_id, name, level) VALUES (?, ?, ?, ?)', newId(), id, 'Main floor', 1);
   const store = await first(env, 'SELECT * FROM stores WHERE id = ?', id);
-  background(c, maybeGeocode(env, id, String(str(body?.address, { max: 300 }) ?? '')));
-  return json(c, 201, { store: storeJson(c, store!) });
+  background(c, maybeGeocode(env, id, String(fields.address ?? '')));
+  return json(c, 201, { store: storeJson(c, store ?? {}) });
 });
 
 app.get('/:id/full', async (c) => {
-  const env = c.env as Env;
+  const env = c.env;
   const store = await ownedStore(c, env, c.req.param('id'), 'viewer');
-  if (store instanceof Response) return store;
   // ETag: editors reopen stores constantly — unchanged data answers 304.
   const counts = await first(
     env,
@@ -179,18 +173,13 @@ app.get('/:id/full', async (c) => {
 });
 
 app.patch('/:id', async (c) => {
-  const env = c.env as Env;
-  const cfg = c.get('config');
+  const env = c.env;
   const store = await ownedStore(c, env, c.req.param('id'), 'manager');
-  if (store instanceof Response) return store;
-  const body = await c.req.json().catch(() => ({}));
+  const body = await jsonBody(c);
   const updates: Record<string, unknown> = {};
-  for (const field of EDITABLE_FIELDS) {
-    if (body?.[field] !== undefined) {
-      const v = str(body[field], { max: 1000 });
-      if (v === undefined) return badRequest(c, `Invalid value for ${field}`);
-      updates[field] = v;
-    }
+  for (const [field, value] of Object.entries(readFields(STORE_FIELDS, body))) {
+    if (value === undefined) return badRequest(c, `Invalid value for ${field}`);
+    updates[field] = value;
   }
   if (body?.is_public !== undefined) updates.is_public = body.is_public ? 1 : 0;
   // what kind of place this is — drives the vocabulary; only known kinds
@@ -216,13 +205,14 @@ app.patch('/:id', async (c) => {
 });
 
 app.delete('/:id', async (c) => {
-  const env = c.env as Env;
+  const env = c.env;
   const store = await ownedStore(c, env, c.req.param('id'), 'owner');
-  if (store instanceof Response) return store;
-  // Collect stored image URLs before the rows cascade away (product images,
-  // floor backgrounds, logo); external URLs are skipped by deleteImage.
+  // Collect stored image URLs before the rows cascade away (product photos
+  // and their crops, floor backgrounds, logo); external URLs are skipped by
+  // deleteImage.
   const images = [
     ...(await all(env, 'SELECT image_url AS u FROM products WHERE store_id = ? AND image_url LIKE ?', store.id, '/uploads/%')).map((r) => r.u),
+    ...(await all(env, 'SELECT image_crop_url AS u FROM products WHERE store_id = ? AND image_crop_url LIKE ?', store.id, '/uploads/%')).map((r) => r.u),
     ...(await all(env, 'SELECT background_url AS u FROM floors WHERE store_id = ? AND background_url LIKE ?', store.id, '/uploads/%')).map((r) => r.u),
     ...(typeof store.logo_url === 'string' && store.logo_url.startsWith('/uploads/') ? [store.logo_url] : []),
   ];
@@ -240,31 +230,48 @@ app.delete('/:id', async (c) => {
 /* ---- Floors ---- */
 
 app.post('/:id/floors', async (c) => {
-  const env = c.env as Env;
+  const env = c.env;
   const store = await ownedStore(c, env, c.req.param('id'), 'manager');
-  if (store instanceof Response) return store;
-  const body = await c.req.json().catch(() => ({}));
+  const body = await jsonBody(c);
+  const fields = readFields(FLOOR_FIELDS, body);
+  const invalid = invalidField(fields);
+  if (invalid === 'width_m' || invalid === 'height_m') return badRequest(c, `${invalid} must be between 1 and 500 meters`);
+  if (invalid === 'level') return badRequest(c, 'Invalid level');
+  if (invalid) return badRequest(c, `Invalid value for ${invalid}`);
   const floorCount = await first(env, 'SELECT COUNT(*) c FROM floors WHERE store_id = ?', store.id);
-  const name = str(body?.name, { max: 80 }) || `Floor ${Number(floorCount?.c ?? 0) + 1}`;
-  const width = num(body?.width_m) ?? 40;
-  const height = num(body?.height_m) ?? 30;
+  const name = fields.name || `Floor ${Number(floorCount?.c ?? 0) + 1}`;
   const maxLevel = await first(env, 'SELECT COALESCE(MAX(level),0)+1 n FROM floors WHERE store_id = ?', store.id);
-  const level = num(body?.level) ?? Number(maxLevel?.n ?? 1);
+  const level = fields.level ?? Number(maxLevel?.n ?? 1);
   const id = newId();
-  await run(env, 'INSERT INTO floors (id, store_id, name, level, width_m, height_m) VALUES (?, ?, ?, ?, ?, ?)', id, store.id, name, level, width, height);
+  await run(env, 'INSERT INTO floors (id, store_id, name, level, width_m, height_m) VALUES (?, ?, ?, ?, ?, ?)', id, store.id, name, level, fields.width_m ?? 40, fields.height_m ?? 30);
   return json(c, 201, { floor: await first(env, 'SELECT * FROM floors WHERE id = ?', id) });
 });
+
+/** Rows grouped by a column, keeping the order they came in. */
+function groupBy(rows: D1Row[], key: string): Map<string, D1Row[]> {
+  const groups = new Map<string, D1Row[]>();
+  for (const row of rows) {
+    const k = String(row[key]);
+    const group = groups.get(k);
+    if (group) group.push(row);
+    else groups.set(k, [row]);
+  }
+  return groups;
+}
 
 /**
  * POST /api/stores/:id/duplicate — clone a store with floors, elements,
  * categories, products and pins. Publish state is NOT copied — clones start
- * as drafts. One atomic D1 batch.
+ * as drafts.
+ *
+ * The store is read in bulk — one query per table, however many floors or
+ * products it has (the children are grouped by parent in JavaScript, with no
+ * `IN (…)` list of ids to bound) — and written in atomic 50-statement batches.
  */
 app.post('/:id/duplicate', async (c) => {
-  const env = c.env as Env;
+  const env = c.env;
   const store = await ownedStore(c, env, c.req.param('id'), 'manager');
-  if (store instanceof Response) return store;
-  const body = await c.req.json().catch(() => ({}));
+  const body = await jsonBody(c);
   const name = str(body?.name, { max: 100, allowEmpty: false }) || `${store.name} (copy)`;
   const cloneId = newId();
   const idMap = new Map<string, string>();
@@ -274,13 +281,18 @@ app.post('/:id/duplicate', async (c) => {
   statements.push(
     stmt(
       env,
-      `INSERT INTO stores (id, owner_id, name, slug, address, description, phone, website, hours, logo_url, lat, lng)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO stores (id, owner_id, name, slug, address, description, phone, website, hours, kind, logo_url, lat, lng)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       cloneId, c.get('user').id, name, await uniqueSlug(env, name), store.address, store.description,
-      store.phone, store.website, store.hours, store.logo_url, store.lat, store.lng
+      store.phone, store.website, store.hours, store.kind || 'store', store.logo_url, store.lat, store.lng
     )
   );
   const floors = await all(env, 'SELECT * FROM floors WHERE store_id = ? ORDER BY level', store.id);
+  // rowid order is the order the elements were drawn in — the clone keeps it
+  const elements = groupBy(
+    await all(env, 'SELECT * FROM map_elements WHERE floor_id IN (SELECT id FROM floors WHERE store_id = ?) ORDER BY rowid', store.id),
+    'floor_id'
+  );
   for (const f of floors) {
     const fid = newId();
     idMap.set(String(f.id), fid);
@@ -291,7 +303,7 @@ app.post('/:id/duplicate', async (c) => {
         fid, cloneId, f.name, f.level, f.width_m, f.height_m, f.background_url
       )
     );
-    for (const e of await all(env, 'SELECT * FROM map_elements WHERE floor_id = ?', f.id)) {
+    for (const e of elements.get(String(f.id)) ?? []) {
       const eid = newId();
       idMap.set(String(e.id), eid);
       statements.push(
@@ -308,7 +320,12 @@ app.post('/:id/duplicate', async (c) => {
     idMap.set(String(cat.id), cid);
     statements.push(stmt(env, 'INSERT INTO categories (id, store_id, name, color, icon) VALUES (?, ?, ?, ?, ?)', cid, cloneId, cat.name, cat.color, cat.icon));
   }
-  for (const pr of await all(env, 'SELECT * FROM products WHERE store_id = ?', store.id)) {
+  const products = await all(env, 'SELECT * FROM products WHERE store_id = ?', store.id);
+  const locations = groupBy(
+    await all(env, 'SELECT l.* FROM product_locations l JOIN products p ON p.id = l.product_id WHERE p.store_id = ? ORDER BY l.rowid', store.id),
+    'product_id'
+  );
+  for (const pr of products) {
     const pid = newId();
     idMap.set(String(pr.id), pid);
     statements.push(
@@ -319,12 +336,12 @@ app.post('/:id/duplicate', async (c) => {
         pid, cloneId, pr.category_id ? remap(pr.category_id) : null, pr.name, pr.brand, pr.sku, pr.barcode, pr.description, pr.price, pr.image_url, pr.image_crop_url
       )
     );
-    for (const l of await all(env, 'SELECT * FROM product_locations WHERE product_id = ?', pr.id)) {
+    for (const l of locations.get(String(pr.id)) ?? []) {
       statements.push(
         stmt(
           env,
           `INSERT INTO product_locations (id, product_id, floor_id, x, y, rot, meta) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-          newId(), pid, l.floor_id ? remap(l.floor_id) : null, l.x, l.y, l.rot, l.meta
+          newId(), pid, l.floor_id ? remap(l.floor_id) : null, l.x, l.y, l.rot, repointedPinMeta(l.meta, remap)
         )
       );
     }
@@ -337,5 +354,24 @@ app.post('/:id/duplicate', async (c) => {
   const clone = await first(env, 'SELECT * FROM stores WHERE id = ?', cloneId);
   return json(c, 201, { store: storeJson(c, clone!) });
 });
+
+/** A pin's meta as the clone carries it. `meta.shelfId` names a shelf of the
+ *  ORIGINAL, and the clone's shelves have ids of their own — copied as it was,
+ *  no shelf of the clone had anything on it. It is re-pointed at that shelf's
+ *  copy; the rest of the meta stays. Anything else is copied as it is. */
+function repointedPinMeta(meta: unknown, remap: (v: unknown) => unknown): unknown {
+  if (typeof meta !== 'string') return meta;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(meta);
+  } catch {
+    return meta; // not JSON — nothing to re-point
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return meta;
+  const { shelfId } = parsed as Record<string, unknown>;
+  if (typeof shelfId !== 'string') return meta;
+  const copy = remap(shelfId);
+  return copy === shelfId ? meta : JSON.stringify({ ...(parsed as Record<string, unknown>), shelfId: copy });
+}
 
 export default app;

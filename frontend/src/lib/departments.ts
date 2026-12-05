@@ -6,7 +6,8 @@
  * store gets area labels without any seeding contract.
  */
 import type { MapPin } from '../components/MapCanvas';
-import type { MapElement, RectGeom } from '../types';
+import type { MapElement } from '../types';
+import { metaOf } from '../types';
 
 /** Which shelf a pin belongs to: the pin's stamped owner when available,
  *  else point-in-rect containment (rotation aware, same tolerance as the
@@ -17,22 +18,15 @@ export function shelfDepartments(elements: MapElement[], pins: MapPin[], ownerOf
   // rect tests would be pure waste)
   const allStamped = elements.every((el) => {
     if (el.type !== 'shelf' || el.shape !== 'rect') return true;
-    try {
-      const m = JSON.parse(el.meta || '{}');
-      return typeof m.department === 'string' && !!m.department.trim();
-    } catch {
-      return false;
-    }
+    const dept = metaOf(el).department;
+    return typeof dept === 'string' && !!dept.trim();
   });
   const out = new Map<string, string>();
   if (allStamped) {
     for (const el of elements) {
       if (el.type !== 'shelf' || el.shape !== 'rect') continue;
-      try {
-        const m = JSON.parse(el.meta || '{}');
-        const dept = typeof m.department === 'string' ? m.department.trim() : '';
-        if (dept) out.set(el.id, dept);
-      } catch { /* no meta */ }
+      const dept = metaOf(el).department;
+      if (typeof dept === 'string' && dept.trim()) out.set(el.id, dept.trim());
     }
     return out;
   }
@@ -51,9 +45,8 @@ export function shelfDepartments(elements: MapElement[], pins: MapPin[], ownerOf
   for (const el of elements) {
     if (el.type !== 'shelf' || el.shape !== 'rect') continue;
     // a seeded department wins outright; derived dominant category otherwise
-    let meta: Record<string, unknown> = {};
-    try { meta = JSON.parse(el.meta || '{}'); } catch { /* no meta */ }
-    const seeded = typeof meta.department === 'string' ? meta.department.trim() : '';
+    const stamped = metaOf(el).department;
+    const seeded = typeof stamped === 'string' ? stamped.trim() : '';
     if (seeded) { out.set(el.id, seeded); continue; }
     const counts = byShelf.get(el.id);
     if (!counts?.size) continue;
@@ -79,7 +72,7 @@ function shelfAtPoint(x: number, y: number, elements: MapElement[]): string | nu
   let bestD = Infinity;
   for (const el of elements) {
     if (el.type !== 'shelf' || el.shape !== 'rect') continue;
-    const r = el.geom as RectGeom;
+    const r = el.geom;
     const cx = r.x + r.w / 2;
     const cy = r.y + r.h / 2;
     const a = (-(r.rot ?? 0) * Math.PI) / 180;

@@ -9,7 +9,7 @@
 import { useState } from 'react';
 import { Modal } from './ui';
 import { api } from '../api';
-import { useAuth, useLoginModal } from '../App';
+import { useAuth, useLoginModal } from '../contexts';
 
 const MB = 1048576;
 const GB = 1024 * MB;

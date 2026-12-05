@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import type { Floor, MapElement } from '../types';
-import { groupDisplayName, locationFlags } from '../types';
+import { groupDisplayName, locationFlags, metaOf, withGeom } from '../types';
 import {
-  buildSceneBSP, buildSceneFaces, camFromEyeLook, fitCamera, pathSampler,
+  buildSceneBSP, buildSceneFaces, fitCamera,
   renderScene, drawOverlay, screenToWorldFloor, pickFixture, scaleColor, routeFaces, stockFaces as buildStockFaces, MODERN_THEME,
   DIST_MIN, distMaxFor, shelfDetailForDist, pinchCameraDistance,
   type Camera3D, type Face, type MapTheme, type Pin3D, type PinHit, type AisleHit, type StockItem, type ShelfDetail,
@@ -35,8 +35,6 @@ interface Props {
   /** A whole group to highlight at once (search results / browsed category) — location ids. */
   focusPinIds?: string[] | null;
   route?: WorldPt[] | null;
-  /** When set (seq changes), the camera flies the route from its start to the item. */
-  flythrough?: { points: WorldPt[]; seq: number } | null;
   onPinClick?: (productId: string) => void;
   /** editor pick filter — Select: Items suppresses fixture grabs (pins only),
    *  Select: Structures suppresses pin taps (fixtures only) */
@@ -102,18 +100,6 @@ const PITCH_MAX = 1.45;
  *  pair plus the neighbouring shelves). */
 const FOCUS_AREA_M = 10;
 
-const EYE_Z = 8; // drone-style: well above the shelves
-const EYE_BACK = 4; // camera trails the walker by this many meters along the path
-const LOOK_AHEAD = 4;
-const LOOK_Z = 0; // look down at the path itself
-/** The one angle the whole flight holds — approach, walk and arrival alike. */
-const FLIGHT_PITCH = Math.atan2(EYE_Z, EYE_BACK + LOOK_AHEAD);
-const FLY_SPEED = 9; // m/s along the path
-const FLY_MIN_S = 3;
-const FLY_MAX_S = 9;
-const APPROACH_MS = 750;
-const ARRIVE_MS = 950;
-
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const lerpAngle = (a: number, b: number, t: number) => {
   const d = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -142,7 +128,7 @@ function tweenCamera(from: Camera3D, to: Partial<Camera3D>, apply: (c: Camera3D)
   requestAnimationFrame(step);
 }
 
-export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, route, flythrough, onPinClick, stockPins = [], showItems = true, stockFaces = true, camera, onCamera, tripStops, theme = MODERN_THEME, onElementClick, edit = false, grid = 0.25, selectedId, onSelectElement, onElementDrag, onElementsChange, focusElement, fitSignal = 0, zoomCommand = null, wheelZoom = 'always', touchAction = 'none', locked = false, pickFilter = 'all', engine = 'classic', onEngineUnavailable }: Props) {
+export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, route, onPinClick, stockPins = [], showItems = true, stockFaces = true, camera, onCamera, tripStops, theme = MODERN_THEME, onElementClick, edit = false, grid = 0.25, selectedId, onSelectElement, onElementDrag, onElementsChange, focusElement, fitSignal = 0, zoomCommand = null, wheelZoom = 'always', touchAction = 'none', locked = false, pickFilter = 'all', engine = 'classic', onEngineUnavailable }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 800, h: 600 });
   // the camera is fitted to the canvas's SHAPE: a portrait canvas needs the
@@ -155,12 +141,7 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
   const distMaxRef = useRef(distMax);
   distMaxRef.current = distMax;
   const setCam = onCamera;
-  const [flying, setFlying] = useState(false);
   const tweenSignal = useRef({ cancelled: false });
-  const flySignal = useRef<{ cancelled: boolean } | null>(null);
-  const flyGoal = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
-  // the seq that already flew — the very first route shown must NOT auto-play
-  const flownSeq = useRef<number | null>(null);
   const hitsRef = useRef<{ pins: PinHit[]; aisles: AisleHit[] }>({ pins: [], aisles: [] });
   /** edit mode: the pin a press began on — its tap-select wins over the
    *  fixture behind it (2D's pendingPin pattern) */
@@ -185,8 +166,6 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
   const midPan = useRef<{ sx: number; sy: number; tx: number; ty: number; yaw: number } | null>(null);
   const camRef = useRef(cam);
   camRef.current = cam;
-  const floorRef = useRef(floor);
-  floorRef.current = floor;
 
   // ---- the WebGL engine ----
   // Asked for by the caller, but drawing only once the module is in and a
@@ -214,13 +193,14 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
    * Move the camera. The new position is noted at once — not once React gets
    * round to re-rendering — so the next pointer event of the same drag builds
    * on it, and the WebGL engine draws it in the very next frame. (The classic
-   * engine still draws from the re-render, as it always has.)
+   * engine still draws from the re-render, as it always has.) Bound to just
+   * what it reads, so the wheel listener below is not re-attached per render.
    */
-  const moveCam = (next: Camera3D) => {
+  const moveCam = useCallback((next: Camera3D) => {
     if (!edit) camRef.current = next;
     setCam(next);
     requestDraw();
-  };
+  }, [edit, setCam, requestDraw]);
 
   useEffect(() => {
     if (!wantGl) return;
@@ -284,11 +264,8 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
           const size = shelfItemSize(a.el);
           // per-pin marker size from the editor's "Size on map" (meta.pinW/pinH)
           // wins over the shelf-wide drawn size — visible in 3D like in 2D
-          let pinSize: { w: number; h: number } | null = null;
-          try {
-            const pm = JSON.parse(p.location.meta || '{}');
-            if (typeof pm.pinW === 'number' && typeof pm.pinH === 'number') pinSize = { w: pm.pinW, h: pm.pinH };
-          } catch { /* unparseable meta → shelf default */ }
+          const pm = metaOf(p.location);
+          const pinSize = typeof pm.pinW === 'number' && typeof pm.pinH === 'number' ? { w: pm.pinW, h: pm.pinH } : null;
           // facing runs scale with the shelf: a 19 m gondola carries wider
           // items than a 2 m checkout counter (clamped to stay sensible)
           const run = shelfRunLength(a.el);
@@ -360,14 +337,11 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
   // any camera angle. Rebuilt only when the data changes, never per frame.
   // the stocking is a layer of its own: both engines rebuild only it when
   // the facings change (a hover lifts one), never the fixtures around them
-  const stockFacesList = useMemo(() => buildStockFaces(stocking, theme), [stocking, theme]);
+  const stockFacesList = useMemo(() => buildStockFaces(stocking), [stocking]);
   const bspInput = useMemo(() => [...sceneFaces, ...stockFacesList], [sceneFaces, stockFacesList]);
   // the route is NOT in the BSP — shelves would occlude the very line the
   // shopper is following. It renders as a translucent overlay pass on top.
-  const routeFacesMemo = useMemo(
-    () => (route && route.length > 1 ? routeFaces(route, theme) : []),
-    [route, theme]
-  );
+  const routeFacesMemo = useMemo(() => (route && route.length > 1 ? routeFaces(route) : []), [route]);
   // the classic engine's depth ordering. WebGL needs none of it — the depth
   // buffer does that job — so it is not built while WebGL is drawing, and is
   // rebuilt on a switch back.
@@ -464,7 +438,7 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
         const g = el.geom as { x: number; y: number; w: number; h: number; rot: number };
         replace(
           elements.map((x) =>
-            x.id === selectedId ? { ...x, geom: { ...g, rot: (((g.rot + 90) % 360) + 360) % 360 } } : x
+            x.id === selectedId ? withGeom(x, { ...g, rot: (((g.rot + 90) % 360) + 360) % 360 }) : x
           ),
           'push'
         );
@@ -487,103 +461,6 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
     return () => window.removeEventListener('keydown', onKey);
   }, [edit, selectedId, elements, grid, onElementsChange, onSelectElement]);
 
-  /** Overview framing above a point — same angle as the flight, pulled back. */
-  const overviewOf = (x: number, y: number): Partial<Camera3D> => {
-    const span = Math.max(floorRef.current.width_m, floorRef.current.height_m);
-    return { tx: x, ty: y, tz: 0, dist: Math.min(42, Math.max(14, span / 2)), pitch: FLIGHT_PITCH };
-  };
-
-  const stopFlySignal = () => {
-    if (flySignal.current) flySignal.current.cancelled = true;
-    flySignal.current = null;
-    setFlying(false);
-  };
-
-  const arriveAt = (x: number, y: number) => {
-    stopFlySignal();
-    tweenSignal.current.cancelled = true;
-    const signal = { cancelled: false };
-    tweenSignal.current = signal;
-    tweenCamera(camRef.current, overviewOf(x, y), moveCam, signal);
-  };
-
-  // the fly-through: glide in → walk the route → rise to an overview of the item.
-  // Only plays when the seq moves past the one already flown (the "Fly" button).
-  useEffect(() => {
-    if (!flythrough || flythrough.points.length < 2) return;
-    if (flownSeq.current === null) {
-      flownSeq.current = flythrough.seq; // first observation never auto-plays
-      return;
-    }
-    if (flownSeq.current === flythrough.seq) return;
-    flownSeq.current = flythrough.seq;
-    tweenSignal.current.cancelled = true;
-    stopFlySignal();
-    const signal = { cancelled: false };
-    flySignal.current = signal;
-    setFlying(true);
-
-    const sampler = pathSampler(flythrough.points);
-    const goal = flythrough.points[flythrough.points.length - 1];
-    flyGoal.current = { x: goal.x, y: goal.y };
-    // G3: honor prefers-reduced-motion — glide gently to the arrival framing
-    // instead of flying the path
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      signal.cancelled = true;
-      const s2 = { cancelled: false };
-      tweenSignal.current = s2;
-      tweenCamera(camRef.current, overviewOf(goal.x, goal.y), moveCam, s2);
-      return () => {
-        signal.cancelled = true;
-        s2.cancelled = true;
-      };
-    }
-    const flightS = sampler.total;
-    const flightMs = Math.min(FLY_MAX_S, Math.max(FLY_MIN_S, flightS / FLY_SPEED)) * 1000;
-    const camAtS = (s: number) =>
-      camFromEyeLook(
-        { x: sampler.at(s - EYE_BACK).x, y: sampler.at(s - EYE_BACK).y, z: EYE_Z },
-        { x: sampler.at(s + LOOK_AHEAD).x, y: sampler.at(s + LOOK_AHEAD).y, z: LOOK_Z }
-      );
-    const startCam = camAtS(0);
-    const from = camRef.current;
-    const t0 = performance.now();
-
-    const step = (now: number) => {
-      if (signal.cancelled) return;
-      const t = now - t0;
-      if (t < APPROACH_MS) {
-        // glide from wherever the camera is to the path's start position
-        const e = easeOut(t / APPROACH_MS);
-        moveCam({
-          yaw: lerpAngle(from.yaw, startCam.yaw, e),
-          pitch: lerp(from.pitch, startCam.pitch, e),
-          dist: lerp(from.dist, startCam.dist, e),
-          tx: lerp(from.tx, startCam.tx, e),
-          ty: lerp(from.ty, startCam.ty, e),
-          tz: lerp(from.tz, startCam.tz, e),
-        });
-      } else if (t < APPROACH_MS + flightMs) {
-        const s = ((t - APPROACH_MS) / flightMs) * flightS;
-        moveCam(camAtS(s));
-      } else {
-        setFlying(false);
-        flySignal.current = null;
-        const signal2 = { cancelled: false };
-        tweenSignal.current = signal2;
-        tweenCamera(camRef.current, overviewOf(goal.x, goal.y), moveCam, signal2);
-        return;
-      }
-      requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
-
-    return () => {
-      signal.cancelled = true;
-      setFlying(false);
-    };
-  }, [flythrough?.seq]); // eslint-disable-line react-hooks/exhaustive-deps
-
   // where every tappable item stands. The anchors do not depend on the
   // camera, so this is worked out when the items or the focus change — not on
   // every frame of a drag.
@@ -605,20 +482,15 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
     // a focused group pin floats its GROUP's title (the shelf label) — the
     // shopper lands on the group, not on one item's name
     const groupTitleOf = (loc: { meta?: string }, fallbackEl?: MapElement): string | undefined => {
-      let el: MapElement | undefined;
-      try {
-        const m = JSON.parse(loc.meta || '{}');
-        if (typeof m.shelfId === 'string') el = elements.find((e) => e.id === m.shelfId);
-      } catch { /* no meta */ }
+      const shelfId = metaOf(loc).shelfId;
+      let el = typeof shelfId === 'string' ? elements.find((e) => e.id === shelfId) : undefined;
       // seeded/legacy pins carry no meta.shelfId — fall back to the shelf the
       // pin renders against
       if (!el) el = fallbackEl;
       if (!el) return undefined;
       // the shelf's groupLabelHidden hides the group's map label in 3D too —
       // independent of the shelf's own labelHidden (the element panel toggle)
-      let sm: Record<string, unknown> = {};
-      try { sm = JSON.parse(el.meta || '{}'); } catch { /* no meta */ }
-      if (sm.groupLabelHidden === true) return undefined;
+      if (metaOf(el).groupLabelHidden === true) return undefined;
       return groupDisplayName(el) ?? undefined;
     };
     const targets: Pin3D[] = [];
@@ -699,7 +571,7 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    if (glReady) {
+    if (glReady || !sceneBSP) {
       requestDraw(); // the WebGL frame above; this canvas then carries only the overlay
       return;
     }
@@ -711,7 +583,7 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    hitsRef.current = renderScene(ctx, size.w, size.h, cam, floor, elements, {
+    hitsRef.current = renderScene(ctx, size.w, size.h, cam, elements, {
       bsp: sceneBSP,
       images: photosRef.current,
       overlayFaces: routeFacesMemo,
@@ -722,7 +594,7 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
       selectedId: edit ? selectedId : null,
       hoverId: edit ? hoverPick : null,
     });
-  }, [cam, size, floor, elements, route, routeFacesMemo, sceneBSP, theme, edit, selectedId, hoverPick, photoTick, glReady, pins3d, requestDraw]);
+  }, [cam, size, floor, elements, route, routeFacesMemo, sceneBSP, theme, edit, selectedId, hoverPick, photoTick, glReady, pins3d, tripStops, requestDraw]);
 
   // middle-click autoscroll guard — pointerdown preventDefault can't stop it
   useEffect(() => {
@@ -742,13 +614,12 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
     const onWheel = (e: WheelEvent) => {
       if (wheelZoom === 'ctrl' && !e.ctrlKey && !e.metaKey) return; // let the page scroll
       e.preventDefault();
-      stopFlySignal();
       const c = camRef.current;
       moveCam({ ...c, dist: Math.min(distMaxRef.current, Math.max(DIST_MIN, c.dist * Math.exp(e.deltaY * 0.0016))) });
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, [wheelZoom]);
+  }, [wheelZoom, moveCam]);
 
   /** Ray-pick the fixture under a screen pixel (nearest hit wins). */
   const fixtureAt = (px: number, py: number) => pickFixture(camRef.current, size.w, size.h, px, py, elements);
@@ -766,12 +637,10 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
     if (e.button === 1) {
       e.preventDefault();
       midPan.current = { sx: pt.x, sy: pt.y, tx: cam.tx, ty: cam.ty, yaw: cam.yaw };
-      stopFlySignal();
       tweenSignal.current.cancelled = true;
       return;
     }
     pointers.current.set(e.pointerId, { x: pt.x, y: pt.y });
-    stopFlySignal();
     tweenSignal.current.cancelled = true;
     setHoverAisle(null);
     setHoverShelf(null);
@@ -847,7 +716,7 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
     }
     if (!pointers.current.has(e.pointerId)) {
       // hover (no buttons): aisle symbol tooltip in viewer, move-cursor in edit
-      if (pointers.current.size === 0 && !drag.current && !elDrag.current && !flying) {
+      if (pointers.current.size === 0 && !drag.current && !elDrag.current) {
         const canvas = canvasRef.current;
         if (canvas) {
           const { x: px, y: py } = elPoint(canvas, e);
@@ -1095,11 +964,6 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
           contents={hoverShelfCard.contents}
           kind={hoverShelfEl.type === 'aisle' ? 'aisle' : 'shelf'}
         />
-      )}
-      {flying && (
-        <button className="fly-skip" onClick={() => arriveAt(flyGoal.current.x, flyGoal.current.y)}>
-          Skip flight ✕
-        </button>
       )}
     </>
   );

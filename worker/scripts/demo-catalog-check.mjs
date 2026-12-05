@@ -60,10 +60,9 @@ function tidy(force) {
  * the row's product with another one from the kind ("Garden Hoses Fertilizers").
  */
 async function scan() {
-  const { lineCapacity } = await load("demo-catalog.mjs");
   const words = (text) => new Set(text.toLowerCase().match(/[a-z0-9']+/g) ?? []);
   let flagged = 0;
-  for (const [slug, file] of Object.entries(STORES)) {
+  for (const file of Object.values(STORES)) {
     const table = (await load(`demo-catalog-${file}.mjs`)).default;
     for (const [dept, rows] of Object.entries(table)) {
       for (const line of rows) {
@@ -138,7 +137,7 @@ async function sample(match, n = 6) {
   };
   const pick = (list, k) => list[hash(k * 2654435761) % list.length];
   let seed = 7;
-  for (const [slug, file] of Object.entries(STORES)) {
+  for (const file of Object.values(STORES)) {
     const table = await load(`demo-catalog-${file}.mjs`).then((m) => m.default, () => ({}));
     for (const [dept, rows] of Object.entries(table)) {
       if (!dept.toUpperCase().includes(match.toUpperCase())) continue;

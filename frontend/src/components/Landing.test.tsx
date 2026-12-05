@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ShelfCard, type PlanogramPick } from './Landing';
+import { LoadedImage } from '../test/loadedImage';
 import type { Product } from '../types';
 import type { ShelfLayout } from '../lib/shelfLayout';
 
@@ -24,18 +25,6 @@ const pickOf = (board: ShelfLayout): PlanogramPick => ({
   layout: board, board, label: board.label, store: 'Home Depot', slug: 'home-depot-example',
   total: board.bays[0]!.slots.length, coverage: 1, cols: 2, score: 100,
 });
-
-/** jsdom never loads an image. This one has "read" its size the moment its
- *  url is set, so the card fits each photo's frame exactly as a browser does. */
-class LoadedImage {
-  onload: (() => void) | null = null;
-  onerror: (() => void) | null = null;
-  naturalWidth = 400;
-  naturalHeight = 200;
-  set src(_url: string) {
-    setTimeout(() => this.onload?.(), 0);
-  }
-}
 
 /** Every facing drawn, with its item's name, its photo and the photo's turn. */
 const facings = (container: HTMLElement) =>

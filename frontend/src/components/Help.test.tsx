@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { FaqModal, SettingsModal } from './Help';
-import { AuthContext, type AuthCtx } from '../App';
+import { AuthContext, type AuthCtx } from '../contexts';
 import { ThemeProvider } from '../theme';
 import { api } from '../api';
 import * as hankoSession from '../lib/hankoSession';

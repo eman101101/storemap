@@ -1,7 +1,9 @@
 # StoreMap — Project Review & Progress Tracker
 
 **As of** 2026-12-04 · **live on item.place** `df58c7c` (Worker version `72dbf495`) —
-the code on `main` is the code that runs; nothing is waiting to deploy
+the code on `main` is the code that runs; nothing committed is waiting to deploy. Two
+further rounds are in the working tree, not yet committed: four shopper-view fixes, then
+safety nets, eleven bug fixes and a refactoring (§7)
 
 This is a plain-language review of every system in the project, the open risks in priority
 order, and a tracker of what is built, committed, live or still open. Read §1–2 for the
@@ -24,10 +26,10 @@ pharmacy, facility) because the wording adapts to the kind of place.
 | | |
 |---|---|
 | Code | `frontend/` React + Vite — 91 TypeScript files, ~26.9k lines including tests · `worker/` Hono + D1 — 41 source files, ~7.9k lines, plus 16 test files · `e2e/` Playwright |
-| Tests (2026-12-04) | worker **134/134** in 14 files (115 unit, 19 on the real runtime) + types clean · frontend **403/403** in 30 files + types clean · e2e **9 journeys** |
+| Tests (2026-12-04) | In the working tree: worker **193/193** in 19 files (173 unit, 20 on the real runtime) + types clean + lint at 0 errors · frontend **485/485** in 37 files + types clean + lint clean · e2e **9 journeys**. Committed and live: worker 134, frontend 403 |
 | Production | Cloudflare Worker `storemap` + D1 + R2 — the only server. Hanko sign-in **on**. Stripe is **not configured**, so the Photo plan is explained but not sold |
-| Deployed | `df58c7c` — everything in the repo: the six features of `4f14bb8`, then one engine, the Photo plan, sessions, the photo meter, the WebGL engine, the seeder fix, and the planogram work of this round |
-| Not deployed | Nothing that runs: a commit after `df58c7c` has only changed this review |
+| Deployed | `df58c7c` — everything committed: the six features of `4f14bb8`, then one engine, the Photo plan, sessions, the photo meter, the WebGL engine, the seeder fix, and the planogram work of this round |
+| Not deployed | In the working tree, not committed: the four shopper-view fixes (search results always carry their photo, a one-line top bar on phones, aisles named in 3D, a rotated planogram photo no longer cut off); and a second round — the CI e2e job fixed, ESLint and the unused checks on, eleven bugs fixed, and the refactoring (editor split into panels and hooks, 3D engine split into modules, typed meta and the element union, Hono conventions, one source for the demo plans) (§7) |
 
 How "what is live" was checked (2026-12-04): `npm run deploy` reported version
 `72dbf495`; the live `/api/auth/me` answers with `photoPlan`; the live database lists
@@ -163,13 +165,15 @@ no longer duplicate the shopper-view and export buttons that the editor already 
 ### 3.4 The 3D view ✅ classic engine · 🟡 WebGL engine: live and on by default, measured only with software GL (R17)
 
 **What it does.** A walk-around 3D view of the same floor, with stocked shelves and a
-route ribbon. The camera flight along the route is written but switched off for now
-(`FLY_ENABLED` in `frontend/src/components/ViewerPage.tsx`).
+route ribbon. A camera flight along the route was written, switched off, and has now
+been removed; selecting an item draws the route and nothing moves on its own.
 
 **Two engines draw the same picture**
 
-- **Classic** (`frontend/src/lib/render3d.ts`): a software renderer written for this
-  project — about 1,700 lines on Canvas 2D, with no WebGL and no 3D library. The camera
+- **Classic** (`frontend/src/lib/` — `camera3d`, `faces`, `sceneBuild`, `bsp`,
+  `classicRenderer`, `overlay`, `labels` and `pickFixture`, imported through the short
+  `render3d.ts` barrel): a software renderer written for this
+  project, on Canvas 2D, with no WebGL and no 3D library. The camera
   orbits a target point on the floor using yaw, pitch and distance. Faces are depth-ordered
   once per data change with a BSP tree, so each frame only projects, clips and draws
   polygons.
@@ -178,9 +182,17 @@ route ribbon. The camera flight along the route is written but switched off for 
   as a lazy chunk (≈530 KB, 134 KB gzipped), and only when a 3D view opens with WebGL
   chosen.
 - **One overlay for both.** Labels, markers and hit positions come from `drawOverlay` in
-  `render3d.ts`. With WebGL, the raster is drawn on a canvas of its own (`.map3d-gl`) and
+  `frontend/src/lib/overlay.ts`. With WebGL, the raster is drawn on a canvas of its own (`.map3d-gl`) and
   the overlay on a transparent Canvas2D above it, so taps, hover cards and labels behave
   the same in either.
+- **Names on the floor (in the working tree, not yet live).** An aisle's name is written
+  along its strip in capitals, as the 2D map has it — the number alone where the strip is
+  too short on screen for the whole name — at any distance, and never over a marker or its
+  label. Three things had kept them off the default 3D view of a big store: a 200 m cull
+  that dropped the far half of the floor, every name measured in the font of the label
+  before it, and names tested as axis-aligned boxes, so a diagonal name crowded out its
+  neighbours. On Home Depot's default view 41 of 43 aisles are now named (none were); on
+  Walmart all 16, on desktop and phone.
 - **Who uses which.** The shopper's 3D view follows a per-device preference
   (`getEnginePref` in `frontend/src/lib/prefs.ts`; WebGL unless this device chose
   otherwise). The switch is on the map, above the zoom buttons, and in Settings → "3D
@@ -245,7 +257,9 @@ the shelf board, and has its border drawn around the image itself. In the editor
 button turns a selected photo a quarter at a time, and the turn survives moving the pin.
 The planogram editor is reached from a pin's panel: click the shelf group's pin on the map,
 then **Edit planogram**. A row of facings wider than the shelf is scaled down together
-instead of piling up.
+instead of piling up. A turned photo is clipped to its upright frame, not to a frame
+turned with it — the rounded clip used to turn with the photo and cut off the top and
+bottom of a photo set upright (fixed in the working tree, not yet live).
 
 **The homepage card** (`ShelfCard` in `frontend/src/components/Landing.tsx`). The two best
 demo shelves, chosen for photo coverage and for how well their size reads on a card
@@ -291,7 +305,9 @@ picked products, and a shopper can paste a list (from a receipt or an order conf
 Search runs in the browser for most stores. When the public payload omits the full product
 list (catalogue stores), it goes to the server, which uses a SQLite full-text index
 (`products_fts`) that matches word prefixes and stays in sync through triggers. SKU and
-barcode match too.
+barcode match too. A result always shows the product's photo, or its category dot when it
+has none — the toggle that used to hide the photos is gone (in the working tree, not yet
+live).
 
 ### 3.9 Search analytics ✅
 
@@ -458,9 +474,11 @@ success code, so Shopify will not resend it.
   inline pre-paint theme script would break. It does send `X-Content-Type-Options`,
   `X-Frame-Options: DENY`, a strict referrer policy, and a permissions policy that allows
   geolocation only from the site itself — for the directory's "near me".
-- **CI** (`.github/workflows/ci.yml`) runs three jobs on every push: `frontend`, `worker`
-  (which builds the SPA first, then typechecks and tests, then runs a non-blocking
-  dependency audit) and `e2e`.
+- **CI** (`.github/workflows/ci.yml`) runs three jobs on every push: `frontend` (lint,
+  tests, build), `worker` (which builds the SPA first, then lints, typechecks and tests,
+  then runs a non-blocking dependency audit) and `e2e` (which installs the frontend's
+  and the Worker's dependencies, because the suite builds the SPA and boots the real
+  Worker).
 - **Dependencies** are few: Hono; React, a router, a QR library, the Hanko widget, three.js
   and two fonts. Stripe, Shopify, R2 signing and the token logic are written by hand with
   no SDK.
@@ -497,23 +515,33 @@ cite found none missing.
 
 **Things to keep an eye on**
 
-- **A few very large files.** `frontend/src/components/EditorPage.tsx` is 4,156 lines,
-  `frontend/src/components/MapCanvas.tsx` 2,047, `worker/src/seed.ts` 1,862,
-  `frontend/src/lib/render3d.ts` 1,768, `frontend/src/components/Map3D.tsx` 1,149. They are
-  coherent, but each is a lot for one file.
+- **A few very large files — smaller than they were, still large.**
+  `frontend/src/components/MapCanvas.tsx` is 1,951 lines, `EditorPage.tsx` 1,494 (from
+  4,156: its panels and hooks now live in `components/editor/`), `ViewerPage.tsx` 1,399,
+  `Map3D.tsx` 1,016. The old 1,768-line `render3d.ts` is eight modules behind a 25-line
+  barrel, and `worker/src/seed.ts` went from 1,862 lines to 420 when the example plans
+  moved to their one source, `worker/scripts/demo-specs.mjs`. `MapCanvas.tsx` is the one
+  that is still a lot for a file.
+- **Lint is at zero errors, not zero warnings.** 50 `no-explicit-any` warnings remain in
+  the Worker (JWT claims, and the Stripe, Shopify and test internals), and 20 effects in
+  the frontend carry `eslint-disable-line react-hooks/exhaustive-deps` — mostly in
+  `MapCanvas`, `Map3D` and `ViewerPage`. Each hides a dependency the effect reads on
+  purpose; making the list honest changes when the effect runs, so they were left.
 - **Two 3D renderers.** They share one set of faces and one overlay, but every drawing
   change now has to look right on both (R17).
 - **Rate limits are kept per Worker instance**, so they throttle bursts rather than hold a
   global quota.
-- **Bundle size.** The main bundle is 652 kB raw and 212 kB gzipped. Two chunks load only
-  when needed: the sign-in widget (169 kB raw, 47 kB gzipped) and three.js (530 kB raw,
-  134 kB gzipped).
+- **Bundle size.** The main bundle is 450 kB raw and 151 kB gzipped (it was 652 before the
+  owner pages became lazy chunks). Chunks that load only when needed: three.js (530 kB
+  raw, 134 kB gzipped), the sign-in widget (169 kB raw, 47 kB gzipped), the editor (126 kB
+  raw, 39 kB gzipped), and the dashboard, stock, directory, sandbox and team pages (3–15 kB
+  each).
 
 | Suite | Runner | Count | Covers |
 |---|---|---|---|
-| `worker/` unit | Vitest, real SQL over a SQLite-backed D1 double (`worker/test/helpers/d1.ts`) | 115 | auth routes, sessions, the photo meter, the plan and its webhooks, migrations and bootstrap, seeding and rebuilds, Shopify, Access and token checks, the stored photos, SEO |
-| `worker/` integration | Vitest, the real Worker runtime through Wrangler's harness (`worker/test/harness.ts`) | 19 | the service and its headers, the built SPA, sign-in and sessions, ownership, product photos metered, bundle import, the Photo plan end to end |
-| `frontend/` | Vitest (jsdom) + `tsc --noEmit` + build | 403 | geometry, routing, both 3D engines, planograms, planogram photos (the Rotate button in the editor and on the homepage card), screen rotation, components |
+| `worker/` unit | Vitest, real SQL over a SQLite-backed D1 double (`worker/test/helpers/d1.ts`); the routes in process through the real Hono app (`worker/test/helpers/api.ts`) | 173 | auth routes, sessions, the photo meter, the plan and its webhooks, migrations and bootstrap, seeding and rebuilds, Shopify, Access and token checks, the stored photos, SEO; and the routes themselves — who may do what, what each field accepts, deleting and duplicating a store, the public search and its limit, the transfer bundle |
+| `worker/` integration | Vitest, the real Worker runtime through Wrangler's harness (`worker/test/harness.ts`) | 20 | the service and its headers, the built SPA, sign-in and sessions, ownership, product photos metered, bundle import, a Shopify event delivered twice, the Photo plan end to end |
+| `frontend/` | Vitest (jsdom) + `tsc --noEmit` + build | 485 | geometry, routing, both 3D engines, planograms, planogram photos (the Rotate button in the editor and on the homepage card), screen rotation, the editor's hooks (pins, autosave, side panel, product placement, planogram edits, tour), typed meta and elements, components |
 | `e2e/` | Playwright, real Worker and real browser | 9 | shopper search → route → 2D → 3D, a multi-stop trip, social tags, Hanko-only sign-in, signing out ends the session, the 3D engine switch, buying the Photo plan against a Stripe stand-in, the plan without Stripe, the editor |
 
 The integration tests and the e2e suite need the SPA built first, because the Worker they
@@ -577,6 +605,11 @@ migrations 024–026; its six stores (the three examples and three customer stor
 1,965 products were the same before and after. The demo photos were then loaded into it:
 20 written (the 18 the live database lacked and the 2 re-picked below), none removed.
 
+Nothing since `df58c7c` has changed what runs. Two rounds are in the working tree, tests
+green, not committed, not live: the four shopper-view fixes listed under "Not deployed"
+above, and the safety-net and refactoring round that follows it — both written up at the
+top of §7.
+
 ### 6.2 Feature tracker
 
 | What | Status | To finish it |
@@ -612,6 +645,10 @@ migrations 024–026; its six stores (the three examples and three customer stor
 | Store directory with ownership verification | ✅ | — |
 | Any-building vocabulary and templates | ✅ | — |
 | Shopify sync | 🟡 code is live | Connect a real shop once you have a custom app token |
+| Shopper-view round: search results always carry their photo, a one-line top bar on phones, aisle names in 3D, rotated planogram photos no longer cut off | 🟡 in the working tree — tests green, not committed, not live | Commit and deploy |
+| Safety nets: the CI e2e job fixed, ESLint in both packages, unused checks on | 🟡 in the working tree — lint at 0 errors (50 warnings left) | Clear the `any` warnings and the 20 hook-dependency suppressions, or accept them |
+| Eleven bug fixes: export/import in the signed-in editor, a bundle's pin placement, the migration runner, orphaned crops in R2, the N+1 duplicate, webhook dedupe, the JWKS key lookup, the public search limit, sandbox pin-move parity, the error boundary | 🟡 in the working tree — each has a test that fails on the old code | Commit and deploy |
+| Refactoring: the editor split into panels and hooks, the 3D engine into modules, typed meta and the element union, lazy routes, dead code removed; Hono conventions and one source for the demo plans in the Worker | 🟡 in the working tree — no behaviour meant to change | Commit and deploy; `MapCanvas.tsx` (1,951 lines) is the next file to split |
 
 ### 6.3 What is not built yet
 
@@ -704,6 +741,86 @@ About five minutes, all read-only:
 ---
 
 ## 7. Change log
+
+**2026-12-04 — in the working tree, not committed: safety nets, eleven fixes, the
+refactoring**
+
+- **Safety nets.** The CI job that runs the e2e suite could not build the SPA — it never
+  installed the frontend's dependencies — and does now; lint runs in both packages before
+  the tests. ESLint was added to the frontend and the Worker (a flat config;
+  `react-hooks/exhaustive-deps` is an error), and both `tsconfig`s turn on
+  `noUnusedLocals` and `noUnusedParameters`, so a declared-but-unused value fails the build.
+- **Eleven bugs**, each with a test that fails on the old code:
+  1. **Export and Import did nothing in the signed-in editor.** Both called the sandbox
+     alone; a signed-in owner now downloads through the API and imports as a new draft.
+  2. **A transfer bundle lost a pin's shelf.** A pin now travels with its shelf as the
+     bundle's own index and with the rest of its meta, on the server and in the sandbox
+     alike (which follow the same rules for a hand-edited bundle).
+  3. **The CI e2e job** (above).
+  4. **The migration runner** abandoned the rest of a migration when one of its statements
+     had already been applied by another cold start — and recorded it as done. The guard is
+     per statement now.
+  5. **Deleting a store** left its products' cropped photos in R2.
+  6. **Duplicating a store** read it with one query per floor and per product; three bulk
+     queries, however large the store.
+  7. **Shopify webhooks** were deduplicated by look-then-insert; one
+     `INSERT … ON CONFLICT DO NOTHING` decides, so two overlapping deliveries cannot both
+     get through.
+  8. **A token signed with a key the cached JWKS had not seen** was checked against the
+     first key in the set. The provider is asked again, past the cache (at most once every
+     30 s), and a named key that is still missing is a miss.
+  9. **The public search had no rate limit.** 120 a minute per address.
+  10. **The sandbox and the server moved a pin differently:** a re-placed pin stayed on the
+     map as a second one until reload.
+  11. **No error boundary:** a page that threw while rendering blanked the whole app. Every
+     route now sits behind one.
+- **Two more, found while reviewing the Worker's diff:** duplicating a store copied each
+  pin's `shelfId` as it was, so every pin in the clone named a shelf of the *original* —
+  no shelf of the clone showed anything on it — and the clone lost the store's `kind`.
+- **Three more, found by writing the editor hooks' tests first:** "Add copy" stacked a
+  copy on its original whenever the original was alone on its row; creating an item group
+  lost the shelf's label and planogram length; an edit made while an autosave write was in
+  flight was lost under "saved". Each is fixed and covered.
+- **The refactoring.** `EditorPage.tsx` went from 4,097 lines to 1,494: its panels and six
+  hooks — pins, autosave, side panel, product placement, planogram edits, tour steps — live
+  in `components/editor/`, the hooks written tests-first (71 tests). The 1,768-line
+  `render3d.ts` is eight modules behind a 25-line barrel. Element and pin meta is read
+  through one typed parser (`metaOf`), and the parsed element is a union on its shape, so
+  69 geometry casts are gone. Dead code removed: the route flight, the viewer's directory
+  panel, the draft-preview pipeline, `shelfBounds`, `pathSampler`, `camFromEyeLook`,
+  `aisleMidpoint`, unused exports and their styles. Every page but the landing and the
+  shopper view is lazy-loaded, which took the main bundle from 652 kB to 450 kB. In the
+  Worker: Hono's own conventions replace hand-rolled ones (a typed environment, loaders
+  that throw the 404, one `onError`, `hono/cookie` — `cookies.ts` is gone), and the three
+  example plans live in one file, `worker/scripts/demo-specs.mjs`, with `seed.ts` down
+  from 1,862 lines to 420.
+- **Tests.** Worker 193 in 19 files (20 on the real runtime), frontend 485 in 37 files,
+  e2e 9 — all green, with lint at 0 errors and the Worker bundling in a deploy dry-run.
+- **Not committed, not deployed** — waiting for the word.
+
+**2026-12-04 — in the working tree, not committed: four shopper-view fixes**
+
+- **Search results always show photos.** The 🖼 toggle in the store view's search box is
+  gone, with the setting behind it: a result shows the product's photo, or its category
+  dot when it has none.
+- **Top bar on phones.** The site's top bar — brand, "Find a store", Account — no longer
+  wraps at phone widths: it stays one line down to 320 px, and under 340 px the Account
+  button keeps its icon and drop-down arrow without the word.
+- **Aisle names in 3D.** The 3D view named no aisle at the default view of a big store;
+  the 2D map names them all. Now each aisle's name lies along its strip in capitals, the
+  number alone where the strip is too short, on both engines (it is the shared overlay
+  that writes them) and at any distance. Home Depot's default view names 41 of 43 aisles,
+  Walmart's all 16, on desktop and on a phone. Three causes are fixed in
+  `drawOverlay` (`frontend/src/lib/overlay.ts`; it was still in `render3d.ts` when this
+  was written): the 200 m cull on the far half of a
+  large floor, names measured in the font of the previous label, and collision tested on
+  axis-aligned boxes. Names also no longer print over a marker or its label.
+- **Rotated planogram photos.** A photo turned upright in a planogram lost its top and
+  bottom: the rounded clip turned with the photo. The clip now sits on a frame that is
+  never turned.
+- **Tests.** Frontend 416 (new: 12 for the 3D names and their helpers, 1 for the clip;
+  the search box's toggle tests became "there is no toggle").
+- **Not committed, not deployed** — waiting for the word.
 
 **2026-12-04 — deployed; Rotate on the homepage planogram; two demo photos re-picked**
 

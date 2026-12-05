@@ -1,37 +1,55 @@
 /** Tests for the lightweight 3D renderer — projection, mesh building, colors. */
 import { describe, it, expect } from 'vitest';
 import type { Floor, MapElement } from '../types';
-import type { StockItem } from './render3d';
 import { shelfAnchor } from './geometry';
 import { shelfLocalToWorld } from './shelfLayout';
+// the renderer's parts are tested directly — the barrel (./render3d) is the
+// surface the components see, not the whole of it
 import {
-  project, fitCamera, boxFaces, routeFaces, buildSceneFaces, scaleColor, ROUTE, pickFixture,
-  camFromEyeLook, pathSampler, toCamera, clipPolygonNear, stockFaces, subdivideFaces,
-  buildSceneBSP, traverseFaceBSP, MODERN_THEME, DARK_THEME, NEAR,
-  screenToWorldFloor, elementHeight, shelfFaces, shelfDetailForDist, SHELF_LOD, DIST_MIN, DIST_MAX, distMaxFor,
-  labelBox, labelClears, shelfTitleFits, affineFor, quadSkew,
-  type Face, type Camera3D,
-} from './render3d';
+  type Camera3D, project, fitCamera, toCamera, clipPolygonNear, NEAR,
+  screenToWorldFloor, DIST_MIN, DIST_MAX, distMaxFor,
+} from './camera3d';
+import { buildSceneFaces, elementHeight, shelfDetailForDist, SHELF_LOD } from './sceneBuild';
+import {
+  type Face, type StockItem, boxFaces, shelfFaces, routeFaces, stockFaces, subdivideFaces, affineFor, quadSkew, ROUTE,
+} from './faces';
+import { buildSceneBSP, traverseFaceBSP } from './bsp';
+import { pickFixture } from './pickFixture';
+import { drawOverlay } from './overlay';
+import { type LabelSpot, floorLine, labelSpan, aisleNumber, spotOf, spotClears } from './labels';
+import { scaleColor, MODERN_THEME, DARK_THEME } from './mapColors';
+import { makeElement } from '../types';
 
 const floor: Floor = {
   id: 'f1', store_id: 's1', name: 'Main', level: 0, width_m: 20, height_m: 14, background_url: '',
 };
 
 let seq = 0;
-const el = (type: MapElement['type'], shape: MapElement['shape'], geom: unknown): MapElement => ({
-  id: `e${++seq}`,
-  floor_id: 'f1',
-  type,
-  shape,
-  geom: geom as MapElement['geom'],
-  label: '',
-  color: '',
-  meta: '',
-  z_index: 1,
-});
+const el = (type: MapElement['type'], shape: MapElement['shape'], geom: unknown): MapElement =>
+  makeElement(
+    { id: `e${++seq}`, floor_id: 'f1', type, label: '', color: '', meta: '', z_index: 1 },
+    shape,
+    geom,
+  );
 
 const W = 800;
 const H = 600;
+
+/** The axis-aligned box round a label as it lies, and whether two such boxes
+ *  write over each other (a hair of 2 px apart is enough) — the test names
+ *  were put through before they were tested as they lie (see spotClears). */
+const boxRound = (s: LabelSpot) => {
+  const c = Math.abs(Math.cos(s.rot));
+  const n = Math.abs(Math.sin(s.rot));
+  const hw = s.hw * c + s.hh * n;
+  const hh = s.hw * n + s.hh * c;
+  return { x0: s.x - hw, y0: s.y - hh, x1: s.x + hw, y1: s.y + hh };
+};
+const boxesOverlap = (a: LabelSpot, b: LabelSpot, pad = 2) => {
+  const p = boxRound(a);
+  const q = boxRound(b);
+  return p.x0 < q.x1 + pad && p.x1 > q.x0 - pad && p.y0 < q.y1 + pad && p.y1 > q.y0 - pad;
+};
 
 describe('projection', () => {
   const cam = { yaw: 0, pitch: Math.PI / 2, dist: 30, tx: 10, ty: 7, tz: 0 };
@@ -470,45 +488,6 @@ describe('fitCamera', () => {
   });
 });
 
-describe('camFromEyeLook', () => {
-  it('round-trips: the look-at point projects to the screen center at eye distance', () => {
-    const eye = { x: 5, y: 12, z: 3 };
-    const look = { x: 9, y: 8, z: 1 };
-    const cam = camFromEyeLook(eye, look);
-    const pr = project(cam, W, H, look)!;
-    expect(pr.x).toBeCloseTo(W / 2, 3);
-    expect(pr.y).toBeCloseTo(H / 2, 3);
-    expect(pr.depth).toBeCloseTo(Math.hypot(4, 4, 2), 3);
-  });
-
-  it('looks straight down for an overhead eye', () => {
-    const cam = camFromEyeLook({ x: 0, y: 0, z: 10 }, { x: 0, y: 0, z: 0 });
-    expect(cam.pitch).toBeCloseTo(Math.PI / 2, 5);
-    expect(cam.dist).toBeCloseTo(10);
-  });
-});
-
-describe('pathSampler', () => {
-  it('computes arc length and interpolates linearly', () => {
-    const s = pathSampler([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 5 }]);
-    expect(s.total).toBeCloseTo(15);
-    expect(s.at(5)).toEqual({ x: 5, y: 0 });
-    expect(s.at(12)).toEqual({ x: 10, y: 2 });
-  });
-
-  it('extends straight beyond the ends along the end headings', () => {
-    const s = pathSampler([{ x: 2, y: 0 }, { x: 5, y: 0 }]);
-    expect(s.at(-1)).toEqual({ x: 1, y: 0 });
-    expect(s.at(4)).toEqual({ x: 6, y: 0 });
-  });
-
-  it('heading follows segment directions', () => {
-    const s = pathSampler([{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 3 }]);
-    expect(s.headingAt(1)).toEqual({ x: 1, y: 0 });
-    expect(s.headingAt(5)).toEqual({ x: 0, y: 1 });
-  });
-});
-
 describe('contact shadows', () => {
   it('are no longer generated — fixtures render clean on the floor', () => {
     const faces = buildSceneFaces(floor, [el('shelf', 'rect', { x: 4, y: 4, w: 3, h: 1, rot: 0 })]);
@@ -839,35 +818,181 @@ describe('stockFaces — per-shelf boards and item size', () => {
   });
 });
 
-describe('labels on the 3D floor', () => {
-  const at = (x: number, y: number, w = 100, h = 12) => labelBox(x, y, w, h);
+describe('aisle names on the 3D floor', () => {
+  const along = (label: string, points: [number, number][]): MapElement => ({ ...el('aisle', 'polyline', points), label });
+  const place = (label: string, x: number, y: number): MapElement => ({ ...el('poi', 'point', { x, y }), label });
+  // the eye `dist` m from the middle of the 20×14 m test floor, at the viewer's usual tilt
+  const cam = (dist: number, yaw = 0): Camera3D => ({ yaw, pitch: 0.95, dist, tx: 10, ty: 7, tz: 0 });
 
-  it('writes a shelf\'s title only along a shelf long enough to hold it', () => {
-    // "Potato Chips" is 74 px; on a 3.5 m run seen up close it fits, from far off it does not
-    expect(shelfTitleFits(74, 180, at(400, 300), [])).toBe(true);
-    expect(shelfTitleFits(74, 60, at(400, 300), [])).toBe(false);
+  /** A canvas that only records: every text drawn or measured, in the font it is in at the time. */
+  function recordingCanvas() {
+    const texts: { op: 'fill' | 'measure'; text: string; x: number; y: number; size: number; bold: boolean; weight: string }[] = [];
+    let font = '10px sans-serif';
+    let x = 0;
+    let y = 0;
+    const stack: [number, number][] = [];
+    const px = () => Number(/([\d.]+)px/.exec(font)?.[1]);
+    const ctx = {
+      get font() { return font; },
+      set font(v: string) { font = v; },
+      save: () => stack.push([x, y]),
+      restore: () => { [x, y] = stack.pop()!; },
+      translate: (dx: number, dy: number) => { x += dx; y += dy; },
+      rotate: () => {},
+      measureText(text: string) {
+        texts.push({ op: 'measure', text, x, y, size: px(), bold: font.startsWith('700 '), weight: font.split(' ')[0]! });
+        return { width: text.length * px() * 0.6 };
+      },
+      fillText(text: string, tx: number, ty: number) {
+        texts.push({ op: 'fill', text, x: x + tx, y: y + ty, size: px(), bold: font.startsWith('700 '), weight: font.split(' ')[0]! });
+      },
+    };
+    for (const op of ['beginPath', 'closePath', 'fill', 'stroke', 'moveTo', 'lineTo', 'arc', 'ellipse', 'clip', 'strokeText', 'setLineDash']) {
+      (ctx as unknown as Record<string, unknown>)[op] = () => {};
+    }
+    const drawn = () => texts.filter((t) => t.op === 'fill');
+    return { ctx: ctx as unknown as CanvasRenderingContext2D, texts, drawn };
+  }
+  /** The overlay over `elements`: every text it wrote (`written`) and where. */
+  const overlay = (elements: MapElement[], camera: Camera3D) => {
+    const c = recordingCanvas();
+    drawOverlay(c.ctx, W, H, camera, elements, {}, MODERN_THEME);
+    // names written on the floor: not a marker's or a disc's glyph (weight 800),
+    // not the label above an aisle's disc (11.5 px, bold)
+    const onFloor = c.drawn().filter((t) => t.weight !== '800' && !(t.size === 11.5 && t.bold)).map((t) => t.text);
+    return { ...c, written: c.drawn().map((t) => t.text), onFloor };
+  };
+
+  it('a name is the aisle\'s number when its name is one — and nothing when it is not', () => {
+    expect(aisleNumber('Aisle 34')).toBe('34');
+    expect(aisleNumber('Aisle 12B')).toBe('12B');
+    expect(aisleNumber('Row 7')).toBe('7');
+    expect(aisleNumber('34')).toBe('34');
+    expect(aisleNumber('Main Street')).toBeNull();
+    expect(aisleNumber('Aisle 3 & 4')).toBeNull();
   });
 
-  it('keeps the first of two titles that would write over each other — the two runs of one gondola', () => {
-    const north = at(400, 300);
-    const south = at(402, 306); // 0.5 m away on the floor: a few pixels apart on screen
-    expect(labelClears(south, [north])).toBe(false);
-    expect(shelfTitleFits(74, 180, south, [north])).toBe(false);
-    const far = at(402, 340); // zoomed in, the runs have come apart
-    expect(shelfTitleFits(74, 180, far, [north])).toBe(true);
+  it('a line of the floor reads left to right from the camera, whichever way it runs', () => {
+    const east = floorLine(cam(30), W, H, { x: 4, y: 7 }, { x: 16, y: 7 })!;
+    expect(east.rot).toBeCloseTo(0, 6);
+    expect(east.runPx).toBeCloseTo(12 * (300 / Math.tan((25 * Math.PI) / 180)) / 30, 0);
+    const west = floorLine(cam(30), W, H, { x: 16, y: 7 }, { x: 4, y: 7 })!;
+    expect(west.rot).toBeCloseTo(0, 6); // flipped, never upside-down
+    expect(west.runPx).toBeCloseTo(east.runPx, 6);
+    // away from the camera: a line running "up" the screen
+    expect(floorLine(cam(30), W, H, { x: 10, y: 10 }, { x: 10, y: 4 })!.rot).toBeCloseTo(-Math.PI / 2, 2);
+    expect(floorLine(cam(30), W, H, { x: 4, y: 7 }, { x: 4, y: 7 })!.runPx).toBe(0);
   });
 
-  it('measures a turned label by the box it takes on screen', () => {
-    const flat = labelBox(100, 100, 80, 10);
-    expect([flat.x0, flat.y0, flat.x1, flat.y1]).toEqual([60, 95, 140, 105]);
-    const upright = labelBox(100, 100, 80, 10, Math.PI / 2);
-    expect(upright.x0).toBeCloseTo(95, 6);
-    expect(upright.y1).toBeCloseTo(140, 6);
+  it('a strip\'s name lies on the segment that holds its middle, at that middle', () => {
+    // 10 of 20 m along an L: its corner, on the leg that leads into it
+    expect(labelSpan([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }])).toEqual({ from: { x: 0, y: 0 }, to: { x: 10, y: 0 }, at: { x: 10, y: 0 } });
+    // 50 % of 14 m is 7 m along: all 5 m of the first leg, 2 m down the second
+    const bent = labelSpan([{ x: 0, y: 0 }, { x: 5, y: 0 }, { x: 5, y: 9 }])!;
+    expect(bent.at.x).toBe(5);
+    expect(bent.at.y).toBeCloseTo(2, 6);
+    expect(bent.from).toEqual({ x: 5, y: 0 });
+    expect(bent.to).toEqual({ x: 5, y: 9 });
+    expect(labelSpan([{ x: 3, y: 4 }])).toEqual({ from: { x: 3, y: 4 }, to: { x: 3, y: 4 }, at: { x: 3, y: 4 } });
+    expect(labelSpan([])).toBeNull();
   });
 
-  it('lets titles sit side by side, a hair apart', () => {
-    expect(labelClears(at(202, 100), [at(100, 100)])).toBe(true); // 2 px between them: the pad
-    expect(labelClears(at(201, 100), [at(100, 100)])).toBe(false); // 1 px: written over
+  it('names as they lie are tested as they lie — a diagonal name does not crowd out its neighbours', () => {
+    // two names along parallel diagonal strips, 16 px apart: their axis-aligned
+    // boxes overlap, the names themselves do not
+    const a = spotOf(100, 100, 48, 8, 0.5);
+    const beside = spotOf(100 - 16 * Math.sin(0.5), 100 + 16 * Math.cos(0.5), 48, 8, 0.5);
+    expect(boxesOverlap(a, beside)).toBe(true);
+    expect(spotClears(a, beside)).toBe(true);
+    const flat = spotOf(100, 100, 48, 8);
+    expect(spotClears(flat, spotOf(100, 109.5, 48, 8))).toBe(false); // centres 9.5 px apart: 1.5 px of floor between
+    expect(spotClears(flat, spotOf(100, 110.1, 48, 8))).toBe(true); // a hair apart is enough
+    expect(spotClears(spotOf(100, 100, 20, 20), spotOf(130, 100, 20, 20))).toBe(true); // two marker heads
+    expect(spotClears(spotOf(100, 100, 20, 20), spotOf(119, 100, 20, 20))).toBe(false);
+  });
+
+  it('an aisle is named in capitals along its strip, in bold, never smaller than 10 px', () => {
+    const { written, drawn } = overlay([along('Aisle 3', [[4, 7], [16, 7]])], cam(30));
+    const name = drawn().find((t) => t.text === 'AISLE 3')!;
+    expect(name.bold).toBe(true);
+    expect(name.size).toBe(10);
+    const at = project(cam(30), W, H, { x: 10, y: 7, z: 0.05 })!; // the strip's middle
+    expect(name.x).toBeCloseTo(at.x, 0);
+    expect(name.y).toBeCloseTo(at.y, 0);
+    expect(written).not.toContain('3'); // the whole name fits: no number stands in
+    expect(written).not.toContain('Aisle 3'); // and nothing floats above the disc
+  });
+
+  it('the far half of a big store keeps its names — a name is not dropped for distance', () => {
+    // 280 m of aisle, 260 m from the eye: past the 200 m cull every other label has
+    const far = along('Aisle 34', [[60, 150], [340, 150]]);
+    const camera: Camera3D = { yaw: 0, pitch: 0.95, dist: 260, tx: 200, ty: 150, tz: 0 };
+    expect(project(camera, W, H, { x: 200, y: 150, z: 0.05 })!.depth).toBeGreaterThan(200);
+    expect(overlay([far], camera).written).toContain('AISLE 34');
+  });
+
+  it('a strip too short on screen for the whole name carries the aisle\'s number alone', () => {
+    // 0.8 m of strip is 17 px at this distance: "AISLE 12" is 48 px, "12" is 12
+    const { written, drawn } = overlay([along('Aisle 12', [[9.6, 7], [10.4, 7]])], cam(30));
+    expect(written).toContain('12');
+    expect(written).not.toContain('AISLE 12');
+    expect(drawn().find((t) => t.text === '12')!.bold).toBe(true);
+  });
+
+  it('an aisle with no number to fall back on keeps its name above its disc, close up', () => {
+    const { drawn } = overlay([along('Main Street', [[9.6, 7], [10.4, 7]])], cam(30));
+    const floating = drawn().find((t) => t.text === 'MAIN STREET')!;
+    expect(floating.size).toBe(11.5);
+    expect(floating.y).toBeLessThan(project(cam(30), W, H, { x: 10, y: 7, z: 0.1 })!.y); // above the disc
+  });
+
+  it('a name is measured in its own font — not in the one the last label left on the canvas', () => {
+    // a marker's label (12 px, bold) is drawn first; "AISLE 3" measured in it
+    // would be 50 px, and the strip (2.15 m = 46 px here) would seem too short
+    const strip = along('Aisle 3', [[8.925, 7], [11.075, 7]]);
+    const runPx = floorLine(cam(30), W, H, { x: 8.925, y: 7 }, { x: 11.075, y: 7 })!.runPx;
+    expect(runPx).toBeGreaterThan(7 * 10 * 0.6);
+    expect(runPx).toBeLessThan(7 * 12 * 0.6);
+    const { texts, written } = overlay([place('Photo Center', 2, 12), strip], cam(30));
+    expect(written).toContain('Photo Center');
+    expect(texts.find((t) => t.op === 'measure' && t.text === 'AISLE 3')).toMatchObject({ size: 10, bold: true });
+    expect(written).toContain('AISLE 3');
+  });
+
+  it('two neighbouring aisles both keep their names when their strips are diagonal on screen', () => {
+    const camera = cam(60, 0.7); // far enough that the aisles' discs are not up
+    const { written, drawn } = overlay([along('Aisle 12', [[2, 5.5], [18, 5.5]]), along('Aisle 13', [[2, 7.5], [18, 7.5]])], camera);
+    expect(written).toEqual(expect.arrayContaining(['AISLE 12', 'AISLE 13']));
+    // …though the box each name takes on screen does write over the other's
+    const [first, second] = ['AISLE 12', 'AISLE 13'].map((t) => drawn().find((d) => d.text === t)!);
+    const rot = floorLine(camera, W, H, { x: 2, y: 5.5 }, { x: 18, y: 5.5 })!.rot;
+    const taken = (d: { x: number; y: number }) => spotOf(d.x, d.y, 8 * 10 * 0.6, 10 * 0.78, rot);
+    expect(boxesOverlap(taken(first), taken(second))).toBe(true);
+  });
+
+  it('a name does not print over a marker or its label', () => {
+    // a marker stands on the strip's middle; from 240 m its pole is 3 px long
+    // and its label lies right where the name would
+    const strip = along('Aisle 7', [[60, 150], [340, 150]]);
+    const camera: Camera3D = { yaw: 0, pitch: 0.95, dist: 240, tx: 200, ty: 150, tz: 0 };
+    expect(overlay([strip], camera).written).toContain('AISLE 7');
+    const { written } = overlay([place('Photo Center', 200, 150), strip], camera);
+    expect(written).toContain('Photo Center');
+    expect(written).not.toContain('AISLE 7');
+    expect(written).not.toContain('7');
+  });
+
+  it('areas are named first, aisles next, shelf titles last', () => {
+    const strip = along('Aisle 2', [[4, 7], [16, 7]]);
+    // a shelf 0.4 m along the floor from the strip: its title lands 10 px from the name
+    const shelf: MapElement = { ...el('shelf', 'rect', { x: 4, y: 7.1, w: 12, h: 0.6, rot: 0 }), label: 'Shelf A' };
+    expect(overlay([shelf, strip], cam(20)).onFloor).toEqual(['AISLE 2']);
+    // …and an area's name right on that spot comes before the aisle's: the
+    // aisle's name gives up the floor (it keeps the label above its disc)
+    const deli: MapElement = { ...el('zone', 'rect', { x: 4, y: 6.7, w: 12, h: 0.6, rot: 0 }), label: 'Deli' };
+    const { written, onFloor } = overlay([shelf, deli, strip], cam(20));
+    expect(onFloor).toEqual(['Deli']);
+    expect(written).toContain('AISLE 2');
   });
 });
 

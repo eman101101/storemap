@@ -10,6 +10,7 @@ import type {
   Category, Floor, MapElementRow, Product, ProductLocation, PublicStorePayload, Store, StoreFull,
 } from './types';
 import { compressImage } from './lib/image';
+import { metaOf } from './types';
 
 type ApiShape = typeof import('./api').api;
 
@@ -139,8 +140,7 @@ export class LocalSession implements EditorApi {
         // stamp the owning shelf from where the live map has the pin — keep
         // the pin's own meta (planogram row, facing + marker size) intact
         const owner = shelfOwnerOf(l, shelfRects);
-        let prev: Record<string, unknown> = {};
-        try { prev = JSON.parse(l.meta || '{}') as Record<string, unknown>; } catch { /* fresh */ }
+        const prev: Record<string, unknown> = metaOf(l);
         const stamped = owner ? { ...prev, shelfId: owner } : prev;
         return { ...l, meta: JSON.stringify(stamped) };
       }),
@@ -264,7 +264,7 @@ export class LocalSession implements EditorApi {
     return { elements };
   }
 
-  async setProductLocation(productId: string, body: { floor_id: string; x: number; y: number; locationId?: string; shelfId?: string; shelfLevel?: number; facingW?: number; pinW?: number; pinH?: number; imgRot?: number; groupOnly?: boolean; groupPin?: boolean }) {
+  async setProductLocation(productId: string, body: { floor_id: string; x: number; y: number; rot?: number; locationId?: string; shelfId?: string; shelfLevel?: number; facingW?: number; pinW?: number; pinH?: number; imgRot?: number; groupOnly?: boolean; groupPin?: boolean }) {
     // `locationId` MOVES that pin in place (meta merges, so planogram edits
     // survive plain re-pins). WITHOUT one a brand-new facing is inserted — a
     // product can hold several pins per floor, matching the server contract.
@@ -273,13 +273,18 @@ export class LocalSession implements EditorApi {
     const prev = body.locationId ? this.locations.find((l) => l.id === body.locationId) : undefined;
     const meta: Record<string, unknown> = {};
     if (prev) {
-      try { Object.assign(meta, JSON.parse(prev.meta || '{}') as Record<string, unknown>); } catch { /* fresh */ }
+      Object.assign(meta, metaOf(prev));
     }
-    if (body.shelfId !== undefined) meta.shelfId = body.shelfId || undefined;
+    // The server's rules (worker/src/routes/catalog.ts, POST /products/:id/locations):
+    // a move carries the pin's whole state. No shelf in the request means the
+    // pin stands on open floor (the editor sends the shelf under the drop
+    // point, or nothing), and the pin's size is clamped. The sandbox used to
+    // keep the old shelf through a drag onto open floor.
+    meta.shelfId = body.shelfId || undefined;
     if (body.shelfLevel !== undefined) meta.shelf_level = body.shelfLevel || undefined;
     if (body.facingW !== undefined) meta.w = body.facingW || undefined;
-    if (body.pinW !== undefined) meta.pinW = body.pinW || undefined;
-    if (body.pinH !== undefined) meta.pinH = body.pinH || undefined;
+    if (body.pinW !== undefined) meta.pinW = Math.min(40, Math.max(0.05, body.pinW));
+    if (body.pinH !== undefined) meta.pinH = Math.min(3, Math.max(0.05, body.pinH));
     // the facing photo's quarter-turn — 0 is a real value (undo the turn), so
     // it is written whenever it is sent
     if (body.imgRot !== undefined) meta.imgRot = (((Math.round(body.imgRot / 90) * 90) % 360) + 360) % 360;
@@ -294,7 +299,7 @@ export class LocalSession implements EditorApi {
       floor_id: body.floor_id,
       x: body.x,
       y: body.y,
-      rot: prev?.rot ?? 0,
+      rot: body.rot ?? 0, // the server's own rotation, not the facing photo's turn
       meta: JSON.stringify(meta),
     };
     this.locations = prev
@@ -452,6 +457,15 @@ export class LocalSession implements EditorApi {
     const floorIndex = new Map(floors.map((f, i) => [String(f.id), i]));
     const catIndex = new Map(this.categories.map((c, i) => [String(c.id), i]));
     const prodIndex = new Map(this.products.map((p, i) => [String(p.id), i]));
+    const elements = floors.flatMap((f) =>
+      (this.rows.get(f.id) ?? []).map((e) => ({
+        floor: floorIndex.get(String(f.id)), type: e.type, shape: e.shape, geometry: e.geometry,
+        label: e.label, color: e.color, meta: e.meta, z_index: e.z_index,
+      }))
+    );
+    const elementIndex = new Map(
+      floors.flatMap((f) => this.rows.get(f.id) ?? []).map((e, i) => [String(e.id), i])
+    );
     return {
       format: 'storemap.export/1',
       version: 1,
@@ -470,16 +484,20 @@ export class LocalSession implements EditorApi {
         description: p.description, price: p.price, image_url: p.image_url, image_crop_url: p.image_crop_url,
         category: p.category_id != null ? catIndex.get(String(p.category_id)) ?? null : null,
       })),
-      elements: floors.flatMap((f) =>
-        (this.rows.get(f.id) ?? []).map((e) => ({
-          floor: floorIndex.get(String(f.id)), type: e.type, shape: e.shape, geometry: e.geometry,
-          label: e.label, color: e.color, meta: e.meta, z_index: e.z_index,
-        }))
-      ),
-      locations: this.locations.map((l) => ({
-        product: prodIndex.get(String(l.product_id)), floor: floorIndex.get(String(l.floor_id)),
-        x: l.x, y: l.y, rot: l.rot,
-      })),
+      elements,
+      // A pin's shelf, facing size and group flags live in its meta. The shelf
+      // travels as the bundle's own index into `elements` — ids are minted
+      // afresh on import, so an id would point at nothing — and the rest of
+      // the meta comes along beside it.
+      locations: this.locations.map((l) => {
+        const parsed: Record<string, unknown> = metaOf(l);
+        const { shelfId, ...rest } = parsed;
+        const shelf = typeof shelfId === 'string' ? elementIndex.get(shelfId) ?? null : null;
+        return {
+          product: prodIndex.get(String(l.product_id)), floor: floorIndex.get(String(l.floor_id)),
+          x: l.x, y: l.y, rot: l.rot, shelf, meta: rest,
+        };
+      }),
       stock: [] as unknown[],
       media: [] as unknown[],
     };
@@ -493,7 +511,8 @@ export class LocalSession implements EditorApi {
     categories?: Array<{ name: string; color?: string; icon?: string }>;
     products?: Array<{ name: string; brand?: string; sku?: string; barcode?: string; description?: string; price?: number | null; image_url?: string; image_crop_url?: string; category?: number | null }>;
     elements?: Array<{ floor?: number; type: string; shape: string; geometry: string; label?: string; color?: string; meta?: string; z_index?: number }>;
-    locations?: Array<{ product?: number; floor?: number; x: number; y: number; rot?: number }>;
+    // a hand-edited bundle can carry anything in a pin's `shelf` and `meta`: both are checked (restoredPinMeta)
+    locations?: Array<{ product?: number; floor?: number; x: number; y: number; rot?: number; shelf?: unknown; meta?: unknown }>;
   }) {
     const floors: Floor[] = (bundle.floors?.length ? bundle.floors : [{}]).map((f, i) => ({
       id: uid(), store_id: 'sandbox', name: f.name || `Floor ${i + 1}`, level: f.level ?? i + 1,
@@ -513,22 +532,26 @@ export class LocalSession implements EditorApi {
       category_id: p.category != null ? catById.get(p.category)?.id ?? null : null,
     }));
     const prodById = new Map(products.map((p, i) => [i, p]));
-    const locations: ProductLocation[] = (bundle.locations ?? []).flatMap((l) => {
-      const prod = l.product != null ? prodById.get(l.product) : undefined;
-      const floor = l.floor != null ? floorById.get(l.floor) : undefined;
-      if (!prod || !floor) return [];
-      return [{ id: uid(), product_id: prod.id, floor_id: floor.id, x: l.x, y: l.y, rot: l.rot ?? 0, meta: '{}' }];
-    });
-    const elements: MapElementRow[] = (bundle.elements ?? []).flatMap((e, i) => {
+    // the elements come first: a pin's shelf is their index in the bundle, and
+    // it has to be re-pointed at the id the element was given here
+    const elements: Array<MapElementRow | null> = (bundle.elements ?? []).map((e, i) => {
       const floor = e.floor != null ? floorById.get(e.floor) : undefined;
-      if (!floor) return [];
-      return [{
+      if (!floor) return null;
+      return {
         id: uid(), floor_id: floor.id,
         type: e.type as MapElementRow['type'], shape: e.shape as MapElementRow['shape'],
         geometry: typeof e.geometry === 'string' ? e.geometry : JSON.stringify(e.geometry),
         label: e.label ?? '', color: e.color ?? '', meta: e.meta ?? '{}', z_index: e.z_index ?? i,
-      }];
+      };
     });
+    const elementIdByIndex = elements.map((e) => e?.id);
+    const locations: ProductLocation[] = (bundle.locations ?? []).flatMap((l) => {
+      const prod = l.product != null ? prodById.get(l.product) : undefined;
+      const floor = l.floor != null ? floorById.get(l.floor) : undefined;
+      if (!prod || !floor) return [];
+      return [{ id: uid(), product_id: prod.id, floor_id: floor.id, x: l.x, y: l.y, rot: l.rot ?? 0, meta: restoredPinMeta(l, elementIdByIndex) }];
+    });
+    const rows: MapElementRow[] = elements.filter((e): e is MapElementRow => e !== null);
     this.store = {
       ...this.store, ...(bundle.store ?? {}), id: this.sandboxId, owner_id: 'sandbox',
       is_public: false,
@@ -537,7 +560,7 @@ export class LocalSession implements EditorApi {
     this.categories = categories;
     this.products = products;
     this.locations = locations;
-    this.rows = new Map(floors.map((f) => [f.id, elements.filter((e) => e.floor_id === f.id)]));
+    this.rows = new Map(floors.map((f) => [f.id, rows.filter((e) => e.floor_id === f.id)]));
     this.logAction('Imported transfer bundle');
   }
 
@@ -551,6 +574,28 @@ export class LocalSession implements EditorApi {
     a.click();
     URL.revokeObjectURL(a.href);
   }
+}
+
+/** The most a restored pin's carried meta may hold — the server's own limit. */
+const PIN_META_MAX = 2000;
+
+/** The meta a restored pin is given — the server's rule
+ *  (`restoredPinMeta` in worker/src/transfer.ts), so a bundle behaves the same
+ *  in the sandbox as on an account. It carries what came beside the shelf, and
+ *  the shelf itself as the id the element was given in THIS import, found
+ *  through the bundle's index into `elements`. A `shelfId` arriving inside the
+ *  carried meta is some other store's id and is never believed; an index that
+ *  is not an integer, or names no restored element, leaves the pin on open
+ *  floor. Meta that is not an object keeps nothing, for there is nothing there
+ *  to keep; more than a row may hold is dropped whole, never cut mid-JSON. An
+ *  older bundle carries neither shelf nor meta, and its pin comes back empty. */
+function restoredPinMeta(l: { shelf?: unknown; meta?: unknown }, elementIds: (string | undefined)[]): string {
+  const carried = l.meta !== null && typeof l.meta === 'object' && !Array.isArray(l.meta) ? l.meta as Record<string, unknown> : {};
+  const { shelfId: _stale, ...rest } = carried;
+  const kept = JSON.stringify(rest).length > PIN_META_MAX ? {} : rest;
+  const shelf = typeof l.shelf === 'number' && Number.isInteger(l.shelf) ? l.shelf : -1;
+  const shelfId = shelf >= 0 ? elementIds[shelf] : undefined;
+  return JSON.stringify(shelfId ? { ...kept, shelfId } : kept);
 }
 
 /** Which shelf rect contains this published pin? Used once when copying a

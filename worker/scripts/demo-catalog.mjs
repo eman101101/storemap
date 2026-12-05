@@ -1,15 +1,17 @@
 /**
- * The bulk of the example stores' catalogues, generated — shared by the Node
- * seeder (worker/scripts/demo-specs.mjs) and the Worker's (worker/src/seed.ts),
- * so both engines hold the very same catalogue.
+ * The bulk of the example stores' catalogues, generated — stocked onto the
+ * floor plans of worker/scripts/demo-specs.mjs, the one source of the example
+ * maps. The Worker's seeder (worker/src/seed.ts) imports that same file (the
+ * Worker bundles it), so what is loaded here lands on the shelves the Worker
+ * seeds; worker/test/seed.test.ts pins those specs.
  *
  * The example stores carry realistic big-box assortments — Walmart 120,000
  * SKUs, Home Depot 40,000, the Convenience Store 8,000 — far more than the demo
  * photo pool covers. The generated items therefore carry NO photo (they
  * planogram as diagram tiles) and real brands (see the demo-catalog-*.mjs
  * line tables). Everything is deterministic: the same call always yields the
- * same catalogue, so re-seeding is stable and a test can hold the two engines
- * equal.
+ * same catalogue, so re-seeding is stable — its rows have stable ids, and the
+ * loader skips a catalogue whose record it already holds.
  *
  * A store's total is split across its departments by SHARES; each department
  * draws its quota from its product grids by hashing, so even a small quota
@@ -95,20 +97,6 @@ export function apportion(total, weights) {
     left -= 1;
   }
   return out;
-}
-
-
-/**
- * The dimensions a line draws from: how many brands, and — for each of its
- * products — how many flavours, grades, sizes and packs. A pack its kind
- * lists twice is drawn twice as often, so the PACK list keeps its repeats.
- */
-function lineParts(line) {
-  return {
-    brands: line.brands,
-    packs: line.packs,
-    products: line.products.map((p) => ({ ...p, distinctPacks: new Set(line.packs).size })),
-  };
 }
 
 /** How many distinct products a line can form at most. */
@@ -260,7 +248,7 @@ export function generateCatalog(slug, baseCount) {
         rows.push(...lineSampler(rowsOf[fi], fi + di * 101, taken, count, fi).map((made) => ({ ...made, category })));
       });
     } catch (err) {
-      throw new Error(`${slug}, "${category}": ${err.message}`);
+      throw new Error(`${slug}, "${category}": ${err.message}`, { cause: err });
     }
     if (rows.length !== quota) throw new Error(`${slug}: "${category}" drew ${rows.length} of its ${quota} SKUs`);
     // brand-blocked, like a real planogram: the same brand's items sit together
@@ -333,7 +321,7 @@ function stableId(key) {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
 
-/** The shelf a facing belongs to, in spec order (the order the seeders write elements). */
+/** The shelf a facing belongs to, in spec order (the order the seeder writes elements). */
 export function specShelves(spec) {
   const shelves = [];
   spec.elements.forEach((e, index) => {

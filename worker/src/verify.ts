@@ -7,7 +7,6 @@
  *  only, the hostname resolved first and refused if it is private, loopback
  *  or link-local, and redirects followed by hand with the check on every hop.
  */
-import type { Env } from './config';
 import { randomToken } from './util';
 
 const META_RE = /<meta[^>]+name=["']storemap-verify["'][^>]*content=["']([^"']+)["']/i;

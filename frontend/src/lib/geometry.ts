@@ -1,4 +1,4 @@
-import type { MapElement, PolyGeom, RectGeom, PointGeom } from '../types';
+import { withGeom, type MapElement, type RectGeom, type PolyElement } from '../types';
 
 export interface Viewport {
   scale: number; // screen px per meter
@@ -95,9 +95,8 @@ export function rectCorners(r: RectGeom): WorldPt[] {
   }));
 }
 
-export function polyPoints(el: MapElement): WorldPt[] {
-  const g = el.geom as PolyGeom;
-  return g.map(([x, y]) => ({ x, y }));
+export function polyPoints(el: PolyElement): WorldPt[] {
+  return el.geom.map(([x, y]) => ({ x, y }));
 }
 
 /** Point at 50% of a polyline's arc length — always lies ON the line, unlike
@@ -142,9 +141,9 @@ export function distToPolyline(p: WorldPt, pts: WorldPt[]): number {
 
 /** Points for any element shape (rect corners, polygon/line vertices, or single point). */
 export function elementPoints(el: MapElement): WorldPt[] {
-  if (el.shape === 'rect') return rectCorners(el.geom as RectGeom);
+  if (el.shape === 'rect') return rectCorners(el.geom);
   if (el.shape === 'point') {
-    const p = el.geom as PointGeom;
+    const p = el.geom;
     return [p];
   }
   return polyPoints(el);
@@ -202,7 +201,7 @@ export function shelfAnchor(p: WorldPt, elements: MapElement[], maxDist = 1.4): 
   let bestD = Infinity;
   for (const el of elements) {
     if (el.type !== 'shelf' || el.shape !== 'rect') continue;
-    const corners = rectCorners(el.geom as RectGeom);
+    const corners = rectCorners(el.geom);
     const cx = corners.reduce((a, c) => a + c.x / 4, 0);
     const cy = corners.reduce((a, c) => a + c.y / 4, 0);
     for (let i = 0; i < 4; i++) {
@@ -229,11 +228,11 @@ export function shelfAnchor(p: WorldPt, elements: MapElement[], maxDist = 1.4): 
 /** Point-in-shape or near-boundary hit test, with tolerance in world meters. */
 export function elementContains(el: MapElement, p: WorldPt, tol = 0.4): boolean {
   if (el.shape === 'point') {
-    const g = el.geom as PointGeom;
+    const g = el.geom;
     return Math.hypot(g.x - p.x, g.y - p.y) <= tol + 0.6;
   }
   if (el.shape === 'rect') {
-    const r = el.geom as RectGeom;
+    const r = el.geom;
     const corners = rectCorners(r);
     // inverse-rotate p around center, then AABB test
     const cx = r.x + r.w / 2;
@@ -275,22 +274,12 @@ function edgeHit(pts: WorldPt[], p: WorldPt, tol: number, open: boolean): boolea
 
 /** Move an element by (dx, dy) world meters. */
 export function translateElement(el: MapElement, dx: number, dy: number): MapElement {
-  if (el.shape === 'rect') {
-    const g = { ...(el.geom as RectGeom) };
-    g.x += dx;
-    g.y += dy;
-    return { ...el, geom: g };
-  }
-  if (el.shape === 'point') {
-    const g = el.geom as PointGeom;
-    return { ...el, geom: { x: g.x + dx, y: g.y + dy } };
-  }
-  const g = (el.geom as PolyGeom).map(([x, y]) => [x + dx, y + dy] as [number, number]);
-  return { ...el, geom: g };
+  if (el.shape === 'rect') return withGeom(el, { ...el.geom, x: el.geom.x + dx, y: el.geom.y + dy });
+  if (el.shape === 'point') return withGeom(el, { x: el.geom.x + dx, y: el.geom.y + dy });
+  return withGeom(el, el.geom.map(([x, y]) => [x + dx, y + dy] as [number, number]));
 }
 
-export const HANDLE_TYPES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'] as const;
-export type HandleType = (typeof HANDLE_TYPES)[number];
+export type HandleType = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 
 /**
  * Resize a rect by dragging one of 8 handles. The rect is rotated around its

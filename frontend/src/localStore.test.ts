@@ -81,8 +81,79 @@ describe('LocalSession (no-account sandbox)', () => {
     expect(bundle.products[0]).toMatchObject({ name: 'Milk', category: 0 });
     expect(bundle.products[1]).toMatchObject({ name: 'Bread', category: null });
     expect(bundle.elements[0]).toMatchObject({ floor: 0, type: 'shelf', label: 'Aisle 1' });
-    expect(bundle.locations).toEqual([{ product: 0, floor: 0, x: 2, y: 3, rot: 0 }]);
+    expect(bundle.locations).toEqual([{ product: 0, floor: 0, x: 2, y: 3, rot: 0, shelf: null, meta: {} }]);
     expect(bundle.media).toEqual([]);
+  });
+
+  it('a pin keeps its shelf through a round trip: the shelf travels as the bundle\'s own index', async () => {
+    const s = LocalSession.fromPublic(payload);
+    await s.setProductLocation('p1', { floor_id: 'f1', x: 2, y: 3, locationId: 'l1', shelfId: 'e1', shelfLevel: 2, facingW: 0.32, groupPin: true, pinW: 3, pinH: 0.3 });
+    const bundle = s.exportBundle();
+    // the pin's shelf is the bundle's index into elements — an id would point at nothing after import
+    expect(bundle.locations[0]).toMatchObject({ shelf: 0, meta: { shelf_level: 2, w: 0.32, groupPin: true, pinW: 3, pinH: 0.3 } });
+    expect(bundle.locations[0]!.meta).not.toHaveProperty('shelfId');
+
+    const restored = LocalSession.blank();
+    restored.importBundle(bundle);
+    const back = await restored.storeFull();
+    const shelf = back.elements.find((e) => e.label === 'Aisle 1')!;
+    expect(shelf.id).not.toBe('e1'); // the elements were minted afresh…
+    const meta = JSON.parse(back.locations[0]!.meta) as Record<string, unknown>;
+    expect(meta.shelfId).toBe(shelf.id); // …and the pin was re-pointed at its new id
+    expect(meta).toMatchObject({ shelf_level: 2, w: 0.32, groupPin: true, pinW: 3, pinH: 0.3 });
+  });
+
+  it('an older bundle (no shelf, no meta) restores its pins on open floor', async () => {
+    const s = LocalSession.blank();
+    s.importBundle({
+      floors: [{ name: 'Ground' }],
+      products: [{ name: 'Milk' }],
+      elements: [{ floor: 0, type: 'shelf', shape: 'rect', geometry: '{"x":1,"y":1,"w":4,"h":1,"rot":0}' }],
+      locations: [{ product: 0, floor: 0, x: 2, y: 3 }],
+    });
+    expect((await s.storeFull()).locations[0]!.meta).toBe('{}');
+  });
+
+  it('a hand-edited bundle gets the same pins here as on the server: a stale shelfId in the meta is dropped, the shelf index must be an integer, and oversized or non-object meta keeps nothing', async () => {
+    const s = LocalSession.blank();
+    s.importBundle({
+      floors: [{ name: 'Ground' }],
+      products: [{ name: 'Milk' }, { name: 'Bread' }, { name: 'Eggs' }, { name: 'Rice' }, { name: 'Tea' }],
+      elements: [{ floor: 0, type: 'shelf', shape: 'rect', geometry: '{"x":1,"y":1,"w":4,"h":1,"rot":0}' }],
+      locations: [
+        // the shelf is some other store's id: never believed; the bundle's own index decides
+        { product: 0, floor: 0, x: 2, y: 3, shelf: 0, meta: { shelfId: 'e1', shelf_level: 2 } },
+        // no shelf in the bundle: the stale id goes, the rest stays
+        { product: 1, floor: 0, x: 2, y: 3, meta: { shelfId: 'e1', w: 0.4 } },
+        // a shelf that is not an integer index names no element
+        { product: 2, floor: 0, x: 2, y: 3, shelf: '0', meta: { shelf_level: 1 } },
+        // meta that is not an object
+        { product: 3, floor: 0, x: 2, y: 3, shelf: 0, meta: [1, 2] },
+        // more meta than a row may hold: dropped whole, never cut mid-JSON
+        { product: 4, floor: 0, x: 2, y: 3, shelf: 0, meta: { note: 'x'.repeat(2500) } },
+      ],
+    });
+    const metas = (await s.storeFull()).locations.map((l) => JSON.parse(l.meta) as Record<string, unknown>);
+    const shelfId = (await s.storeFull()).elements[0]!.id;
+    expect(metas[0]).toEqual({ shelf_level: 2, shelfId });
+    expect(metas[1]).toEqual({ w: 0.4 });
+    expect(metas[2]).toEqual({ shelf_level: 1 });
+    expect(metas[3]).toEqual({ shelfId });
+    expect(metas[4]).toEqual({ shelfId });
+  });
+
+  it('moving a pin follows the server\'s rules: no shelf in the request means open floor, and sizes are clamped', async () => {
+    const s = LocalSession.fromPublic(payload);
+    const { location } = await s.setProductLocation('p1', { floor_id: 'f1', x: 2, y: 3, shelfId: 'e1', shelfLevel: 1, pinW: 2, pinH: 0.2 });
+    // dragged on within the shelf: the placement and the size come along
+    const onShelf = await s.setProductLocation('p1', { floor_id: 'f1', x: 2.5, y: 3.2, locationId: location.id, shelfId: 'e1' });
+    expect(JSON.parse(onShelf.location.meta)).toMatchObject({ shelfId: 'e1', shelf_level: 1, pinW: 2, pinH: 0.2 });
+    // dragged onto open floor: the shelf is cleared (the editor sends no shelf for it)
+    const off = await s.setProductLocation('p1', { floor_id: 'f1', x: 8, y: 8, locationId: location.id });
+    expect(JSON.parse(off.location.meta)).not.toHaveProperty('shelfId');
+    // the server's clamps: length up to 40 m, height up to 3 m, never under 0.05
+    const huge = await s.setProductLocation('p1', { floor_id: 'f1', x: 2, y: 3, locationId: location.id, shelfId: 'e1', pinW: 99, pinH: 0 });
+    expect(JSON.parse(huge.location.meta)).toMatchObject({ pinW: 40, pinH: 0.05 });
   });
 });
 

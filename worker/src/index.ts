@@ -4,11 +4,10 @@
  * routes, and the built SPA served from the ASSETS binding by the platform.
  */
 import { Hono, type Context } from 'hono';
-import type { Env, AppEnv } from './config';
-import { makeConfig } from './config';
+import { makeConfig, type AppEnv, type Env } from './config';
 import { bootstrap } from './migrate';
 import { attachUser, pruneSessions } from './session';
-import { json } from './http';
+import { json, handleError } from './http';
 import { serveImage } from './storage';
 import { serveMedia } from './media';
 import authRoutes from './routes/auth';
@@ -26,15 +25,17 @@ import { run } from './db';
 import memberRoutes from './routes/members';
 import { sitemap, robots, serveSpa } from './seo';
 
-type AppEnvFull = AppEnv & { Variables: { user: any; config: any; store: any; body: any } };
-
-const app = new Hono<AppEnvFull>();
+const app = new Hono<AppEnv>();
+// An error that escapes a handler answers in JSON, like every deliberate
+// error: an HTTPException (the guards throw these) with its own status,
+// anything else as a 500.
+app.onError(handleError);
 
 /**
  * Keep the request alive until `pending` settles (ctx.waitUntil). The app is
  * also driven without an execution context (the unit tests) — nothing to do there.
  */
-function keepAlive(c: Context<AppEnvFull>, pending: Promise<unknown>): void {
+function keepAlive(c: Context<AppEnv>, pending: Promise<unknown>): void {
   try {
     c.executionCtx.waitUntil(pending);
   } catch {
@@ -109,7 +110,7 @@ app.get('/uploads/:name', async (c) => {
 });
 
 /* ---- Demo product photos (kept in the D1 database — see media.ts) ---- */
-const storedPhoto = async (c: Context<AppEnvFull>, file: string) => {
+const storedPhoto = async (c: Context<AppEnv>, file: string) => {
   const res = await serveMedia(c.env, file, c.req.header('If-None-Match'));
   return res ?? c.body(null, 404);
 };
@@ -137,7 +138,7 @@ async function hourlyJobs(env: Env): Promise<void> {
 }
 
 export default {
-  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+  async scheduled(controller: ScheduledController, env: Env): Promise<void> {
     // the same first-boot bootstrap a request gets (migrations, secret)
     const origin = env.PUBLIC_BASE_URL || 'https://cron.internal';
     const cfg = makeConfig(env, origin);
@@ -145,7 +146,7 @@ export default {
     if (controller.cron === '0 * * * *' || controller.cron === '* * * * *') await hourlyJobs(env);
   },
 
-  async fetch(request: Request, env: Env, ctx: unknown): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     // /s/:slug pages and SEO paths run through the worker (run_worker_first in
     // wrangler.jsonc); everything else is served straight from the asset CDN.
     const url = new URL(request.url);
@@ -156,11 +157,11 @@ export default {
       url.pathname === '/sitemap.xml' ||
       url.pathname === '/robots.txt'
     ) {
-      return app.fetch(request, env, ctx as any);
+      return app.fetch(request, env, ctx);
     }
     if (url.pathname.startsWith('/s/')) {
       // serveSpa needs the Hono context helpers — route through the app.
-      return app.fetch(request, env, ctx as any);
+      return app.fetch(request, env, ctx);
     }
     return env.ASSETS.fetch(request);
   },

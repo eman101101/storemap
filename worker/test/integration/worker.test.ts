@@ -9,9 +9,9 @@ import http from 'node:http';
 // @ts-expect-error — Node's crypto types are not in the worker's tsconfig; tests run under Node
 import { createHmac } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { Env } from '../../src/config';
 import { startServer, type SignedIn, type TestServer } from '../harness';
 import { FREE_PHOTO_BYTES, PLAN_PHOTO_BYTES } from '../../src/photos';
+import { saveIntegration, removeIntegration } from '../../src/shopify';
 
 /** A 1×1 PNG. */
 const PNG = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64'));
@@ -93,6 +93,9 @@ describe('sign-in and sessions', () => {
 
     const out = await owner.fetch('/api/auth/logout', { method: 'POST' });
     expect(out.status).toBe(200);
+    // …and tells the browser to drop the cookie, scoped as it was set (whatever order the attributes come in)
+    const dropped = (out.headers.get('set-cookie') ?? '').split(';').map((part) => part.trim().toLowerCase());
+    expect(dropped.sort()).toEqual(['st_session=', 'max-age=0', 'path=/', 'httponly', 'secure', 'samesite=lax'].sort());
     expect(await sessionsOf(owner.user.id)).toHaveLength(1);
     // the old cookie is signed and unexpired — and worthless: its row is gone
     expect((await owner.json('/api/auth/me')).user).toBeNull();
@@ -419,5 +422,55 @@ describe('the Photo plan', () => {
       await misconfigured.close();
       await new Promise<void>((resolve) => wrong.close(() => resolve()));
     }
+  });
+});
+
+/* ---- Shopify webhooks: signed over the raw body, and each event once ---- */
+
+describe('Shopify webhooks', () => {
+  it('processes an event once, however many times Shopify delivers it: the insert itself turns the repeat away', async () => {
+    const { store } = await makeStore(owner, 'Hook Mart');
+    const { product } = await owner.json(`/api/stores/${store.id}/products`, { method: 'POST', headers: JSONH, body: JSON.stringify({ name: 'Beans', sku: 'HOOK-BEANS-1' }) });
+    await saveIntegration(server.env, store.id, { shop: 'hook-mart.myshopify.com', token: 'token', secret: 'whsec_local' });
+    const stock = async () =>
+      ((await server.env.DB.prepare('SELECT quantity FROM stock_levels WHERE product_id = ?').bind(product.id).first()) as { quantity: number } | null)?.quantity ?? null;
+
+    const body = JSON.stringify({ name: '#1001', line_items: [{ sku: 'HOOK-BEANS-1', quantity: 3 }] });
+    /** One delivery of an event, signed as Shopify signs: HMAC over the raw body
+     *  `signed` — which is what is sent, unless a test is forging. */
+    const deliver = (eventId: string, sent = body, signed = sent) =>
+      server.fetch('/api/webhooks/shopify', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-shopify-topic': 'orders/create',
+          'x-shopify-shop-domain': 'hook-mart.myshopify.com',
+          'x-shopify-hmac-sha256': createHmac('sha256', 'whsec_local').update(signed).digest('base64'),
+          'x-shopify-webhook-id': eventId,
+        },
+        body: sent,
+      });
+    const result = async (res: Response) => ((await res.json()) as { result: Record<string, unknown> }).result;
+
+    // Shopify retries a slow delivery while the first is still being handled: one event, twice at once
+    const overlapping = await Promise.all([deliver('evt-1'), deliver('evt-1')]);
+    expect(overlapping.map((res) => res.status)).toEqual([200, 200]);
+    const outcomes = await Promise.all(overlapping.map(result));
+    expect(outcomes.filter((r) => 'duplicate' in r)).toEqual([{ duplicate: true }]);
+    expect(outcomes.filter((r) => 'adjusted' in r)).toEqual([{ adjusted: 1 }]);
+    expect(await stock()).toBe(-3); // the order took its three units once, not once per delivery
+    expect(await server.env.DB.prepare("SELECT COUNT(*) AS n FROM webhook_events WHERE id = 'evt-1'").first()).toEqual({ n: 1 });
+
+    // another event is another order
+    expect(await result(await deliver('evt-2'))).toEqual({ adjusted: 1 });
+    expect(await stock()).toBe(-6);
+
+    // a signature that was made over other bytes is refused, and nothing moves
+    expect((await deliver('evt-3', body.replace('#1001', '#9999'), body)).status).toBe(401);
+    expect(await stock()).toBe(-6);
+    expect(await server.env.DB.prepare("SELECT COUNT(*) AS n FROM webhook_events WHERE id = 'evt-3'").first()).toEqual({ n: 0 });
+
+    // no later hourly sync should find a shop it cannot reach
+    await removeIntegration(server.env, store.id);
   });
 });

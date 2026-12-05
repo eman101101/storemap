@@ -3,9 +3,9 @@
  *  at rest (sealed.ts). D1 has no transactions, so each write is its own
  *  statement; the sync is idempotent, so a run cut short mid-way is safe. */
 import type { Env } from './config';
-import { first, all, run } from './db';
-import { newId } from './util';
-import { timingSafeEqual, utf8 } from './util';
+import { first, all, run, runMeta } from './db';
+import { encodeBase64 } from 'hono/utils/encode';
+import { newId, timingSafeEqual, utf8 } from './util';
 import { upsertProduct, setStock, adjustStock } from './stock';
 import * as sealed from './sealed';
 
@@ -81,7 +81,7 @@ export async function credentialsFor(env: Env, storeId: string): Promise<{ token
   try {
     return JSON.parse(await sealed.open(env, String(row.credentials)));
   } catch (err) {
-    throw new Error(`Could not open the stored Shopify credentials: ${(err as Error).message}`);
+    throw new Error(`Could not open the stored Shopify credentials: ${(err as Error).message}`, { cause: err });
   }
 }
 
@@ -169,7 +169,7 @@ export async function webhookHmacValid(rawBody: ArrayBuffer | Uint8Array | strin
   const bytes = typeof rawBody === 'string' ? utf8(rawBody) : rawBody instanceof Uint8Array ? rawBody : new Uint8Array(rawBody);
   const key = await crypto.subtle.importKey('raw', utf8(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, bytes as BufferSource));
-  const expected = btoa(String.fromCharCode(...sig));
+  const expected = encodeBase64(sig);
   const a = utf8(expected);
   const b = utf8(header);
   return a.length === b.length && a.length > 0 && timingSafeEqual(a, b);
@@ -177,9 +177,11 @@ export async function webhookHmacValid(rawBody: ArrayBuffer | Uint8Array | strin
 
 export async function handleWebhook(env: Env, storeId: string, { topic, body, eventId }: { topic: string; body: any; eventId?: string }): Promise<Record<string, unknown>> {
   if (eventId) {
-    const before = (await first(env, 'SELECT id FROM webhook_events WHERE id = ?', String(eventId).slice(0, 200))) as { id: string } | null;
-    if (before) return { duplicate: true };
-    await run(env, 'INSERT INTO webhook_events (id) VALUES (?)', String(eventId).slice(0, 200));
+    // One statement decides it: two deliveries of the same event that overlap
+    // cannot both get past a look-before-you-insert. Whichever writes the row
+    // first processes the event; the other changes no row and is a duplicate.
+    const inserted = await runMeta(env, 'INSERT INTO webhook_events (id) VALUES (?) ON CONFLICT(id) DO NOTHING', String(eventId).slice(0, 200));
+    if (!inserted.changes) return { duplicate: true };
   }
   if (topic === 'orders/create') {
     let adjusted = 0;

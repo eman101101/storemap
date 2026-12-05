@@ -149,7 +149,7 @@ export function CameraCaptureModal({
 
 
 /** Compact video-camera glyph marking the camera pad. */
-export const CAMERA_ICON = (
+const CAMERA_ICON = (
   <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" strokeWidth="2.2"
     strokeLinecap="round" strokeLinejoin="round" aria-hidden>
     <path d="M23 7l-7 5 7 5V7z" />
@@ -158,7 +158,7 @@ export const CAMERA_ICON = (
 );
 
 /** Camera with a slash through it — the "controls hidden" toggle state. */
-export const CAMERA_OFF_ICON = (
+const CAMERA_OFF_ICON = (
   <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.2"
     strokeLinecap="round" strokeLinejoin="round" aria-hidden>
     <path d="M23 7l-7 5 7 5V7z" />
@@ -290,7 +290,7 @@ export function CameraPad({
 }
 
 /** Phone-rotate glyph: a device frame with a curved turn arrow. */
-export const ROTATE_SCREEN_ICON = (
+const ROTATE_SCREEN_ICON = (
   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2"
     strokeLinecap="round" strokeLinejoin="round" aria-hidden>
     <rect x="6" y="4" width="12" height="16" rx="2" />

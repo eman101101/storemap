@@ -40,12 +40,20 @@ the team routers at `/api`, `/api/uploads` — and a JSON 404 for the rest of
 `keepAlive(c, pending)` hands a side-effect to `ctx.waitUntil` and tolerates
 having no execution context (the unit tests).
 
+Conventions the handlers follow (Hono's own, not hand-rolled): the app is
+`new Hono<AppEnv>()`, so `c.env` is typed. A loader — `ownedStore`,
+`ownedFloor`, `ownedRow`, `floorOf(rank)`, `featureStore`, `storeOf`,
+`memberOf(rank)`, `productOf` — **throws** the 401 / 403 / 404 as an
+`HTTPException` and returns the row; no handler unwraps a `Response`.
+`app.onError(handleError)` makes those JSON. The loaders sit on individual
+routes, never on a router-wide `use`. Cookies go through `hono/cookie`.
+
 ## `src/config.ts`
 
 | export | behavior |
 |---|---|
 | `Env` | the bindings (`DB`, `MEDIA`, `ASSETS`) and every var the Worker reads: `PUBLIC_BASE_URL`, `SESSION_SECRET`, `HANKO_API_URL`, `HANKO_APP_URL`, `SEED_DEMO`, `STRIPE_SECRET_KEY`, `STRIPE_PHOTO_PRICE_ID`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_API_BASE` (tests only), `CREDENTIALS_KEY`, `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`, `R2_DAILY_BUDGET`, `MAX_UPLOAD_BYTES` |
-| `Config` / `AppEnv` | the per-request config, and the shared Hono generics (`Bindings: Env`; `Variables: user, config, store, body`) |
+| `Config` / `AppEnv` / `AuthedEnv` / `StoreEnv` | the per-request config, and the Hono generics that type it: `AppEnv` (`Bindings: Env`; `Variables: config, user…`), `AuthedEnv` (a request that passed `requireAuth`, so `c.get('user')` is set) and `StoreEnv` (one that passed a store loader) |
 | `makeConfig(env, origin)` | `sessionDays` 30; `publicBaseUrl` = the var or the request origin, trailing slashes stripped; `maxUploadBytes` (10 MB); `seedDemo` = `SEED_DEMO` is not `"false"`; `hanko.{apiUrl, appUrl}` (`appUrl` falls back to `PUBLIC_BASE_URL`, then the origin); `stripe.enabled` = the secret key **and** the Price id are both set |
 | `providersConfigured(config)` | what the browser needs to know: `{ hanko, hankoApiUrl, photoPlan: { available, priceCents, gb } }` |
 | `PHOTO_PLAN` | the plan as advertised — `StoreMap Photos`, 200 cents, USD, 10 GB, every month. The Stripe Price it is sold by must match it (see `verifyPlanPrice`) |
@@ -61,6 +69,7 @@ explicit.
 | `first(env, sql, ...params)` | one row, or null |
 | `all(env, sql, ...params)` | every row |
 | `run(env, sql, ...params)` | a statement with no result set |
+| `runMeta(env, sql, ...params)` | the same, returning D1's `meta` (`changes`, `duration`) — what tells an `INSERT … ON CONFLICT DO NOTHING` whether it wrote a row |
 | `count(env, sql, ...params)` | the first numeric column of the first row |
 | `stmt(env, sql, ...params)` | a prepared, bound statement — what goes into `env.DB.batch([...])` |
 
@@ -68,7 +77,7 @@ explicit.
 
 | export | behavior |
 |---|---|
-| `migrate(env)` | creates the `migrations` ledger if needed and applies every `MIGRATIONS` entry not yet recorded. A plain entry runs statement by statement; an entry flagged `batch` (011, 017, 018 — table rebuilds that need `PRAGMA foreign_keys=OFF` to hold across statements) runs as one D1 batch. `duplicate column` / `already exists` errors are tolerated (another cold start got there first), and the ledger insert is `INSERT OR IGNORE` |
+| `migrate(env)` | creates the `migrations` ledger if needed and applies every `MIGRATIONS` entry not yet recorded. A plain entry runs statement by statement, and the guard is per statement: one that another cold start already applied (`duplicate column` / `already exists` / `unique constraint`) is skipped and the statements after it still run — left inside one try, they would have been abandoned for good, since the migration is recorded as applied below. Any other error fails the run and leaves that migration unrecorded, to run again. An entry flagged `batch` (011, 017, 018 — table rebuilds that need `PRAGMA foreign_keys=OFF` to hold across statements) runs as one D1 batch: whole, or not at all. The ledger insert is `INSERT OR IGNORE` |
 | `bootstrap(env, seedDemo, keepAlive?)` | once per isolate: `migrate`, the session secret, then — if `seedDemo` — `seedDemoMaps`. Resolves with the session secret. Requests that arrive while it runs share the one run: the request that started it hands the promise to `keepAlive`, a waiter gives up on an abandoned run after 10 s (`FOLLOW_MS`) and starts its own, and a failure is never memoised — the isolate heals instead of failing every request for the rest of its life |
 
 `MIGRATIONS` (name → what it adds): `001_initial_schema` (users, stores,
@@ -100,17 +109,15 @@ once.
 | export | behavior |
 |---|---|
 | `json(c, status, body)` | the single JSON egress |
+| `jsonBody(c)` | the request body as an object — the empty object for anything that is not one |
 | `badRequest` / `notFound` | 400 / 404 helpers (`{ error: message }`) |
+| `handleError(err, c)` | what `app.onError` is given: an `HTTPException` keeps its status and message, any other error is a logged 500 — both as JSON `{ error }`, never a text stack |
 | `slugify(text)` | lowercase, NFKD, non-letter/number runs to `-`, trimmed, ≤ 48 chars, fallback `store` |
-| `rateLimit({windowMs, max})` | Hono middleware: a fixed-window limiter per client IP (`cf-connecting-ip`, then `x-forwarded-for`), held in a Map **per isolate** — best-effort burst control, not a global quota. 429 + `Retry-After` |
+| `rateLimit({windowMs, max})` | Hono middleware: a fixed-window limiter per client IP (`cf-connecting-ip`, then `x-forwarded-for`), held in a Map **per isolate** — best-effort burst control, not a global quota. 429 + `Retry-After`. Each route that is open to anyone or expensive sets its own: the v1 API (300 a minute), sign-in (60), the Photo plan (20), product images (30), the public search and the search beacon (120 each), reports (20), geocoding (30), uploads (20) |
 
-## `src/cookies.ts`
-
-| export | behavior |
-|---|---|
-| `parseCookies(c)` | the `Cookie` header as a name → value map |
-| `setCookie(c, name, value, {maxAge, httpOnly, path})` | `Path=/; SameSite=Lax; HttpOnly` and `Secure` — always, because a Worker sits behind a TLS-terminating edge |
-| `setCookieRaw(c, cookie)` / `clearCookie(c, name)` | append a raw `Set-Cookie` / expire one (`Max-Age=0`) |
+There is no `cookies.ts` any more: `getCookie`, `setCookie` and `deleteCookie`
+from `hono/cookie` do it, with the same attributes the hand-rolled helpers set
+(`Path=/; SameSite=Lax; HttpOnly; Secure`).
 
 ## `src/util.ts`
 
@@ -128,9 +135,10 @@ once.
 |---|---|
 | `decodeJwt(token)` | splits/decodes header.payload.signature; throws on malformed |
 | `signHs256(payload, secret)` / `verifyHs256(token, secret)` | sessions: HMAC-SHA256 over WebCrypto; verification re-signs and compares in constant time |
-| `signEs256(payload, keyPem, kid)` | ES256 signing (test fixtures; a PKCS#8 or SEC1 key) |
+| `Jwk` | one of a provider's published keys: a `JsonWebKey` with its `kid` |
 | `fetchJwks(jwksUrl)` | JWKS fetch with a 1 h per-isolate cache and a 10 s timeout |
-| `verifyEs256WithKeys(token, keys, {issuer, audience, nonce})` | an ES256 JWT against a concrete key set — what Cloudflare Access tokens go through |
+| `verifyEs256WithKeys(token, keys, {issuer, audience, nonce})` | an ES256 JWT against a concrete key set — what Cloudflare Access tokens go through. The key is the one the header's `kid` names; only a header with no `kid` at all falls back to the set's first key |
+| `verifyEs256(token, {jwksUrl, …})` | the same against a JWKS endpoint: a token naming a `kid` the cached set has not seen asks the provider again, past the cache — at most once every 30 s per endpoint (`JWKS_REFETCH_MIN_INTERVAL_MS`), so a made-up `kid` cannot drive fetches — which is how a key rotation gets through without an hour of failed sign-ins |
 | `verifyOidcToken(token, {jwksUrl, issuer, audience, nonce, issuerOptional})` | the external-token gate: ES256 or RS256 (the token's own `alg` picks the check), signature via JWKS, issuer (a value or a list; with `issuerOptional` a token with no `iss` passes — Hanko Cloud omits it unless configured), audience (any of a list — the App URL and its bare host: Hanko puts the WebAuthn RP ID in `aud`), `exp` (60 s clock skew), optional `nonce` |
 
 ## `src/session.ts`
@@ -143,7 +151,7 @@ once.
 | `pruneSessions(env)` | the hourly job: `DELETE FROM sessions WHERE expires_at < now` |
 | `clearSession(c)` | expires the cookie (logout always does this too) |
 | `currentUser(c, env)` | verifies the cookie, then **joins `sessions` to `users` on the `sid`**: no row, or an expired one, means anonymous. Falls through to Cloudflare Access (`userFromAccess`) |
-| `attachUser` / `requireAuth` | the auth middleware: `attachUser` sets `c.get('user')` for every `/api` request; `requireAuth` answers 401 when there is none |
+| `attachUser` / `requireAuth` | the auth middleware: `attachUser` sets `c.get('user')` for every `/api` request; `requireAuth` **throws** a 401 `HTTPException` when there is none (the app's `onError` answers it) and otherwise narrows the context to `AuthedEnv` |
 | `upsertUser({provider, sub, email, name, avatarUrl})` | identity merge policy: the same `(provider, provider_sub)` updates the profile; **the same email via a new provider links into the existing user** (one human, one account); otherwise insert |
 
 `UserRow` carries the photo meter (`photo_bytes_used`, `photo_bytes_quota`) and
@@ -162,8 +170,9 @@ the plan (`photo_plan_active`, `photo_plan_renews_at`, `photo_plan_cancel_at`,
 
 | export | behavior |
 |---|---|
-| `ownedStore(c, env, storeId, min='stock')` | loads the store, resolves the caller's role (`roleForStore`), and returns the 404 itself — not 403, no existence leak — when the role falls short. `min` is a rank (`roleAtLeast`) or a capability function |
+| `ownedStore(c, env, storeId, min='stock')` | loads the store, resolves the caller's role (`roleForStore`), and returns the row — or **throws the 404 itself** (an `HTTPException`; the app's `onError` answers it) — not 403, no existence leak — when the role falls short. `min` is a rank (`roleAtLeast`) or a capability function |
 | `ownedFloor(c, env, floorId, min='stock')` | floor → store → the same check; returns the floor row |
+| `ownedRow(c, env, sql, id, what)` | a row that belongs to a store — a category, a product, a pin — for a caller with edit access on that store: `sql` selects it by id together with its `store_id`; no row, or no right on its store, throws the 404 (`<what> not found`) |
 | `catalogCap` | the catalogue's gate as a power, not a rank: everyone but Layout (owner, manager, stock) |
 | `touchStore(c, env, storeId)` | bumps `stores.updated_at` **and drops the store's edge-cached public payload** (`purgeStoreCache`) — the single choke-point every public-data mutation calls |
 
@@ -174,12 +183,12 @@ the plan (`photo_plan_active`, `photo_plan_renews_at`, `photo_plan_cancel_at`,
 | `ROLES` / `INVITE_ROLES` | the ladder `viewer 0 · stock 1 · layout 2 · manager 3 · owner 4`; the roles an invitation can carry (`manager`, `layout`, `stock`, `viewer`) |
 | `roleAtLeast(role, min)` / `canEditMap` / `canEditCatalog` | the rank comparison, and the two write powers checked by name (Layout has the map, Stock the catalogue, Manager and Owner both) |
 | `roleForStore(env, userId, storeId)` | a `store_members` row, else `owner` through `stores.owner_id`, else null |
-| `memberStore(c, env, storeId, min)` | the membership-aware gate: `{ store, role }` or the error Response |
+| `memberStore(c, env, storeId, min)` | the membership-aware gate: `{ store, role }`, or a thrown 404 |
 | `storesForUser(env, userId)` | every store the user owns or is a member of |
 | `listMembers(env, storeId)` | the implicit owner plus the explicit rows, with user info |
 | `createInvitation(env, storeId, email, role, ttlHours=48)` | a `randomToken(24)`; only its SHA-256 is stored |
 | `findInvitation(env, token)` | a live invitation by raw token; null when missing, expired or used |
-| `acceptInvitation(env, token, user)` | the signed-in email must be the invited one; an owner cannot join their own store as a member; upserts the membership and burns the token |
+| `acceptInvitation(env, token, user)` | the signed-in email must be the invited one; an owner cannot join their own store as a member; upserts the membership and burns the token. Returns a result, not a Response: `{ storeId, role }`, or `{ error, status }` for the route to answer with |
 
 ## `src/photos.ts` — the photo meter
 
@@ -252,7 +261,7 @@ runs — so a replayed or concurrent webhook needs no dedupe.
 |---|---|
 | `EXPORT_FORMAT` | `storemap.export/1` |
 | `TransferError` | a bundle the account cannot import; `status` 400, or 402 when it needs more photo storage |
-| `buildExportBundle(env, store, withMedia=true)` | one JSON document: the store's profile, floors, categories, products, elements, pins and stock levels — each row referred to by index — with every internal image read from R2 (`uploads/<name>`) and embedded base64 |
+| `buildExportBundle(env, store, withMedia=true)` | one JSON document: the store's profile (with its `kind`), floors, categories, products, elements, pins and stock levels — each row referred to by index — with every internal image read from R2 (`uploads/<name>`) and embedded base64. A pin travels as `{ product, floor, x, y, rot, shelf, meta }`: `shelf` is the **index** of its element in `elements` (or `null` — open floor, or a shelf the bundle does not carry), and `meta` (`pinInBundle`) is everything else it had, without the `shelfId` |
 | `importBundle(env, userId, bundle, uniqueSlug)` | see the order of operations below |
 
 `importBundle`, in order: (1) the format tag and the `LIMITS` caps (30 floors,
@@ -264,8 +273,14 @@ them to the importer with `chargePhotoIfWithinQuota` — a bundle that does not
 fit is a 402 before a single row is written; (4) re-save the images to R2
 under new names (one that cannot be stored has its charge returned), run the
 elements through `validateElement`, and insert in consecutive 50-statement
-D1 batches — on a failure the charge goes back. The result is always a
-**private draft** owned by the importer.
+D1 batches — on a failure the charge goes back; (5) re-point each pin
+(`restoredPinMeta`): its `shelf` index becomes the id the element was given in
+*this* import, a `shelfId` arriving inside the carried meta is ignored, meta
+that is not an object or is over 2,000 characters (`PIN_META_MAX`) keeps
+nothing, and an older bundle — no `shelf`, no `meta` — restores its pins on
+open floor. The frontend sandbox (`localStore.ts`) reads and writes the same
+bundle with the same rules. The result is always a **private draft** owned by
+the importer.
 
 ## `src/stock.ts`
 
@@ -294,6 +309,10 @@ D1 batches — on a failure the charge goes back. The result is always a
 | export | behavior |
 |---|---|
 | `str(v, {max, allowEmpty})` / `num(v)` | trims/bounds/coerces or returns `undefined` (routes treat `undefined` as invalid) |
+| `STORE_FIELDS` / `PRODUCT_FIELDS` / `CATEGORY_FIELDS` / `FLOOR_FIELDS` | one field schema per resource, read by its POST **and** its PATCH, so the two cannot drift: text is trimmed then capped (`{ text: { max } }`), a number is bounded (`{ number: { min, max } }`) and may be clearable (`nullable`) |
+| `readFields(schema, body)` | the fields the request sent, as they will be stored; a field it did not send is absent, and `undefined` marks one it got wrong |
+| `invalidField(fields)` | the first of those wrong fields, or null — the route's cue for a 400 |
+| `STORE_KINDS` | the kinds of place a map can be (`store`, `warehouse`, `library`, `office`, `pharmacy`, `facility`); mirrored in `frontend/src/lib/vocab.ts` |
 | `validateElement(input)` | the server-side geometry gate: type ∈ `ELEMENT_TYPES` (7); shape legal **for that type** (`TYPE_TO_SHAPE`); geometry accepted as object or JSON string; rect needs finite `x, y, w, h` with `w, h > 0` and normalizes `rot` into `[0,360)`; point needs finite `x, y`; polys are 2..200 `[x,y]` pairs rounded to 3 decimals; `color` must be `#rrggbb` else `''`; `meta` object or string, serialized ≤ 2000 chars; `label` ≤ 80; `z_index` truncated int. Returns the normalized row shape or `null` (route → 400) |
 
 ## `src/analytics.ts` (search analytics)
@@ -350,7 +369,10 @@ webhooks. Idempotent; Shopify is the source of truth. `connectedStoreIds` is
 what the hourly cron syncs. `webhookHmacValid(rawBody, header, secret)`
 compares the canonical base64 **strings** timing-safely — decoded bytes would
 forgive a character appended to a valid signature. `handleWebhook` dedupes on
-`X-Shopify-Webhook-Id` (`webhook_events`), adjusts stock on `orders/create`
+`X-Shopify-Webhook-Id` with one statement — `INSERT INTO webhook_events … ON
+CONFLICT(id) DO NOTHING`, and a delivery whose insert changes no row is a
+duplicate and stops there (a look-then-insert let two overlapping deliveries
+both through) — adjusts stock on `orders/create`
 (by SKU, barcode, variant gid or bare variant id) and sets it on
 `inventory_levels/update`. `setShopifyFetch` is the test seam; `adminUrl`
 targets the pinned API version.
@@ -376,7 +398,7 @@ targets the pinned API version.
 
 | export | behavior |
 |---|---|
-| `walmartSpec()` / `homeDepotSpec()` / `cornerStoreSpec()` | the three examples as pure specs (floor plan, catalogue, stocking) — the same floor plans as `scripts/demo-specs.mjs`; `test/seed.test.ts` holds them together |
+| `walmartSpec()` / `homeDepotSpec()` / `cornerStoreSpec()` | the three examples as pure specs (floor plan, catalogue, stocking) — `scripts/demo-specs.mjs` is their one source, imported by this file (so the Worker bundles it) along with `stockEverything` below; `test/seed.test.ts` pins each spec as shipped |
 | `stockEverything(spec)` | every catalogue item must face somewhere: anything the grouping left out becomes a planogram-only facing on the nearest group (its own department's, else the first shelf). Returns how many were added |
 | `seedDemoMaps(env)` | called by `bootstrap` on every cold start: retires the examples earlier databases seeded, then `seedExample` for each spec — idempotent (a present, current store is left alone and only its photos and listing are synced), only while a demo account still owns the store |
 | `storeIsBuilding(env, slug)` / `waitForBuild(env, slug, waitMs=8000)` | the build flag (`seed:building:<slug>`) and the wait on it (250 ms polls); a caller that gets `false` must answer "try again", with a status nothing caches |
@@ -392,8 +414,15 @@ product its id.
 
 Every router requires a signed-in user (the owner routers mounted with a
 `requireAuth`-style middleware or per-route `requireAuth`), and every owner
-route resolves the caller's role through `ownedStore` / `ownedFloor` /
-`memberStore`. Rate limits are per isolate.
+route resolves the caller's role through a loader — `ownedStore` / `ownedFloor`
+/ `ownedRow` / `memberStore` directly, or the per-route middleware built from
+them (`floorOf(rank)` in `floors.ts`, `storeOf` in `stock.ts`, `memberOf(rank)`
+in `members.ts`, `productOf` in `catalog.ts`, `featureStore` in `features.ts`).
+Each loads the row into the context (`c.set('store')` and the like) or throws
+the 404, so the handler below it starts from a row it is allowed to touch. The
+loaders are put on individual routes with `app.get(path, loader, handler)`,
+never with a router-wide `use` that would catch more than they should.
+Rate limits are per isolate.
 
 **`routes/auth.ts`** (mounted at `/api/auth`) — `POST /hanko` (60/min; the
 exchange: the token from the `hanko` cookie or the body, `verifyOidcToken`,
@@ -414,9 +443,15 @@ store with its first floor; geocodes the address in the background).
 floors, elements, categories, products, locations and the caller's `role`).
 `PATCH /:id` (manager; **slug intentionally immutable**; writes, then
 `touchStore`; a replaced logo is deleted). `DELETE /:id` (owner; releases the
-store's photos, deletes, purges by slug, cleans up images). `POST /:id/floors`.
-`POST /:id/duplicate` (manager; clones start as drafts; one atomic batch per
-50 statements).
+store's photos, deletes, purges by slug, cleans up images — the products'
+originals **and their crops**, the floors' backgrounds and the logo, all
+collected before the rows cascade away). `POST /:id/floors`. `POST
+/:id/duplicate` (manager; clones start as drafts; the original is read in a
+constant number of bulk queries — one per table, not one per floor or product —
+and written in atomic batches of 50 statements). The clone keeps the store's `kind`,
+and each pin's `meta.shelfId` is re-pointed at its shelf's copy (`repointedPinMeta`) —
+the clone's shelves have ids of their own, so copied as it was, no shelf of the clone
+had anything on it.
 
 **`routes/floors.ts`** — `PATCH /:floorId` (Layout role; name, `width_m` /
 `height_m` 1..500, level, background URL), `DELETE /:floorId` (never the last
@@ -432,8 +467,10 @@ one snapshot row per floor per 60 s, pruned beyond 20 per floor.
 the History tab; restore is client-side.
 
 **`routes/catalog.ts`** — the catalogue router (mounted at `/api`): categories
-CRUD and products CRUD (`ownedCategory` / `ownedProduct` need the `stock`
-role; `PATCH` fills only provided fields; a category rename re-indexes FTS).
+CRUD and products CRUD (each product route loads its row through `productOf` —
+the caller needs the `stock` role on the product's store, and a stranger gets
+the same 404 as a missing product; `PATCH` fills only provided fields; a
+category rename re-indexes FTS).
 Product images: `POST /products/:id/image` (the original — metered to the
 uploader: the old photo's bytes go back first, the new charge is conditional,
 and over quota the old charge is put back, the new image deleted and a 402
@@ -458,9 +495,11 @@ typed-place lookup, so the browser never calls the geocoder itself).
 elements; categories; the demo's own products when a generated catalogue is
 loaded, else all; pins) through `cachedJson`, with `waitForBuild` in front —
 a store being rebuilt answers 503 + `Retry-After` with `Cache-Control:
-no-store`. `GET /stores/:slug/search` — the FTS5 index when the query is
+no-store`. `GET /stores/:slug/search` (120/min per address, 429 + `Retry-After`
+past it) — the FTS5 index when the query is
 searchable (else a LIKE fallback), ≤ 40 results, each hit with where it faces
-and its shelf's title; records the search.
+and its shelf's title; records the search, and a record that cannot be written
+does not fail it.
 `GET /stores/:slug/shelves/:shelfId/window` — the planogram window of one
 shelf. `GET /stores/:slug/products/:id` — a product with everywhere it faces.
 `POST /stores/:slug/search/events` (120/min; 204 for `sendBeacon`).
@@ -511,9 +550,10 @@ managers), `GET /invitations/:token` (what an invite link shows; no auth),
 
 ## `scripts/` — the example stores' data
 
-- `scripts/demo-specs.mjs` — the three example stores as plain specs, shared
-  with the catalogue loader; `worker/src/seed.ts` mirrors the same floor plans
-  (`test/seed.test.ts` keeps them in step).
+- `scripts/demo-specs.mjs` — the three example stores as plain specs: their
+  one source. `worker/src/seed.ts` imports this file (so the Worker bundles
+  it) and so does the catalogue loader; `test/seed.test.ts` pins each spec as
+  shipped, so a change to one is made deliberately.
 - `scripts/demo-catalog.mjs` — makes the big-box catalogues (Walmart 120,000,
   Home Depot 40,000, Convenience Store 8,000 SKUs); `CATALOG_VERSION` /
   `CATALOG_VERSIONS` say which version of a store's catalogue is current.
@@ -529,10 +569,28 @@ managers), `GET /invitations/:token` (what an invite link shows; no auth),
 
 ## Tests (`test/`, Vitest)
 
-**Unit tests, 115 in 13 files**, over a D1 double backed by a real in-memory
+**Unit tests, 173 in 18 files**, over a D1 double backed by a real in-memory
 SQLite: `test/helpers/d1.ts` (`sqliteEnv` builds the real schema on
-`:memory:` with `migrate(env)`; `insertUser` makes a test account).
+`:memory:` with `migrate(env)`; `insertUser` makes a test account), and
+`test/helpers/api.ts` for the routes — `startApi(vars?)` boots the real Hono
+app over that same double, in process and with no network (`noNetwork()`
+answers every `fetch` with a 503), and returns callers that sign in as
+different accounts, `makeStore`, `addMember`, `rows(env, sql)` and a
+`fakeBucket()` that records what is written to and deleted from it.
 
+- `stores.test.ts`, `catalog.test.ts`, `access-control.test.ts`,
+  `public-search.test.ts`, `transfer.test.ts` — the routes through that
+  driver: a request with no session is a JSON 401 on every route, a stranger
+  gets the same 404 as a store that does not exist, a fault is a JSON 500;
+  each text field is trimmed then capped, and one that is not text is refused
+  instead of storing a null; each role sees what its rank allows (Layout the
+  map but not the catalogue, Stock the reverse); deleting a store takes its
+  cropped photos from the bucket too; duplicating reads a store in a constant
+  number of queries however many floors and products it has, and re-points each
+  pin at its shelf's copy; a search is
+  answered even when its analytics row cannot be written, and the 121st in a
+  minute from one address is refused; a bundle carries each pin with its
+  shelf, by position, and puts it back there.
 - `unit.test.ts` — base64url, HS256, `timingSafeEqual`, `randomToken`,
   `validateElement` (rotation wrap, bad payloads, string and object meta),
   CSV (quoted fields, `toCsv` round-trip, tolerant headers, the
@@ -542,12 +600,15 @@ SQLite: `test/helpers/d1.ts` (`sqliteEnv` builds the real schema on
   else; logout ends that session only; a token from before sessions existed, a
   tampered one and one signed with another key are refused; an expired or
   deleted session is not signed in and the hourly prune clears expired rows;
-  deleting a user takes their sessions with them.
+  deleting a user takes their sessions with them; the cookie goes out with
+  the same attributes it comes back with.
 - `auth.test.ts` — no local login: the removed routes answer 404 whatever the
   env says; `/me` reports the providers and whether the Photo plan is for sale.
 - `hanko.test.ts`, `access.test.ts` — RS256 (Hanko) and ES256 (Access) token
   verification: a well-formed token, another key, the wrong issuer, the wrong
-  audience, expiry, an unexpected `alg`, a non-200 from the tenant.
+  audience, expiry, an unexpected `alg`, a non-200 from the tenant; a token
+  signed with a key the cached set has not seen is verified after a second,
+  uncached fetch, and a header with no `kid` still takes the first key.
 - `photos.test.ts` — charges, refunds, never below zero; a photo only fits
   whole; the plan raises the allowance and never lowers a bigger one, ending it
   returns to the free allowance; a product's photo (and a whole store's) gets
@@ -561,7 +622,9 @@ SQLite: `test/helpers/d1.ts` (`sqliteEnv` builds the real schema on
   storage back but touches nothing stored; signatures, and `safeReturnPath`.
 - `migrate.test.ts` — `bootstrap` once per isolate, its `keepAlive` promise
   never rejecting, taking over an abandoned run, forgetting a failed run;
-  `migrate` leaves a recorded migration alone.
+  `migrate` leaves a recorded migration alone, skips a statement another cold
+  start already applied and runs the rest, and fails the run on any other
+  error, leaving that migration unrecorded.
 - `rebuild.test.ts` — an example's rebuild flag, the build lock, a listing
   following its spec, retired slugs, a slug held by another account, and the
   API's wait on a build.
@@ -575,7 +638,7 @@ SQLite: `test/helpers/d1.ts` (`sqliteEnv` builds the real schema on
   to Node's own `crypto` for the same inputs), shop-domain normalisation,
   `handleWebhook`'s dedupe.
 
-**Integration tests, 19** — `test/integration/worker.test.ts`, the **real
+**Integration tests, 20** — `test/integration/worker.test.ts`, the **real
 Worker runtime** through Wrangler's test harness (`test/harness.ts`):
 `startServer(vars?)` boots `wrangler.jsonc` with a local D1, a local R2 and
 the built SPA (`frontend/dist` must exist — build it first), sets a known
@@ -586,7 +649,8 @@ deep links, Hanko-only sign-in, sessions (logout ends one, the hourly job
 prunes), ownership (a stranger gets 404 and never sees the store), element
 bulk replace and invalid geometry, photo metering end to end (charged on
 upload, swapped on replace, returned on remove, a 402 that charges nothing, a
-crop needing an original), a bundle import that stores only real images, and
+crop needing an original), a bundle import that stores only real images, a
+Shopify event delivered twice processed once — on real D1 — and
 the Photo plan against a local stand-in for Stripe (advertised, subscribe →
 confirm, cancel → resume, signed vs unsigned webhooks, a wrong Price).
 
@@ -598,20 +662,30 @@ The same harness drives `e2e/` (Part III).
 
 `main.tsx` mounts `<App/>` in a `BrowserRouter`, registers the service worker
 in production builds (`public/sw.js` — the offline shell and cached map
-payloads) and initialises screen-rotation handling. `App.tsx`:
+payloads) and initialises screen-rotation handling.
+
+`contexts.ts` — the three React contexts, and the hooks that read them:
 - `AuthContext` (`useAuth()`): `{user, providers, loading, refresh}` from
   `GET /api/auth/me`, refreshed after login/logout.
 - `LoginModalContext` (`useLoginModal()`): `openLogin(next, error)` opens the
   sign-in dialog from wherever an account is needed.
-  `PlanModalContext` (`usePlanModal()`): `openPlan(error)` opens the Photo plan
+- `PlanModalContext` (`usePlanModal()`): `openPlan(error)` opens the Photo plan
   dialog (`PricingModal`, rendered by `App`) from wherever the server answered
   402.
-- Routes: `/` Landing · `/login` · `/invite/:token` (accept a team
-  invitation) · `/stores` (the public directory) · `/dashboard` ·
-  `/dashboard/stores/:storeId` (editor) · `…/stock` · `/try/:slug` (the
-  no-account sandbox editor) · `/s/:slug` viewer. The **top nav is not
-  rendered on `/s/:slug`** (full-bleed shopper mode). `NotFound` is the "off
-  the map 🧭" empty state.
+
+`App.tsx` provides them and renders the routes: `/` Landing · `/login` ·
+`/invite/:token` (accept a team invitation) · `/stores` (the public directory)
+· `/dashboard` · `/dashboard/stores/:storeId` (editor) · `…/stock` ·
+`/try/:slug` (the no-account sandbox editor) · `/s/:slug` viewer. The landing
+and the shopper viewer load with the main bundle; every other page is
+`lazy()`-loaded on its own chunk (`EditorPage`, `TryEditor`, `Dashboard`,
+`StockPage`, `StoreDirectory`, the invitation page in `Team`) behind one
+`Suspense`. The whole tree sits in `ErrorBoundary` (`components/ErrorBoundary.tsx`
+— the one class component: React offers this hook to classes only), so a page
+that throws while rendering shows "Something went wrong on this page" with
+**Reload** and **Back to the home page** instead of unmounting the app to a
+blank screen. The **top nav is not rendered on `/s/:slug`** (full-bleed shopper
+mode). `NotFound` is the "off the map 🧭" empty state.
 - The Photo plan's Checkout return: `?plan=success&session_id=…` is confirmed
   with `api.planConfirm` (once per session id), the account refreshed, the
   query stripped and the plan dialog opened with the outcome;
@@ -638,12 +712,27 @@ any call is a grep away.
 
 ## `src/types.ts`
 
-Row interfaces mirroring DB columns; geometry JSON parsed via
-`parseElement(row) → MapElement` (adds typed `geom`), inverse `elementToRow`;
-shape guards `isRect/isPoint/isPoly`, `rectGeom()`. Also `User` (with the
-photo meter and `PhotoPlan`), `AuthInfo` (the user plus `providers`), the
-member role type with its `canEditMap` / `canEditCatalog` /
-`canManageSettings` powers, and the public payload types.
+Row interfaces mirroring DB columns (`MapElementRow` carries `shape` and a
+JSON `geometry` string), and the parsed element as a **discriminated union**:
+`parseElement(row) → MapElement` gives a `RectElement` (`shape: 'rect'`, `geom:
+RectGeom`), a `PointElement` or a `PolyElement` (a polyline or a polygon, `geom`
+a point list), so a check of `shape` narrows `geom` with no cast;
+`elementToRow` is the inverse. The builders are `makeElement(base, shape,
+geom)` and `withGeom(el, geom)` (a copy with new geometry of the same shape);
+the guards are `isRectElement`, `isPointElement`, `isPolyElement` and
+`isShelfRect` (a rectangular shelf — the kind that holds pins; a filtered list
+narrows only through a named guard like this one). The older geometry-only
+guards `isRect` / `isPoint` / `isPoly` remain for unparsed values.
+
+`metaOf(row)` reads the free-form `meta` JSON of an element or a pin, typed
+`ElementMeta` or `LocationMeta` (both keep unknown keys): it returns `{}` for
+missing, empty, unparsable or non-object meta, and is the only place that JSON
+is parsed. `locationFlags` (the `groupPin` / `groupOnly` role of a facing, read
+from a `1` or a `true` alike), `groupDisplayName` (a group's own name, else its
+shelf's label) and `labelHidden` sit on top of it. Also `User` (with the photo
+meter and `PhotoPlan`), `AuthInfo` (the user plus `providers`), the member role
+type with its `canEditMap` / `canEditCatalog` / `canManageSettings` powers, and
+the public payload types.
 
 ## `src/lib/geometry.ts`
 
@@ -665,7 +754,9 @@ own fit" rules the viewer frames with.
 
 `TYPE_COLOR`/`TYPE_STROKE` palettes shared by both renderers (one source of
 truth) + `shade(hex, amt)` lighten/darken and `inkOn(hex)` (the text colour a
-fill reads with).
+fill reads with), `scaleColor`; and the 3D theme — `MapTheme`, with
+`MODERN_THEME` and `DARK_THEME` (sky, ground, label and route colours), which
+both 3D engines take from here.
 
 ## `src/lib/navgrid.ts`
 
@@ -683,42 +774,73 @@ orthogonal neighbors open), endpoints pinned to the exact request points;
 `computeTrip` — the multi-stop tour; `pickStartPoint` — nearest entrance ▸ exit ▸
 bottom-edge midpoint; `WALK_M_PER_MIN = 80`.
 
-## `src/lib/render3d.ts`
+## `src/lib/render3d.ts` — the classic 3D engine
 
-The classic 3D engine — a Canvas2D painter (ARCHITECTURE §8 covers the
-concepts):
-- **Camera/projection**: `toCamera` (world→camera space; eye at
-  `cameraEye(cam)`), `project` (null inside `NEAR = 0.25 m`),
-  `clipPolygonNear` (Sutherland–Hodgman vs the near plane — geometry straddling
-  the camera renders its visible part, never disappears),
-  `camFromEyeLook` (eye/look-at → orbit camera; the flight system's bridge),
-  `pathSampler` (arc-length interpolation + straight extension past ends).
-- **Meshes**: `boxFaces` (extrude + flat-shade by `|n·L|`), `subdivideFaces`
-  (≤ 4 m tiles; horizontal solid faces get 0.6 m depth rows),
-  `buildSceneFaces` (floor slab, 1 m grid lines at layer 0.25, decals at 0.5,
-  solids at layer 2, walls 3.2 m / shelves 1.5 m), `shelfFaces` (the board
-  lines — plinth and shadow strips — on all four sides of a shelf, so each
-  line goes right round it), `stockFaces` (product
-  facing blocks on shelf-wall anchors — never camera-culled),
-  `routeFaces` (0.45 m ribbon at z 0.07 + corner joint patches, layer 1).
-- **Ordering**: `buildFaceBSP`/`traverseFaceBSP`/`buildSceneBSP` — per-layer
-  BSP; the splitter is each node's largest face's own plane, at any angle (a
-  line falls back to its thinnest axis); straddling faces are split; traversal
-  from the eye is an exact back-to-front order at any angle.
-- **`renderScene`**: with `input.bsp` walk it from the eye for the draw
-  order (else the painter sort), project+clip all faces, backdrop
-  gradient, stroke/fill in order, paint the route's overlay faces — and then
-  **end in `drawOverlay`**, returning its `SceneHits` for tap targeting.
-- **`drawOverlay`**: the screen-space pass **both 3D engines share** —
-  marker billboards, product pin dots (on-wall or pole fallback), trip stops,
-  the route's ends, labels (depth-scaled, identical text within 140 px deduped).
-  The classic engine paints it straight over its raster; the WebGL one over a
-  transparent canvas above it. A label is written only where it fits (`labelBox`,
-  `labelClears`, `shelfTitleFits`): clear of every label already laid down,
-  and a shelf's title no longer on screen than the shelf it lies along. Areas
-  come first in the elements and keep their names; on a floor of narrow shelves (the two
-  runs of one gondola, titles longer than their shelf) the rest come in on
-  zooming instead of writing over each other.
+A Canvas2D software renderer with no render loop, one module per concern
+(ARCHITECTURE §8 covers the concepts). `render3d.ts` itself is a 25-line
+**barrel**: the one import the components use, re-exporting the names below.
+The tests import the modules directly.
+
+**`camera3d.ts`** — the camera model both engines share:
+- `Camera3D` (`yaw, pitch, dist, tx, ty, tz`), `toCamera` (world → camera
+  space; the eye is `cameraEye(cam)`), `project` (null inside `NEAR = 0.25 m`),
+  `camToScreen` (the perspective divide), `clipPolygonNear`
+  (Sutherland–Hodgman vs the near plane — geometry straddling the camera
+  renders its visible part, never disappears), `screenToWorldFloor` /
+  `screenRay` (a tap back into the world), `fitCamera` (the framing a floor
+  opens with), `distMaxFor`, `pinchCameraDistance`.
+
+**`faces.ts`** — the `Face` type and the mesh builders: `boxFaces` (extrude +
+flat-shade by `|n·L|`), `subdivideFaces` (≤ 4 m tiles; horizontal solid faces
+get 0.6 m depth rows), `shelfFaces` (the board lines — plinth and shadow
+strips — on all four sides of a shelf, so each line goes right round it),
+`stockFaces` (product facing blocks on shelf-wall anchors — never
+camera-culled), `routeFaces` (0.45 m ribbon at z 0.07 + corner joint patches,
+layer 1), and `affineFor` / `quadSkew` (the affine transform that paints a
+product photo into a facing's quad).
+
+**`sceneBuild.ts`** — elements → faces: `buildSceneFaces` (floor slab, 1 m grid
+lines at layer 0.25, decals at 0.5, solids at layer 2, walls 3.2 m / shelves
+1.5 m), `elementHeight`, and the shelf's level of detail by distance
+(`ShelfDetail`, `shelfDetailForDist`, `SHELF_LOD`: a far shelf is a solid box).
+
+**`bsp.ts`** — the ordering: `buildFaceBSP` / `traverseFaceBSP` /
+`buildSceneBSP`. The splitter is each node's largest face's own plane, at any
+angle (a line falls back to its thinnest axis); straddling faces are split;
+traversal from the eye is an exact back-to-front order at any angle. One tree
+per layer, since layers never compete on depth.
+
+**`classicRenderer.ts`** — `renderScene(ctx, w, h, cam, elements, input)`: walk
+each tree from the eye for the draw order (there is no other path — the frame
+needs the BSP), project + clip every face, backdrop gradient, stroke/fill in
+order, paint the route's overlay faces (`input.overlayFaces`, always visible
+across shelf blocks) — and then **end in `drawOverlay`**, returning its
+`SceneHits` for tap targeting. It reads the arrays it is given and writes to
+none of them. `ClassicFrameInput` (in `overlay.ts`) is what it takes: the
+trees, the overlay faces, the photo images and the shared `SceneInput`.
+
+**`overlay.ts`** — `drawOverlay`, the screen-space pass **both 3D engines
+share** — marker billboards, product pin dots (on-wall or pole fallback), trip
+stops, the route's ends, labels (depth-scaled, identical text within 140 px
+deduped). The classic engine paints it straight over its raster; the WebGL one
+over a transparent canvas above it. It returns the `PinHit[]` / `AisleHit[]` a
+tap is resolved against, and holds `SceneInput` / `ClassicFrameInput`.
+
+**`labels.ts`** — what `drawOverlay` writes a label with: `drawLabel`,
+`labelWidth`, `labelSpan` (the stretch of a shelf a title lies along) and
+`floorLine` (the line on the floor it follows), `aisleNumber` ("AISLE 12" →
+"12", for the upright aisle names between the runs), and `spotOf` /
+`spotClears` — a label's box on screen, and whether it keeps clear of another —
+the test that keeps labels from writing over each other. Areas come first in
+the elements and keep their names; on a floor of narrow shelves (the two runs
+of one gondola, titles longer than their shelf) the rest come in on zooming
+instead of writing over each other.
+
+**`pickFixture.ts`** — `elementFootprint` (an element's corners and extrusion
+height, for its selection outline) and `pickFixture`: the ray from the camera
+through a tap against every element's extruded body, the nearest hit winning —
+correct occlusion, unlike a hull or centroid test, which lets the
+building-spanning outer wall swallow every click.
 
 ## `src/lib/threeScene.ts`
 
@@ -757,15 +879,18 @@ default. Output `{width, depth, levels, bays[{from,to,slots}], outside[]}`
 drives ShelfDetail so the planogram is exactly the map's truth. Also the
 board geometry both 3D engines and the planogram share (`boardGeometry`,
 `shelfBoardZs`), the extrusion and item-size helpers (`shelfHeight`,
-`shelfItemSize`) and `shelfBounds` — bbox for click targets.
+`shelfItemSize`), `facingFootprints` — where each of a shelf's facings sits, as
+`{u, w, level}` — and `findFreeFacingU`, the first gap beside a facing that
+fits a new one: together they are how "Add copy" places a copy side by side
+instead of on top of its original.
 
 ## Components
 
 **`ViewerPage.tsx`** — the shopper surface (ARCHITECTURE §9): full-bleed map +
-floating bar (store pill, ✈ Fly, ✎ Edit, search, 2D/3D). Owns the 3D camera
+floating bar (store pill, ✎ Edit, search, 2D/3D). Owns the 3D camera
 (`cam3d`, so toggling views never resets the angle; selecting a new item resets
 to `fitCamera`), the route (`computeRoute` on selection; badge with m + minutes),
-`flySeq` (flight only via the ✈ button), pin visibility (none until searched;
+pin visibility (none until searched;
 only the selected item after), document title, and 2D/3D persistence in
 localStorage. It is also the one view that asks for WebGL: it reads the
 per-device engine preference (`getEnginePref`), passes `engine` to `Map3D`,
@@ -781,9 +906,10 @@ shelf groups in a card.
 
 **`MapCanvas.tsx`** — the 2D SVG engine + all editor interactions
 (ARCHITECTURE §6): viewport transforms, pinch/wheel zoom, the interaction state
-machine (`pan | move | resize | rotate | draw-rect | move-pin`), grid snapping,
+machine (`pan | move | move-many | move-pin | move-vertex | resize | rotate |
+rotate-poly | draw-rect`), grid snapping,
 keyboard shortcuts (`R` rotate, Delete, **arrows nudge** by grid, Shift = 1 m),
-draft previews for poly tools, the **pick filter** (`products` mode: clicks
+a draft preview while a rectangle is drawn, the **pick filter** (`products` mode: clicks
 grab the nearest pin — never fixtures; click selects + flashes the Products
 row, drag moves and upserts on release), `ProductPin` rendering anchored to
 `shelfAnchor` (dot on the shelf line), route overlay polylines.
@@ -808,12 +934,10 @@ its fit. On a big-box floor that is what it always was; on a corner shop's it
 zooms in on the shelf instead of shrinking the whole shop.
 `setPointerCapture` is guarded (synthetic-pointer safety).
 
-**`Map3D.tsx`** — Canvas host (ARCHITECTURE §8.11): owns size/DPR, cached
+**`Map3D.tsx`** — Canvas host (ARCHITECTURE §8): owns size/DPR, cached
 `buildSceneFaces` + `buildSceneBSP` (rebuilt only on data change, and not at all
-while WebGL is drawing), the flight
-system (approach 750 ms → walk `pathSampler` at EYE_Z 8 m / EYE_BACK 4 m /
-look-ahead 4 m, clamped 3–9 s → arrival pull-back at the same `FLIGHT_PITCH`
-≈ 45°; skip pill; any gesture cancels), pointer orbit/pinch/tap-to-pin via
+while WebGL is drawing — the classic frame draws nothing until the trees
+exist), pointer orbit/pinch/tap-to-pin via
 the `PinHit`s `drawOverlay` returns, camera passed in from the parent. **The
 engine**: the `engine` prop (`'classic'` default, `'webgl'` on request) and
 `onEngineUnavailable`; `wantGl` is `engine === 'webgl' && !edit`. A
@@ -830,18 +954,53 @@ memoised in layers (`sceneFaces`, `stockFacesList`, `routeFacesMemo`,
 columns, levels as rows, product facings positioned by `u`/`level`, "outside"
 pins listed below; picking a facing routes the viewer to that product.
 
-**`EditorPage.tsx`** — the owner workspace (ARCHITECTURE §10): top bar (floors
-tabs + add, undo/redo — per-floor snapshot stacks, ⧉ Duplicate, ⤢ Re center,
-🎓 Tutorial + 📖 Glossary,
-SaveBadge: saved/dirty-pulse/saving/error+retry), side tabs **Map** (element
-props: type/label/colour, **Position** section with nudge pad + X/Y fields,
-shelf bays/levels + preview) / **Products** (filter, CRUD, categories,
-📍 place-pin mode, flash-highlight from map pin selection; the product form
-uploads a photo and, on a 402, shows **See the Photo plan**) / **Store**
-(profile, the directory listing, Shopify, search analytics, item reports) /
-**History** (autosave changelog — snapshot list with element counts + relative
-time, one-click restore as an undoable `push`), tool palette (grouped:
-draw/mark/points) with the pick filter, autosave debounce → `PUT /elements`.
+**`EditorPage.tsx`** — the owner workspace (ARCHITECTURE §10): the route that
+owns the layout, the tool state and the wiring. Top bar (floor tabs + add,
+undo/redo — per-floor snapshot stacks, ⧉ Duplicate, ⤢ Re center, ▶ Preview,
+⬇ Export, ⬆ Import, 🎓 Tutorial + 📖 Glossary, SaveBadge:
+saved/dirty-pulse/saving/error+retry), the tool rail, and the side panel with
+its four tabs. It is one file for a signed-in store and the sandbox alike: the
+hooks and panels are handed an `EditorApi` — `api` for an account,
+`LocalSession` for the sandbox — and never know which.
+
+**`components/editor/`** — the editor's parts, moved out of `EditorPage.tsx`:
+- `shared.tsx` — `EditorApiContext` (`useEditorApi()`), the tool table
+  (`TOOLS`, `toolsFor(store)` with the store kind's vocabulary) and
+  `TOOL_HINTS`, `SideTab`, `SaveState`, the `SaveBadge`, `HISTORY_CAP`.
+- `usePinStore.ts` — the floor's pins: `ownerOf` / `stampOwner` /
+  `forgetOwner` (which shelf a pin belongs to), `deriveOwners`,
+  `shelfHasGroupPin`, `promoteGroupPin` (a group keeps exactly one pin: when
+  its pin is removed, the first facing left takes the role), `movePin`,
+  `setPinSize`, `persistPinUpdate` / `schedulePinSaves`; `shelfIdAtPoint`.
+- `useAutosave.ts` — `markDirty`, `saveNow`, the `saveState`; a revision
+  counter, so an edit made while a write is in flight goes out with the next.
+- `useSidePanel.ts` — `sideTab` / `switchSide` / `showTab` /
+  `autoShowPanel`, and `pullOutFor(tab)` (what a tour step uses: opens the
+  panel on a tab and returns the function that puts it back).
+- `useProductPlacement.ts` — the product tool: `placeProduct` (group or
+  single, with or without a product pre-selected), `createGroupOnShelf`,
+  the pin queue, `addMode` (Group / Single).
+- `usePlanogramEditor.ts` — `moveFacing`, `addFacingCopy`, `removeFacing`, and
+  the planogram options `resizeShelfArea` / `setShelfRowH` / `changeShelfRows`
+  / `setPlanogramView` (all kept in the shelf's meta; the footprint on the map
+  is never touched).
+- `tourSteps.tsx` — `buildTourSteps`, the editor tour's cards, built once.
+- `ElementPanel.tsx` (type/label/colour, the **Position** section with nudge
+  pad + X/Y fields, shelf bays/levels + preview), `PinPanel.tsx` (a product's
+  pins), `ProductsPanel.tsx` (filter, CRUD, categories, 📍 place-pin mode,
+  flash-highlight from map pin selection; the product form uploads a photo and,
+  on a 402, shows **See the Photo plan**), `StorePanel.tsx` (profile, the
+  directory listing, Shopify, search analytics, item reports), `FloorPanel.tsx`
+  (the floor's properties — name, size, the tracing image), `PinPanel.tsx`
+  (the selected product pin: its group's facings, renaming the group, hiding
+  its label), `ElementOutline.tsx` (the floor's elements listed, to pick
+  from), `HistoryPanel.tsx` (autosave changelog — snapshot list with element
+  counts + relative time, one-click restore as an undoable `push`; in the
+  sandbox, the device-save log), `icons.tsx`.
+
+The side tabs they fill: **Map** (`ElementPanel` for a selected element,
+`PinPanel` for a selected pin, else `FloorPanel` with the outline) / **Items**
+(`ProductsPanel`) / **Store** (`StorePanel`) / **History** (`HistoryPanel`).
 
 **`Dashboard.tsx`** — store cards: per-store accent header (hash-stable color
 gradient + logo/initial + Live/Draft pill), publish toggle, copy/QR, action row
@@ -897,7 +1056,8 @@ camera pad controls, the screen-rotation button, `ZoomPad`.
 
 CSS custom properties (`--green`, `--ink`, …) as the design system; component
 classes documented inline; notable systems: `.viewer-*` full-bleed layout with
-mobile re-flow orders, `.tool-palette` groups, `.store-card` accent headers,
+mobile re-flow orders, `.tool-rail` / `.tool-btn` / `.tool-hint` (the editor's
+tool rail), `.store-card` accent headers,
 `.route-*` overlay lines (`vectorEffect` non-scaling), `.engine-toggle` (the
 3D renderer switch), `.snapshot-item`
 changelog, `:focus-visible` + `prefers-reduced-motion` global guards.

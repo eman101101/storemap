@@ -138,14 +138,36 @@ export interface MapElementRow {
   z_index: number;
 }
 
-/** Element with geometry parsed into a typed shape. */
-export interface MapElement extends Omit<MapElementRow, 'geometry'> {
-  geom: RectGeom | PointGeom | PolyGeom;
+/** What every fixture on the floor carries, however it is drawn. */
+export type ElementBase = Omit<MapElementRow, 'geometry' | 'shape'>;
+
+/** An element with its geometry parsed. `shape` says which geometry `geom`
+ *  holds, so a check of the one narrows the other: inside `el.shape === 'rect'`,
+ *  `el.geom` is a RectGeom with no cast. */
+export interface RectElement extends ElementBase { shape: 'rect'; geom: RectGeom }
+export interface PointElement extends ElementBase { shape: 'point'; geom: PointGeom }
+export interface PolyElement extends ElementBase { shape: 'polyline' | 'polygon'; geom: PolyGeom }
+export type MapElement = RectElement | PointElement | PolyElement;
+
+/** The three kinds of element, as guards — for a filtered list or a branch. */
+export function isRectElement(el: MapElement): el is RectElement {
+  return el.shape === 'rect';
+}
+export function isPointElement(el: MapElement): el is PointElement {
+  return el.shape === 'point';
+}
+export function isPolyElement(el: MapElement): el is PolyElement {
+  return el.shape === 'polyline' || el.shape === 'polygon';
 }
 
-export function rectGeom(el: MapElement): RectGeom | null {
-  return isRect(el.geom) ? el.geom : null;
+/** A shelf drawn as a rectangle — the kind that has a planogram and holds pins.
+ *  TypeScript narrows a filtered list only through a named predicate, so
+ *  `els.filter(isShelfRect)` is a `RectElement[]` where
+ *  `els.filter((el) => el.type === 'shelf' && el.shape === 'rect')` is not. */
+export function isShelfRect(el: MapElement): el is RectElement {
+  return el.type === 'shelf' && el.shape === 'rect';
 }
+
 export function isRect(g: unknown): g is RectGeom {
   return typeof g === 'object' && g !== null && 'w' in g && 'h' in g && 'rot' in g;
 }
@@ -156,14 +178,37 @@ export function isPoly(g: unknown): g is PolyGeom {
   return Array.isArray(g);
 }
 
+/** An element of the given shape. The geometry is taken to match it — the one
+ *  way to build one from loose parts (a database row, a template, a test). */
+export function makeElement(base: ElementBase, shape: 'rect', geom: RectGeom): RectElement;
+export function makeElement(base: ElementBase, shape: 'point', geom: PointGeom): PointElement;
+export function makeElement(base: ElementBase, shape: 'polyline' | 'polygon', geom: PolyGeom): PolyElement;
+export function makeElement(base: ElementBase, shape: ElementShape, geom: unknown): MapElement;
+export function makeElement(base: ElementBase, shape: ElementShape, geom: unknown): MapElement {
+  switch (shape) {
+    case 'rect':
+      return { ...base, shape, geom: geom as RectGeom };
+    case 'point':
+      return { ...base, shape, geom: geom as PointGeom };
+    default:
+      return { ...base, shape, geom: geom as PolyGeom };
+  }
+}
+
+/** The same element with new geometry of its own kind. */
+export function withGeom<E extends MapElement>(el: E, geom: E['geom']): E {
+  return { ...el, geom } as E;
+}
+
 export function parseElement(row: MapElementRow): MapElement {
+  const { geometry, shape, ...base } = row;
   let geom: unknown;
   try {
-    geom = JSON.parse(row.geometry);
+    geom = JSON.parse(geometry);
   } catch {
     geom = { x: 0, y: 0 };
   }
-  return { ...row, geom: geom as RectGeom | PointGeom | PolyGeom };
+  return makeElement(base, shape, geom);
 }
 
 export function elementToRow(el: MapElement): MapElementRow {
@@ -211,12 +256,8 @@ export interface ProductLocation {
  *  (the titled map pin, sized to the group) and `groupOnly` on planogram-only
  *  facings that never draw as pins. The whole app keys off these two flags. */
 export function locationFlags(l: { meta?: string | null }): { groupPin: boolean; groupOnly: boolean } {
-  try {
-    const m = JSON.parse(l.meta || '{}');
-    return { groupPin: !!m.groupPin, groupOnly: !!m.groupOnly };
-  } catch {
-    return { groupPin: false, groupOnly: false };
-  }
+  const m = metaOf(l);
+  return { groupPin: !!m.groupPin, groupOnly: !!m.groupOnly };
 }
 
 /** A group's display name: the owner shelf can carry a dedicated group name
@@ -224,10 +265,8 @@ export function locationFlags(l: { meta?: string | null }): { groupPin: boolean;
  *  one never renames the other. Falls back to the shelf label. */
 export function groupDisplayName(shelf: { label: string; meta?: string } | null | undefined): string | null {
   if (!shelf) return null;
-  try {
-    const m = JSON.parse(shelf.meta || '{}');
-    if (typeof m.groupName === 'string' && m.groupName.trim()) return m.groupName;
-  } catch { /* fall through to the label */ }
+  const m = metaOf(shelf);
+  if (typeof m.groupName === 'string' && m.groupName.trim()) return m.groupName;
   return shelf.label || null;
 }
 
@@ -371,12 +410,84 @@ export interface ApiKeyRow {
   revoked?: number;
 }
 
-export interface ProviderField {
-  key: string;
-  label: string;
-  type: 'text' | 'password' | 'select';
-  required?: boolean;
-  options?: string[];
-  default?: string;
+/** What the editor and the planogram keep in an element's `meta`. All of it is
+ *  optional — a fixture straight off the map has none. Keys not named here
+ *  pass through unchecked. */
+export interface ElementMeta {
+  /** how tall the fixture stands (m) — else its type's default */
+  height?: number;
+  /** the map label: hidden, or drawn at this text scale (1 = default) */
+  labelHidden?: boolean;
+  labelScale?: number;
+  /** an aisle's own glyph (see lib/placeSymbols); missing or blank = auto */
+  icon?: string;
+  /** the planner's lock: it can't be selected or moved while the map is panned */
+  locked?: boolean;
+  /** a group — a shelf holding one named group of items. Its display name is
+   *  defined separately from the shelf's label, so renaming one never renames
+   *  the other; `groupLabelHidden` hides that name's pin label on the map. */
+  groupName?: string;
+  groupLabelHidden?: boolean;
+  /** a shelf's planogram options. They shape the planogram drawing only —
+   *  never the shelf's footprint on the map (see lib/shelfLayout). */
+  bays?: number;
+  levels?: number;
+  /** the default facing width along the shelf (m) */
+  facing?: number;
+  itemH?: number;
+  itemW?: number;
+  planWidth?: number;
+  planDepth?: number;
+  /** drawn height of one planogram row (px) */
+  rowH?: number;
+  /** the view a shopper's planogram opens in */
+  planogramView?: 'diagram' | 'photos' | 'images';
+  /** a section of the floor plan: its department, and its own name */
+  department?: string;
+  name?: string;
+  [key: string]: unknown;
 }
 
+/** What a pin's `meta` holds: where it stands on its shelf, how big its marker
+ *  is on the map, and its role in the group model. The server rebuilds this
+ *  from the fields an edit sends (never merge into it client-side), and
+ *  writes the group flags as 1 — read them as truthy. */
+export interface LocationMeta {
+  /** the shelf the user pinned it to (mirrors the row's top-level `shelfId`) */
+  shelfId?: string;
+  /** the planogram row it stands on (1 = the bottom board) */
+  shelf_level?: number;
+  /** the facing's width along the shelf (m) */
+  w?: number;
+  /** a generated catalogue item's place along the shelf (0..1): placed by
+   *  number, not by where its pin sits */
+  u?: number;
+  /** the on-map marker's size (m) — the group pin's bar */
+  pinW?: number;
+  pinH?: number;
+  /** the photo's quarter-turn (0 | 90 | 180 | 270) */
+  imgRot?: number;
+  /** the group's one map pin / a planogram-only facing that never draws as a pin */
+  groupPin?: boolean | number;
+  groupOnly?: boolean | number;
+  [key: string]: unknown;
+}
+
+/** A row's `meta` as an object. Unparsable, missing or not an object reads as
+ *  empty, so nothing downstream has to try/catch to look inside. */
+export function metaOf(row: MapElement): ElementMeta;
+export function metaOf(row: ProductLocation): LocationMeta;
+export function metaOf(row: { meta?: string | null }): Record<string, unknown>;
+export function metaOf(row: { meta?: string | null }): Record<string, unknown> {
+  try {
+    const v: unknown = JSON.parse(row?.meta || '{}');
+    return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Per-element label hide (meta.labelHidden, the panel's Hide label toggle). */
+export function labelHidden(el: MapElement): boolean {
+  return metaOf(el).labelHidden === true;
+}

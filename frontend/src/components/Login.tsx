@@ -1,6 +1,6 @@
 import { Suspense, lazy } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useAuth } from '../App';
+import { useAuth } from '../contexts';
 import { Modal } from './ui';
 
 /**

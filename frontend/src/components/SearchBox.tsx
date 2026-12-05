@@ -1,14 +1,13 @@
 /**
- * SearchBox — the shopper search used by the store view and the homepage
- * hero: the field, the result-photos toggle, and the results dropdown
- * (highlighted match, where the item sits, keyboard navigation). Where the
- * owner passes `sections`, the store's own places — its aisles, departments,
- * areas and shelf groups — answer above the items. Pure presentation — the
- * owner of the search owns the text, the open state and what happens when a
- * result is picked.
+ * SearchBox — the shopper search of the store view: the field and the
+ * results dropdown (highlighted match, where the item sits, keyboard
+ * navigation). Where the owner passes `sections`, the store's own places —
+ * its aisles, departments, areas and shelf groups — answer above the items.
+ * Pure presentation — the owner of the search owns the text, the open state
+ * and what happens when a result is picked.
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { HitFacing, ProductLocation, PublicStorePayload } from '../types';
+import type { HitFacing, PublicStorePayload } from '../types';
 import type { GroupPins } from '../lib/itemGroups';
 import { SECTION_KIND, type Section } from '../lib/sections';
 
@@ -73,7 +72,7 @@ function highlight(text: string, q: string): ReactNode {
 }
 
 export default function SearchBox({
-  value, onChange, hits, onPick, open, setOpen, placeholder, images, onToggleImages, label = 'Search an item',
+  value, onChange, hits, onPick, open, setOpen, placeholder, label = 'Search an item',
   /** location id of the result the map is focused on — its row reads selected */
   focusedId,
   /** the store's sections answering the query, best first — listed above the items */
@@ -93,10 +92,6 @@ export default function SearchBox({
   open: boolean;
   setOpen: (open: boolean) => void;
   placeholder: string;
-  /** show each result's photo (the 🖼 toggle) */
-  images: boolean;
-  /** the 🖼 toggle; leave it out where photos are always on (the homepage) */
-  onToggleImages?: () => void;
   label?: string;
   focusedId?: string | null;
 }) {
@@ -116,6 +111,9 @@ export default function SearchBox({
   // a fresh query restarts keyboard navigation at the top
   useEffect(() => setActiveIdx(-1), [value]);
 
+  // every result with a photo shows it — every demo item carries one (or a
+  // generated packshot), so the results read as a shelf of products rather
+  // than a list of dots; an item without one shows its category's dot
   const photo = (p: SearchHit['product']) => p.image_crop_url || p.image_url;
 
   // the list the arrow keys step down: the store's places, then the items
@@ -166,17 +164,6 @@ export default function SearchBox({
         aria-controls="search-results"
         aria-autocomplete="list"
       />
-      {onToggleImages && (
-        <button
-          className={`search-img-toggle ${images ? 'active' : ''}`}
-          aria-pressed={images}
-          title={images ? 'Hide result photos' : 'Show result photos'}
-          aria-label="Toggle result photos"
-          onClick={onToggleImages}
-        >
-          🖼
-        </button>
-      )}
       {value && (
         <button className="search-clear" onClick={() => { onChange(''); setOpen(false); }} aria-label="Clear search">
           ✕
@@ -227,7 +214,7 @@ export default function SearchBox({
                   onPointerEnter={() => setActiveIdx(idx)}
                   onClick={() => onPick(h)}
                 >
-                  {photo(h.product) && images ? (
+                  {photo(h.product) ? (
                     <span className="rimg"><img src={photo(h.product)} alt="" loading="lazy" /></span>
                   ) : (
                     <span className="dot" style={{ background: h.product.category_color || '#2f6f3e' }} />
@@ -240,7 +227,7 @@ export default function SearchBox({
                 </button>
               ) : (
                 <div key={h.product.id} className={`result-item noloc ${active ? 'kbd-active' : ''}`}>
-                  {photo(h.product) && images && (
+                  {photo(h.product) && (
                     <span className="rimg"><img src={photo(h.product)} alt="" loading="lazy" /></span>
                   )}
                   <span className="rname">

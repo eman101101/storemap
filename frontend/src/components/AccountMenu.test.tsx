@@ -5,7 +5,7 @@ import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-li
 import { MemoryRouter } from 'react-router-dom';
 import AccountMenu from './AccountMenu';
 import ThemeSettings from './ThemeSettings';
-import { AuthContext, LoginModalContext, type AuthCtx } from '../App';
+import { AuthContext, LoginModalContext, type AuthCtx } from '../contexts';
 import { ThemeProvider } from '../theme';
 import { api } from '../api';
 import type { User } from '../types';

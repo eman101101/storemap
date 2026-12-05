@@ -3,7 +3,7 @@
  * concurrent cold starts can't double-apply.
  */
 import type { Env } from './config';
-import { all, count, first, run } from './db';
+import { all, first, run } from './db';
 import { randomToken } from './util';
 import { seedDemoMaps } from './seed';
 
@@ -581,23 +581,39 @@ export async function migrate(env: Env): Promise<void> {
     // EXCEPT migrations flagged `batch`: they need pragma state (e.g.
     // foreign_keys=OFF around a table rebuild) to hold across statements,
     // which only survives within a single batch/transaction.
-    try {
-      if (m.batch) {
+    if (m.batch) {
+      // One transaction: it either applies whole or not at all.
+      try {
         await env.DB.batch(splitStatements(m.sql).map((s) => env.DB.prepare(s)));
-      } else {
-        for (const statement of splitStatements(m.sql)) {
+      } catch (err) {
+        if (!tolerable(err)) throw err;
+      }
+    } else {
+      for (const statement of splitStatements(m.sql)) {
+        // The guard is per statement: one ALTER that another cold start
+        // applied first must not abandon the statements after it — they would
+        // never run again, since the migration is recorded as applied below.
+        try {
           await run(env, statement);
+        } catch (err) {
+          if (!tolerable(err)) throw err;
         }
       }
-    } catch (err) {
-      // 004/005 ALTERs fail if another cold start applied them first — accept.
-      const msg = String((err as Error).message || '');
-      if (!/duplicate column|already exists|unique constraint/i.test(msg)) throw err;
     }
     // OR IGNORE: a concurrent isolate may have recorded this migration first
     // (the UNIQUE constraint on name is the loser's only failure mode).
     await run(env, 'INSERT OR IGNORE INTO migrations (name) VALUES (?)', m.name);
   }
+}
+
+/**
+ * The error of a statement that another isolate applied first — 004/005's
+ * ALTERs fail with "duplicate column" once the column is there. Only these
+ * are tolerated; anything else fails the migration, which then stays
+ * unrecorded and is run again by the next cold start.
+ */
+function tolerable(err: unknown): boolean {
+  return /duplicate column|already exists|unique constraint/i.test(String((err as Error).message || ''));
 }
 
 /**

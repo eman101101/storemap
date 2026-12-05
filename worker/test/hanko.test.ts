@@ -10,16 +10,16 @@ const TENANT = 'https://12345678-abcd.hanko.io';
 const APP_URL = 'https://storemap.example.com';
 const APP_HOST = new URL(APP_URL).hostname;
 
-async function makeHankoFixture() {
+async function makeHankoFixture(kid = '2288bfa9-3214-4f19-9757-92631190420b') {
   const pair = (await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, [
     'sign',
     'verify',
   ])) as CryptoKeyPair;
   const jwk = (await crypto.subtle.exportKey('jwk', pair.publicKey)) as JsonWebKey;
-  const kid = '2288bfa9-3214-4f19-9757-92631190420b';
   const jwks = [{ ...jwk, kid, alg: 'RS256', use: 'sig' }];
-  const mint = async (claims: Record<string, unknown>, key: CryptoKey = pair.privateKey) => {
-    const header = toB64Url(utf8(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid })));
+  /** A session token as this tenant's key signs it; `headerKid` null mints one whose header names no key. */
+  const mint = async (claims: Record<string, unknown>, key: CryptoKey = pair.privateKey, headerKid: string | null = kid) => {
+    const header = toB64Url(utf8(JSON.stringify({ alg: 'RS256', typ: 'JWT', ...(headerKid === null ? {} : { kid: headerKid }) })));
     const body = toB64Url(utf8(JSON.stringify(claims)));
     const signingInput = `${header}.${body}`;
     const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, utf8(signingInput));
@@ -133,5 +133,63 @@ describe('Hanko session token verification (RS256, array aud, nested email)', ()
     vi.stubGlobal('fetch', vi.fn(async () => new Response('nope', { status: 500 })));
     const { fetchJwks } = await freshCrypto();
     await expect(fetchJwks(`${TENANT}/.well-known/jwks.json`)).rejects.toThrow('JWKS fetch failed: 500');
+  });
+});
+
+/* ---- key rotation. Hanko signs session tokens with the tenant's current
+ * key; the JWKS cache holds the set for an hour, so a token signed with a key
+ * newer than that must still get in. ---- */
+
+describe('after a key rotation', () => {
+  /** Hanko's JWKS endpoint, publishing whatever `published` holds; counts its fetches. */
+  function jwksEndpoint(published: { keys: JsonWebKey[] }) {
+    const fetchMock = vi.fn(
+      async () => new Response(JSON.stringify({ keys: published.keys }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  }
+
+  it('a token signed with the new key is verified: the JWKS is fetched again, past the cache', async () => {
+    const previous = await makeHankoFixture('key-previous');
+    const current = await makeHankoFixture('key-current');
+    const published = { keys: previous.jwks };
+    const fetchMock = jwksEndpoint(published);
+    const { verifyOidcToken } = await freshCrypto();
+    expect((await verifyOidcToken(await previous.mint(baseClaims), opts)).sub).toBe(baseClaims.sub);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    published.keys = [current.jwks[0], ...previous.jwks]; // the tenant rotated
+    expect((await verifyOidcToken(await current.mint(baseClaims), opts)).sub).toBe(baseClaims.sub);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    // the fresh set is what the cache holds now: the next sign-in asks nothing
+    expect((await verifyOidcToken(await current.mint(baseClaims), opts)).sub).toBe(baseClaims.sub);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("a kid even the fresh set does not know is refused — not checked against the set's first key — for one extra fetch", async () => {
+    const tenant = await makeHankoFixture('key-previous');
+    const fetchMock = jwksEndpoint({ keys: tenant.jwks });
+    const { verifyOidcToken } = await freshCrypto();
+    // signed by the tenant's key, but with a header naming a key that was
+    // retired. This used to pass: the unknown kid fell back to keys[0] — the
+    // very key that signed it.
+    const retired = await tenant.mint(baseClaims, undefined, 'key-retired');
+    await expect(verifyOidcToken(retired, opts)).rejects.toThrow('no matching JWKS key');
+    expect(fetchMock).toHaveBeenCalledTimes(2); // the cache, then once more past it
+    // …and a kid nobody has does not get the endpoint asked on every request
+    await expect(verifyOidcToken(retired, opts)).rejects.toThrow('no matching JWKS key');
+    await expect(verifyOidcToken(retired, opts)).rejects.toThrow('no matching JWKS key');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    // the same signature under a header that names its key is fine, and asks nothing
+    expect((await verifyOidcToken(await tenant.mint(baseClaims), opts)).sub).toBe(baseClaims.sub);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('a header that carries no kid at all still uses the first key', async () => {
+    const tenant = await makeHankoFixture();
+    jwksEndpoint({ keys: tenant.jwks });
+    const { verifyOidcToken } = await freshCrypto();
+    expect((await verifyOidcToken(await tenant.mint(baseClaims, undefined, null), opts)).sub).toBe(baseClaims.sub);
   });
 });

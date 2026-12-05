@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Floor, MapElement, PointGeom, PolyGeom, Product, RectGeom, ProductLocation } from '../types';
-import { groupDisplayName, locationFlags } from '../types';
+import type { Floor, MapElement, PolyGeom, Product, RectGeom, ProductLocation } from '../types';
+import { groupDisplayName, locationFlags, metaOf, withGeom, isPolyElement, isRectElement, type RectElement, isShelfRect } from '../types';
 import {
-  elementContains, elementPoints, fitViewport, HANDLE_TYPES, handleCursor, polyPoints, polyMidpoint, rectCorners,
+  elementContains, elementPoints, fitViewport, handleCursor, polyPoints, polyMidpoint, rectCorners,
   resizeRect, rotateRectTo, shelfAnchor, snap, snapPt, translateElement, focusZoom, sectionMinFrame,
   type FitInsets, type HandleType, type Viewport, type WorldPt,
 } from '../lib/geometry';
@@ -14,23 +14,15 @@ import { shelfDepartments } from '../lib/departments';
 import { appPoint, elPoint, localRect, ROTATE_EVENT } from '../lib/screenRotation';
 import { AisleTooltip } from './Map3D';
 
-export type EditorTool =
-  | 'select' | 'shelf' | 'aisle-pair' | 'wall' | 'wall-line' | 'aisle' | 'zone' | 'zone-poly'
-  | 'entrance' | 'exit' | 'poi' | 'product';
+export type EditorTool = 'select' | 'shelf' | 'wall' | 'aisle' | 'entrance' | 'poi' | 'product';
 
 const TOOL_DEF: Record<Exclude<EditorTool, 'select' | 'product'>, { type: MapElement['type']; shape: MapElement['shape'] }> = {
   shelf: { type: 'shelf', shape: 'rect' },
-  'aisle-pair': { type: 'shelf', shape: 'rect' }, // EditorPage adds the facing row on commit
   wall: { type: 'wall', shape: 'rect' },
-  'wall-line': { type: 'wall', shape: 'polyline' },
   aisle: { type: 'aisle', shape: 'rect' }, // placed as a reshaping labelled zone
-  zone: { type: 'zone', shape: 'rect' },
-  'zone-poly': { type: 'zone', shape: 'polygon' },
   entrance: { type: 'entrance', shape: 'point' },
-  exit: { type: 'exit', shape: 'point' },
   poi: { type: 'poi', shape: 'point' },
 };
-export { TOOL_DEF };
 
 export interface MapPin {
   location: ProductLocation;
@@ -52,7 +44,6 @@ interface Props {
   onMultiSelect?: (ids: Set<string>) => void;
   /** B7: floor-plan tracing image opacity (0..1). */
   bgOpacity?: number;
-  draftPts?: WorldPt[];
   onSelect?: (id: string | null) => void;
   /** 'begin' snapshots undo history at gesture start, 'live' applies silently, 'push' snapshots + applies. */
   onElementsChange?: (els: MapElement[], history: 'begin' | 'live' | 'push', label?: string) => void;
@@ -63,9 +54,6 @@ interface Props {
   locked?: boolean;
   /** right-click on the map (editor) — client px + world pt */
   onMapContextMenu?: (pt: { x: number; y: number }, world: WorldPt) => void;
-  onDraftAdd?: (p: WorldPt) => void;
-  onDraftFinish?: () => void;
-  onDraftCancel?: () => void;
   onPlaceProduct?: (p: WorldPt, targetShelfId?: string | null) => void;
   /** Editor add-item mode: 'group' fills a shelf with a new item group,
    *  'single' places one item — picks the ghost-preview shape. */
@@ -125,18 +113,11 @@ type Interaction =
 const isTypingTarget = (t: EventTarget | null) =>
   t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement;
 
-/** Constrain `to` to the dominant axis from `from` — straight lanes for drafts. */
-function straightSnap(from: WorldPt, to: WorldPt): WorldPt {
-  const dx = Math.abs(to.x - from.x);
-  const dy = Math.abs(to.y - from.y);
-  return dx >= dy ? { x: to.x, y: from.y } : { x: from.x, y: to.y };
-}
-
 export default function MapCanvas(props: Props) {
   const {
     floor, elements, pins, viewport, onViewport, edit = false, tool = 'select', grid = 0.25,
-    selectedId, selectedIds, onMultiSelect, bgOpacity = 0.95, draftPts = [], onSelect, onElementsChange, onAddElement, showLabels = true, locked = false, onMapContextMenu,
-    onDraftAdd, onDraftFinish, onDraftCancel, onPlaceProduct, placeMode = 'group', ownerOfPin, onPinClick, onElementClick,
+    selectedId, selectedIds, onMultiSelect, bgOpacity = 0.95, onSelect, onElementsChange, onAddElement, showLabels = true, locked = false, onMapContextMenu,
+    onPlaceProduct, placeMode = 'group', ownerOfPin, onPinClick, onElementClick,
     focusPinId, highlightElementIds, fitSignal = 0, zoomCommand, focus, route = null, fit: fitProps,
     pickFilter = 'all', onPinMove, onPinSelect, tripStops, stockPins = [],
     showItems = true, showDepartments = false,
@@ -189,6 +170,19 @@ export default function MapCanvas(props: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [floor.id, size.w, size.h, fitSignal]);
 
+  // the viewport is read through viewportRef at call time, so the wheel listener
+  // and the zoom glide below never work from a stale one
+  const zoomAt = useCallback((p: WorldPt, k: number) => {
+    const vp = viewportRef.current;
+    const s = Math.min(60, Math.max(1.2, vp.scale * k));
+    const applied = s / vp.scale;
+    onViewport({
+      scale: s,
+      tx: p.x - (p.x - vp.tx) * applied,
+      ty: p.y - (p.y - vp.ty) * applied,
+    });
+  }, [onViewport]);
+
   // Wheel zoom (non-passive so preventDefault works).
   useEffect(() => {
     const el = svgRef.current;
@@ -201,30 +195,15 @@ export default function MapCanvas(props: Props) {
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-    // zoomAt reads the viewport through viewportRef — nothing here goes stale
-  }, []);
+  }, [zoomAt]);
 
-  const zoomAt = (p: WorldPt, k: number) => {
-    const vp = viewportRef.current;
-    const s = Math.min(60, Math.max(1.2, vp.scale * k));
-    const applied = s / vp.scale;
-    onViewport({
-      scale: s,
-      tx: p.x - (p.x - vp.tx) * applied,
-      ty: p.y - (p.y - vp.ty) * applied,
-    });
-  };
-
-  // Keyboard: finish/cancel drafts, delete/rotate selection.
+  // Keyboard: clear the selection (Esc), delete/rotate/nudge it.
   useEffect(() => {
     if (!edit) return;
     const onKey = (e: KeyboardEvent) => {
       if (isTypingTarget(e.target)) return;
       if (e.key === 'Escape') {
-        if (draftPts.length) onDraftCancel?.();
-        else onSelect?.(null);
-      } else if (e.key === 'Enter' && draftPts.length) {
-        onDraftFinish?.();
+        onSelect?.(null);
       } else if ((e.key === 'Delete' || e.key === 'Backspace') && (selectedIds?.size ?? 0) > 1) {
         e.preventDefault();
         onElementsChange?.(elements.filter((el) => !selectedIds!.has(el.id)), 'push');
@@ -262,7 +241,7 @@ export default function MapCanvas(props: Props) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [edit, draftPts.length, selectedId, selectedIds, elements, grid]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [edit, selectedId, selectedIds, elements, grid]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const replaceElement = (next: MapElement, history: 'begin' | 'live' | 'push') => {
     onElementsChange?.(elements.map((el) => (el.id === next.id ? next : el)), history);
@@ -325,15 +304,8 @@ export default function MapCanvas(props: Props) {
       y: (p.y - viewport.ty) / viewport.scale,
     };
   };
-  const toScreenPt = (p: WorldPt) => ({ x: p.x * viewport.scale + viewport.tx, y: p.y * viewport.scale + viewport.ty });
 
-  const isLocked = (el: MapElement) => {
-    try {
-      return Boolean(JSON.parse(el.meta || '{}')?.locked);
-    } catch {
-      return false;
-    }
-  };
+  const isLocked = (el: MapElement) => !!metaOf(el).locked;
 
   const hitElement = (w: WorldPt): MapElement | null => {
     const tol = Math.max(0.25, 7 / viewport.scale);
@@ -352,8 +324,6 @@ export default function MapCanvas(props: Props) {
   };
 
   const commitRect = (a: WorldPt, b: WorldPt) => {
-    const x = Math.min(a.x, b.x);
-    const y = Math.min(a.y, b.y);
     let w = Math.abs(a.x - b.x);
     let h = Math.abs(a.y - b.y);
     if (w < 0.15 && h < 0.15) { w = 2; h = 1; } // quick click → default shelf size
@@ -385,7 +355,7 @@ export default function MapCanvas(props: Props) {
       type: def.type,
       shape: 'point',
       geom: { x: w.x, y: w.y },
-      label: def.type === 'poi' ? '' : def.type === 'entrance' ? 'Entrance' : 'Exit',
+      label: def.type === 'poi' ? '' : 'Entrance',
       color: '',
       meta: '{}',
       z_index: maxZ + 1,
@@ -481,13 +451,13 @@ export default function MapCanvas(props: Props) {
             const handle = handleEl.dataset.handle as HandleType | 'rot';
             interaction.current =
               handle === 'rot'
-                ? { kind: 'rotate', id: sel.id, orig: sel.geom as RectGeom, began: false }
-                : { kind: 'resize', id: sel.id, handle, orig: sel.geom as RectGeom, began: false };
+                ? { kind: 'rotate', id: sel.id, orig: sel.geom, began: false }
+                : { kind: 'resize', id: sel.id, handle, orig: sel.geom, began: false };
             return;
           }
           // split-wall segments: endpoint handles reshape, the mid-handle rotates
           if (sel?.type === 'wall' && sel.shape === 'polyline') {
-            const pts = (sel.geom as PolyGeom).slice();
+            const pts = (sel.geom).slice();
             const handle = handleEl.dataset.handle;
             if (handle === 'rot') {
               const center: WorldPt = {
@@ -495,7 +465,7 @@ export default function MapCanvas(props: Props) {
                 y: (pts[0][1] + pts[pts.length - 1][1]) / 2,
               };
               interaction.current = {
-                kind: 'rotate-poly', id: sel.id, orig: (sel.geom as PolyGeom).slice(), center,
+                kind: 'rotate-poly', id: sel.id, orig: (sel.geom).slice(), center,
                 startAngle: Math.atan2(w.y - center.y, w.x - center.x), moved: false, began: false,
               };
               return;
@@ -582,32 +552,16 @@ export default function MapCanvas(props: Props) {
       setDraftRect({ x: a.x, y: a.y, w: 0.01, h: 0.01, rot: 0 });
       return;
     }
-    // polyline / polygon: click adds a vertex
-    if (draftPts.length && def.shape === 'polygon') {
-      const first = draftPts[0];
-      const closeR = Math.max(0.5, 12 / viewport.scale);
-      if (Math.hypot(w.x - first.x, w.y - first.y) < closeR && draftPts.length >= 3) {
-        onDraftFinish?.();
-        return;
-      }
-    }
-    onDraftAdd?.(e.shiftKey && draftPts.length ? straightSnap(draftPts[draftPts.length - 1], snapPt(w, grid)) : snapPt(w, grid));
   };
 
   const onPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    // Shift while drafting keeps the lane straight: the live vertex is pinned
-    // to the dominant axis from the last placed point (the cursor position is
-    // only consumed while a draft is in progress)
-    if (edit && draftPts.length > 0) {
-      const w = toWorld(e);
-      setCursorWorld(e.shiftKey ? straightSnap(draftPts[draftPts.length - 1], w) : w);
-    }
-
     // Product placement hover: target the shelf under the pointer, or the
     // group owning the nearest pin — the glow shows where a click will add.
     // Pin proximity measures the rendered bar (see pinHitDistance).
     if (edit && tool === 'product' && !interaction.current) {
       const w = toWorld(e);
+      // the single-item ghost follows the pointer — tracked here alone, so no other tool re-renders on every move
+      if (placeMode === 'single') setCursorWorld(w);
       const shelf = elements.find((el) => el.type === 'shelf' && elementContains(el, w, 0.15));
       if (shelf) {
         setPlaceHoverShelfId(shelf.id);
@@ -683,8 +637,8 @@ export default function MapCanvas(props: Props) {
       // shelf-to-shelf snapping: edges/centers align with nearby shelves so
       // rows butt together with no gap in the middle and facing rows line up
       const el = it.orig;
-      if (el.type === 'shelf' && el.shape === 'rect') {
-        const g = el.geom as RectGeom;
+      if (isShelfRect(el)) {
+        const g = el.geom;
         if (!g.rot) {
           const SNAP = 0.3;
           const mLeft = g.x + dx, mRight = g.x + g.w + dx, mCx = g.x + g.w / 2 + dx;
@@ -692,7 +646,7 @@ export default function MapCanvas(props: Props) {
           let bx: number | null = null, by: number | null = null;
           for (const o of elements) {
             if (o.id === el.id || o.type !== 'shelf' || o.shape !== 'rect') continue;
-            const og = o.geom as RectGeom;
+            const og = o.geom;
             if (og.rot) continue;
             for (const t of [og.x, og.x + og.w, og.x + og.w / 2]) {
               for (const m of [mLeft, mRight, mCx]) {
@@ -729,23 +683,23 @@ export default function MapCanvas(props: Props) {
       // world snapping lands the local dimensions off-grid
       const pt = it.orig.rot % 90 === 0 ? snapPt(w, grid) : w;
       replaceElement(
-        { ...elements.find((el) => el.id === it.id)!, geom: resizeRect(it.orig, it.handle, pt) },
+        withGeom(elements.find((el) => el.id === it.id)!, resizeRect(it.orig, it.handle, pt)),
         it.began ? 'live' : 'begin'
       );
       it.began = true;
     } else if (it.kind === 'rotate') {
       const r = rotateRectTo(it.orig, w);
       if (e.shiftKey) r.rot = Math.round(r.rot / 15) * 15;
-      replaceElement({ ...elements.find((el) => el.id === it.id)!, geom: r }, it.began ? 'live' : 'begin');
+      replaceElement(withGeom(elements.find((el) => el.id === it.id)!, r), it.began ? 'live' : 'begin');
       it.began = true;
     } else if (it.kind === 'move-vertex') {
       it.moved = true;
       const snapped = snapPt(w, grid);
       const next = elements.map((el) => {
-        if (el.id !== it.id) return el;
-        const pts = (el.geom as PolyGeom).slice();
+        if (el.id !== it.id || !isPolyElement(el)) return el;
+        const pts = el.geom.slice();
         pts[it.index] = [snapped.x, snapped.y];
-        return { ...el, geom: pts };
+        return withGeom(el, pts);
       });
       onElementsChange?.(next, it.began ? 'live' : 'begin');
       it.began = true;
@@ -761,7 +715,7 @@ export default function MapCanvas(props: Props) {
           const dy = y - it.center.y;
           return [it.center.x + dx * cos - dy * sin, it.center.y + dx * sin + dy * cos] as [number, number];
         });
-        return { ...el, geom: pts };
+        return withGeom(el, pts);
       });
       onElementsChange?.(next, it.began ? 'live' : 'begin');
       it.began = true;
@@ -822,10 +776,6 @@ export default function MapCanvas(props: Props) {
     interaction.current = null;
   };
 
-  const onDoubleClick = () => {
-    if (edit && draftPts.length) onDraftFinish?.();
-  };
-
   const scale = viewport.scale;
   const floorEls = elements;
   const floorPins = useMemo(() => pins.filter((p) => p.location.floor_id === floor.id), [pins, floor.id]);
@@ -844,10 +794,7 @@ export default function MapCanvas(props: Props) {
   const groupOnlyIds = useMemo(() => {
     const s = new Set<string>();
     for (const p of floorPins) {
-      try {
-        const m = JSON.parse(p.location.meta || '{}');
-        if (m.groupOnly) s.add(p.location.id);
-      } catch { /* no meta */ }
+      if (metaOf(p.location).groupOnly) s.add(p.location.id);
     }
     return s;
   }, [floorPins]);
@@ -907,10 +854,8 @@ export default function MapCanvas(props: Props) {
       const a = pinAnchors.get(p.location.id);
       let w = 0.5;
       let h = 0.2;
-      try {
-        const pm = JSON.parse(p.location.meta || '{}');
-        if (typeof pm.pinW === 'number' && typeof pm.pinH === 'number') { w = pm.pinW; h = pm.pinH; }
-      } catch { /* unparseable meta → default strip size */ }
+      const pm = metaOf(p.location);
+      if (typeof pm.pinW === 'number' && typeof pm.pinH === 'number') { w = pm.pinW; h = pm.pinH; }
       out.push({
         key: p.location.id,
         x: a?.x ?? x,
@@ -934,38 +879,41 @@ export default function MapCanvas(props: Props) {
     [showDepartments, floorEls, stockPins, floorPins, ownerOfPin]
   );
   const shelfById = useMemo(() => new Map(floorEls.map((el) => [el.id, el])), [floorEls]);
+  // the editor's owner lookup is a fresh closure on each of its renders, so it
+  // is read through a ref: the title helpers below keep one identity until the
+  // pins, the shelves or the zoom really change, and `crowded` is not worked
+  // out again on every parent render
+  const ownerOfPinRef = useRef(ownerOfPin);
+  ownerOfPinRef.current = ownerOfPin;
   // The shelf a group pin belongs to: the persisted meta.shelfId wins; seeded
   // and legacy pins carry none, so fall back to the editor's derived owner
   // and then to the shelf the pin renders against.
-  const groupOwnerShelf = (loc: ProductLocation): MapElement | null => {
-    let shelfId: string | null = null;
-    try { shelfId = JSON.parse(loc.meta || '{}').shelfId ?? null; } catch { /* no meta */ }
-    if (typeof shelfId !== 'string' || !shelfId) shelfId = ownerOfPin?.(loc.id) ?? null;
+  const groupOwnerShelf = useCallback((loc: ProductLocation): MapElement | null => {
+    let shelfId = metaOf(loc).shelfId ?? null;
+    if (typeof shelfId !== 'string' || !shelfId) shelfId = ownerOfPinRef.current?.(loc.id) ?? null;
     if (typeof shelfId !== 'string' || !shelfId) shelfId = pinAnchors.get(loc.id)?.el.id ?? null;
     return (typeof shelfId === 'string' && shelfById.get(shelfId)) || null;
-  };
+  }, [pinAnchors, shelfById]);
   // a group pin's title is its GROUP's name — the owning shelf's group name
   // (or label). meta.groupLabelHidden on the shelf hides JUST this pin title:
   // it is independent of the shelf's own labelHidden (the element panel's
   // "Hide label"), so hiding one never hides the other.
   // is the shelf's own title on the map at this zoom?
-  const titleOnShelf = (el: MapElement): boolean => {
+  const titleOnShelf = useCallback((el: MapElement): boolean => {
     if (el.shape !== 'rect' || !el.label || !showLabels) return false;
     const o = labelOptions(el);
     if (o.hidden) return false;
-    return shelfTitle(el.geom as RectGeom, el.label, o.px / scale, scale) !== 'hidden';
-  };
-  const groupPinName = (loc: ProductLocation): string | undefined => {
+    return shelfTitle(el.geom, el.label, o.px / scale, scale) !== 'hidden';
+  }, [showLabels, scale]);
+  const groupPinName = useCallback((loc: ProductLocation): string | undefined => {
     const el = groupOwnerShelf(loc);
     if (!el) return undefined;
-    try {
-      if (JSON.parse(el.meta || '{}').groupLabelHidden === true) return undefined;
-    } catch { /* visible */ }
+    if (metaOf(el).groupLabelHidden === true) return undefined;
     const title = groupDisplayName(el) || undefined;
     // the shelf's own title is written along it and says the same: no second copy
     if (title && title === el.label && titleOnShelf(el)) return undefined;
     return title;
-  };
+  }, [groupOwnerShelf, titleOnShelf]);
   // two group titles closer than a text height — the two faces of a gondola,
   // zoomed out — would lie over each other: the one further right or down
   // gives way, as a shelf's own title does when the shelf is too thin for it
@@ -973,7 +921,7 @@ export default function MapCanvas(props: Props) {
   // shelf's depth on screen and is not written once too small to read — so a
   // floor zoomed out shows departments, in the editor as in the viewer, and
   // zooming in brings the groups' names
-  const groupPinSpec = (loc: ProductLocation): { title: string; px: number } | undefined => {
+  const groupPinSpec = useCallback((loc: ProductLocation): { title: string; px: number } | undefined => {
     const title = groupPinName(loc);
     if (!title) return undefined;
     const r = groupOwnerShelf(loc)?.geom as RectGeom | undefined;
@@ -983,7 +931,7 @@ export default function MapCanvas(props: Props) {
     if (run < across * 1.3) return { title, px: 13 }; // a display table: its name above it, as any pin's
     const px = Math.min(13, across * scale * 0.72, (run * scale - 6) / (title.length * 0.56));
     return px < TITLE_MIN_PX ? undefined : { title, px };
-  };
+  }, [groupPinName, groupOwnerShelf, scale]);
   const crowded = useMemo(() => {
     const kept: TitleBox[] = [];
     const out = new Set<string>();
@@ -1001,7 +949,7 @@ export default function MapCanvas(props: Props) {
       else kept.push(b);
     }
     return out;
-  }, [strips, groupsPins, renderedPins, groupPinIds, pinAnchors, elements, floorEls, showLabels, scale]);
+  }, [strips, groupsPins, renderedPins, groupPinIds, groupPinSpec, pinAnchors, elements, scale]);
   const groupPinTitle = (loc: ProductLocation) => (crowded.has(loc.id) ? undefined : groupPinSpec(loc));
   // …and its colour follows the owning shelf's colour when the owner set one
   const groupPinColor = (loc: ProductLocation): string | undefined => groupOwnerShelf(loc)?.color || undefined;
@@ -1033,7 +981,7 @@ export default function MapCanvas(props: Props) {
     for (const [id, dept] of departments) {
       const el = shelfById.get(id);
       if (!el || el.shape !== 'rect') continue;
-      const r = el.geom as RectGeom;
+      const r = el.geom;
       const center = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
       if (dept === el.label || titleOnShelf(el)) continue;
       if (zones.some((z) => (z.label === dept || zoneDepartment(z) === dept) && elementContains(z, center, 0))) continue;
@@ -1071,12 +1019,12 @@ export default function MapCanvas(props: Props) {
 
     // ── upright runs: along the face ──
     if (kept.some((k) => k.upright)) {
-      const boxOf = (el: MapElement): Box => {
-        const xs = rectCorners(el.geom as RectGeom).map((p) => p.x);
-        const ys = rectCorners(el.geom as RectGeom).map((p) => p.y);
+      const boxOf = (el: RectElement): Box => {
+        const xs = rectCorners(el.geom).map((p) => p.x);
+        const ys = rectCorners(el.geom).map((p) => p.y);
         return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
       };
-      const uprightShelves = floorEls.filter((el) => el.type === 'shelf' && el.shape === 'rect').map(boxOf);
+      const uprightShelves = floorEls.filter(isShelfRect).map(boxOf);
       // the aisles' own names, standing upright in the aisles between the runs
       const aisleNames = floorEls.flatMap((el) => {
         if (el.type !== 'aisle' || el.shape !== 'polyline' || !el.label || !showLabels) return [];
@@ -1136,8 +1084,8 @@ export default function MapCanvas(props: Props) {
     const hits = (b: Box, x0: number, x1: number, y: number) => x1 > b.x0 && x0 < b.x1 && y + 6 / scale > b.y0 && y - 6 / scale < b.y1;
     const named: Blocker[] = [];
     for (const el of floorEls) {
-      if (el.type === 'shelf' && el.shape === 'rect' && titleOnShelf(el)) {
-        named.push(overRect(el.geom as RectGeom, 6 / scale));
+      if (isShelfRect(el) && titleOnShelf(el)) {
+        named.push(overRect(el.geom, 6 / scale));
         continue;
       }
       // an area's name alone — not its whole floor — where ElementNode writes it:
@@ -1145,7 +1093,7 @@ export default function MapCanvas(props: Props) {
       if (el.type !== 'zone' || !showLabels || !el.label) continue;
       let c: { x: number; y: number };
       if (el.shape === 'rect') {
-        const r = el.geom as RectGeom;
+        const r = el.geom;
         c = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
       } else if (el.shape === 'polygon') {
         const pts = polyPoints(el);
@@ -1171,7 +1119,7 @@ export default function MapCanvas(props: Props) {
       out.push({ id: run.id, dept: run.dept, x, y, rotate: 0, size: 11 });
     }
     return out;
-  }, [departments, shelfById, floorEls, scale, showLabels]);
+  }, [departments, shelfById, floorEls, scale, showLabels, titleOnShelf]);
 
   const sel = selectedId ? floorEls.find((el) => el.id === selectedId) : null;
 
@@ -1183,7 +1131,7 @@ export default function MapCanvas(props: Props) {
     [hoverAisleEl, stockPins]
   );
   // viewer-only: invisible hit areas over shelves → "what's on this shelf" hover
-  const shelfEls = useMemo(() => floorEls.filter((el) => el.type === 'shelf' && el.shape === 'rect'), [floorEls]);
+  const shelfEls = useMemo(() => floorEls.filter(isShelfRect), [floorEls]);
   const hoverShelfEl = hoverShelf ? floorEls.find((el) => el.id === hoverShelf.id) ?? null : null;
   const hoverShelfContents = useMemo(
     () => (hoverShelfEl?.type === 'shelf' ? shelfContents(hoverShelfEl, stockPins) : null),
@@ -1199,7 +1147,6 @@ export default function MapCanvas(props: Props) {
         onPointerMove={onPointerMove}
         onPointerUp={endPointer}
         onPointerCancel={endPointer}
-        onDoubleClick={onDoubleClick}
         onContextMenu={(e) => {
           e.preventDefault(); // the browser menu breaks gesture state here
           onMapContextMenu?.(
@@ -1251,7 +1198,6 @@ export default function MapCanvas(props: Props) {
             scale={scale}
             selected={el.id === selectedId}
             highlighted={highlightElementIds?.has(el.id) || el.id === hoverGroupShelfId}
-            edit={edit}
             showLabels={showLabels}
           />
         ))}
@@ -1278,7 +1224,7 @@ export default function MapCanvas(props: Props) {
 
         {!edit &&
           shelfEls.map((el) => {
-            const r = el.geom as RectGeom;
+            const r = el.geom;
             return (
               <rect
                 key={`shelf-hit-${el.id}`}
@@ -1297,22 +1243,6 @@ export default function MapCanvas(props: Props) {
           })}
 
         {draftRect && <RectPreview r={draftRect} type={TOOL_DEF[tool as keyof typeof TOOL_DEF]?.type ?? 'shelf'} />}
-
-        {draftPts.length > 0 && (
-          <g pointerEvents="none">
-            <polyline
-              points={[...draftPts, cursorWorld ?? draftPts[draftPts.length - 1]].map((p) => `${p.x},${p.y}`).join(' ')}
-              fill="none"
-              stroke="#2f6f3e"
-              strokeWidth={2}
-              strokeDasharray="6 4"
-              vectorEffect="non-scaling-stroke"
-            />
-            {draftPts.map((p, i) => (
-              <circle key={i} cx={p.x} cy={p.y} r={Math.max(0.12, 4 / scale)} fill="#2f6f3e" />
-            ))}
-          </g>
-        )}
 
         {route && route.length > 1 && (
           <g pointerEvents="none">
@@ -1415,19 +1345,19 @@ export default function MapCanvas(props: Props) {
         ))}
 
         {sel?.shape === 'rect' && edit && (
-          <SelectionOverlay r={sel.geom as RectGeom} scale={scale} label={sel.label} />
+          <SelectionOverlay r={sel.geom} scale={scale} />
         )}
         {sel?.type === 'wall' && sel.shape === 'polyline' && edit && (
-          <PolyOverlay pts={sel.geom as PolyGeom} scale={scale} />
+          <PolyOverlay pts={sel.geom} scale={scale} />
         )}
 
         {/* product-placement preview: ghost facings where the group or item
             will land — NOT the whole shelf (that outline read as noise) */}
         {edit && tool === 'product' && placeMode === 'group' && placeHoverShelfId &&
           (() => {
-            const target = elements.find((el) => el.id === placeHoverShelfId && el.shape === 'rect');
-            if (!target) return null;
-            const r = target.geom as RectGeom;
+            const target = elements.find((el) => el.id === placeHoverShelfId);
+            if (!target || !isRectElement(target)) return null; // a shelf that is not a rectangle holds no facings
+            const r = target.geom;
             const cx = r.x + r.w / 2;
             const cy = r.y + r.h / 2;
             const cos = Math.cos((r.rot * Math.PI) / 180);
@@ -1466,10 +1396,8 @@ export default function MapCanvas(props: Props) {
         {edit && tool === 'product' && placeMode === 'single' && cursorWorld &&
           (() => {
             // the hovered shelf tilts the ghost to its long axis
-            const target = placeHoverShelfId
-              ? elements.find((el) => el.id === placeHoverShelfId && el.shape === 'rect')
-              : null;
-            const r = target?.geom as RectGeom | undefined;
+            const hovered = placeHoverShelfId ? elements.find((el) => el.id === placeHoverShelfId) : undefined;
+            const r = hovered && isRectElement(hovered) ? hovered.geom : undefined;
             const horizontal = !r || r.w >= r.h;
             return (
               <rect
@@ -1488,10 +1416,8 @@ export default function MapCanvas(props: Props) {
 
         {!edit &&
           aisleEls.map((el) => {
-            const pts =
-              el.shape === 'polyline'
-                ? polyPoints(el)
-                : rectCorners(el.geom as RectGeom);
+            if (el.shape === 'point') return null; // an aisle is a line or a strip
+            const pts = el.shape === 'rect' ? rectCorners(el.geom) : polyPoints(el);
             return (
               <polygon
                 key={`aisle-hit-${el.id}`}
@@ -1549,13 +1475,9 @@ function pinHitDistance(
   w: WorldPt,
   anchor: (WorldPt & { nx?: number; ny?: number }) | null | undefined
 ): number {
-  let pinW: number | null = null;
-  let pinH: number | null = null;
-  try {
-    const m = JSON.parse(loc.meta || '{}');
-    if (typeof m.pinW === 'number') pinW = m.pinW;
-    if (typeof m.pinH === 'number') pinH = m.pinH;
-  } catch { /* defaults below */ }
+  const m = metaOf(loc);
+  const pinW = typeof m.pinW === 'number' ? m.pinW : null;
+  const pinH = typeof m.pinH === 'number' ? m.pinH : null;
   if (anchor && typeof anchor.nx === 'number' && typeof anchor.ny === 'number') {
     const bw = (pinW ?? 0.5) / 2; // along the shelf edge
     const bh = (pinH ?? 0.2) / 2; // depth off the face
@@ -1622,8 +1544,8 @@ export function readingAngle(deg: number): number {
 }
 
 function ElementNode({
-  el, scale, selected, highlighted, edit, showLabels = true,
-}: { el: MapElement; scale: number; selected: boolean; highlighted?: boolean; edit: boolean; showLabels?: boolean }) {
+  el, scale, selected, highlighted, showLabels = true,
+}: { el: MapElement; scale: number; selected: boolean; highlighted?: boolean; showLabels?: boolean }) {
   const fill =
     el.color || (el.type === 'wall' ? 'var(--el-wall-fill)' : TYPE_COLOR[el.type]);
   const stroke =
@@ -1635,15 +1557,12 @@ function ElementNode({
   // of its name everywhere the name is written
   const aisleGlyph = el.type === 'aisle' ? aisleIcon(el) : null;
   let fs = 12.5 / scale;
-  let labelHidden = false;
-  try {
-    const m = JSON.parse(el.meta || '{}');
-    if (typeof m.labelScale === 'number') fs *= m.labelScale;
-    labelHidden = m.labelHidden === true;
-  } catch { /* default size */ }
+  const m = metaOf(el);
+  if (typeof m.labelScale === 'number') fs *= m.labelScale;
+  const labelHidden = m.labelHidden === true;
 
   if (el.shape === 'rect') {
-    const r = el.geom as RectGeom;
+    const r = el.geom;
     const cx = r.x + r.w / 2;
     const cy = r.y + r.h / 2;
     // a shelf's name runs along it (or across a display table); anything else keeps its name across the middle
@@ -1682,7 +1601,7 @@ function ElementNode({
     );
   }
   if (el.shape === 'point') {
-    const p = el.geom as PointGeom;
+    const p = el.geom;
     // common places read as symbols, not words — a matched glyph replaces the
     // name label entirely (see placeSymbols)
     const sym = placeGlyph(el.type, el.label);
@@ -1801,11 +1720,8 @@ function ProductPin({
   const px = anchor?.x ?? location.x;
   const py = anchor?.y ?? location.y;
   // per-pin marker size set from the editor's pin panel (meta.pinW/pinH, metres)
-  let pinSize: { w: number; h: number } | null = null;
-  try {
-    const m = JSON.parse(location.meta || '{}');
-    if (typeof m.pinW === 'number' && typeof m.pinH === 'number') pinSize = { w: m.pinW, h: m.pinH };
-  } catch { /* unparseable meta → default size */ }
+  const m = metaOf(location);
+  const pinSize = typeof m.pinW === 'number' && typeof m.pinH === 'number' ? { w: m.pinW, h: m.pinH } : null;
   // flat facing: a slim bar ALONG the shelf edge (anchored, like stock on a
   // shelf); free-standing pins keep a small square
   const anchored = anchor && typeof anchor.nx === 'number' && typeof anchor.ny === 'number';
@@ -1889,7 +1805,7 @@ function ProductPin({
             </text>
           );
         }
-        const rg = anchor?.el?.shape === 'rect' ? (anchor.el.geom as RectGeom) : null;
+        const rg = anchor?.el?.shape === 'rect' ? (anchor.el.geom) : null;
         const depth = rg ? Math.min(rg.w, rg.h) : 0;
         const tx = px - anchor!.nx! * depth / 2;
         const ty = py - anchor!.ny! * depth / 2;
@@ -1928,8 +1844,6 @@ function overRect(r: RectGeom, pad: number): (x0: number, x1: number, y: number)
   };
 }
 
-/** The department a zone records in its meta — the one its shelves belong to
- *  — where that is not the zone's own name ("Produce" holding Fresh Produce). */
 interface TitleBox { id: string; cx: number; cy: number; x0: number; x1: number; y0: number; y1: number }
 
 /** The patch of map a group pin's title covers, in metres — where ProductPin
@@ -1946,7 +1860,7 @@ function pinTitleBox(
   const anchored = typeof anchor.nx === 'number' && typeof anchor.ny === 'number';
   const along = Math.atan2(anchor.ny ?? 0, anchor.nx ?? 0) * (180 / Math.PI) + 90;
   if (anchored && Math.abs(Math.sin((along * Math.PI) / 180)) > 0.85) {
-    const rg = anchor.el?.shape === 'rect' ? (anchor.el.geom as RectGeom) : null;
+    const rg = anchor.el?.shape === 'rect' ? (anchor.el.geom) : null;
     const depth = rg ? Math.min(rg.w, rg.h) : 0;
     const cx = anchor.x - anchor.nx! * depth / 2;
     const cy = anchor.y - anchor.ny! * depth / 2;
@@ -1959,28 +1873,20 @@ function pinTitleBox(
 /** The department a zone records in its meta — the one its shelves belong to
  *  — where that is not the zone's own name ("Produce" holding Fresh Produce). */
 function zoneDepartment(z: MapElement): string {
-  try {
-    const d = JSON.parse(z.meta || '{}').department;
-    return typeof d === 'string' ? d : '';
-  } catch {
-    return '';
-  }
+  const d = metaOf(z).department;
+  return typeof d === 'string' ? d : '';
 }
 
 /** An element's label options from its meta: its size in px (12.5 unless
  *  scaled) and whether the owner hid it — what ElementNode draws by. */
 function labelOptions(el: MapElement): { px: number; hidden: boolean } {
-  try {
-    const m = JSON.parse(el.meta || '{}');
-    return { px: 12.5 * (typeof m.labelScale === 'number' ? m.labelScale : 1), hidden: m.labelHidden === true };
-  } catch {
-    return { px: 12.5, hidden: false };
-  }
+  const m = metaOf(el);
+  return { px: 12.5 * (typeof m.labelScale === 'number' ? m.labelScale : 1), hidden: m.labelHidden === true };
 }
 
 /** Selection outline + 8 resize handles + rotation handle (screen-constant sizes). */
 
-function SelectionOverlay({ r, scale, label }: { r: RectGeom; scale: number; label: string }) {
+function SelectionOverlay({ r, scale }: { r: RectGeom; scale: number }) {
   const corners = rectCorners(r);
   const cx = r.x + r.w / 2;
   const cy = r.y + r.h / 2;
@@ -2043,5 +1949,3 @@ function SelectionOverlay({ r, scale, label }: { r: RectGeom; scale: number; lab
     </g>
   );
 }
-
-export { TYPE_COLOR, TYPE_STROKE, shade, elementPoints };

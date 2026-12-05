@@ -1,7 +1,7 @@
 /** The shopper search shared by the store view and the homepage hero. */
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
-import SearchBox, { searchHits } from './SearchBox';
+import SearchBox, { searchHits, type SearchHit } from './SearchBox';
 import { buildGroupPins } from '../lib/itemGroups';
 import { parseElement } from '../types';
 import type { PublicStorePayload, ProductLocation } from '../types';
@@ -88,8 +88,6 @@ describe('SearchBox', () => {
       open: true,
       setOpen: () => {},
       placeholder: 'Search an item… e.g. milk',
-      images: true,
-      onToggleImages: () => {},
       ...over,
     };
     const utils = render(<SearchBox {...props} />);
@@ -107,11 +105,11 @@ describe('SearchBox', () => {
     expect(screen.getByText(/out of stock/)).toBeTruthy();
   });
 
-  it('result photos are hidden when the 🖼 toggle is off — a category dot takes their place', () => {
-    const { container } = setup({ images: false });
+  it('an item without a photo shows its category dot in its place', () => {
+    const bare: SearchHit = { product: { ...product('butter', 'Butter 250g'), image_url: '' }, located: true, focusId: 'pin', sub: [] };
+    const { container } = setup({ hits: [bare] });
     expect(container.querySelectorAll('.rimg img')).toHaveLength(0);
-    // the two located results show a dot; the out-of-stock row shows neither
-    expect(container.querySelectorAll('.result-item .dot')).toHaveLength(2);
+    expect(container.querySelectorAll('.result-item .dot')).toHaveLength(1);
   });
 
   it('arrow keys move the active row and Enter picks it', () => {
@@ -199,8 +197,11 @@ describe('SearchBox', () => {
     expect(screen.getByText('Nothing found for “cheddar”.')).toBeTruthy();
   });
 
-  it('the photo toggle is left out where photos are always on (the homepage)', () => {
-    setup({ onToggleImages: undefined });
-    expect(screen.queryByRole('button', { name: 'Toggle result photos' })).toBeNull();
+  it('there is no photo toggle — a result with a photo always shows it', () => {
+    const { container } = setup();
+    expect(container.querySelectorAll('.rimg img')).toHaveLength(3);
+    // the field's own button is ✕ alone: no 🖼 next to it
+    expect(container.querySelector('.search-float')!.querySelectorAll(':scope > button')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Clear search' })).toBeTruthy();
   });
 });

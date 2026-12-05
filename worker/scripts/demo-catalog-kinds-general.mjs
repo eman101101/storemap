@@ -8,7 +8,6 @@ import { BY, kind, PACKS, SINGLE } from "./demo-catalog-kit.mjs";
 const COLORS = "Black|White|Navy|Gray|Heather Gray|Charcoal|Red|Blue|Royal Blue|Light Blue|Green|Olive|Forest Green|Lime|Pink|Light Pink|Hot Pink|Purple|Lavender|Yellow|Orange|Maroon|Burgundy|Tan|Beige|Khaki|Brown|Cream|Ivory|Teal|Turquoise|Mint|Coral|Peach|Gold|Silver|Neon Yellow|Neon Orange|Camo|Plaid|Striped|Floral|Tie-Dye|Polka Dot|Leopard|Colorblock|Heather|Marled|Ombre|Geometric|Animal Print|Rainbow|Pastel";
 const FIT = "Slim|Regular|Relaxed|Loose|Athletic|Tailored|Classic|Modern|Straight|Tapered|Skinny|Oversized|Fitted|Compression|Stretch|Flex";
 const BED_SIZE = "Twin|Twin XL|Full|Queen|King|California King|Standard|Full/Queen|King/California King|Standard/Queen|Euro|Body|Throw|Twin/Twin XL|Olympic Queen|Split King";
-const HOME_GRADE = "Original|Premium|Classic|Modern|Deluxe|Heavy Duty|Easy Care|Luxury|Soft|Ultra Soft|Machine Washable|Fade Resistant|Wrinkle Free|Hypoallergenic|Breathable|Deep Pocket|Cooling|Weighted";
 const COUNTS = "6-Count|8-Count|10-Count|12-Count|16-Count|18-Count|20-Count|24-Count|30-Count|36-Count|40-Count|48-Count|50-Count|80-Count|100-Count|150-Count|200-Count";
 
 /* ── apparel ── */

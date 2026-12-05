@@ -23,7 +23,7 @@ are at the end: [Status](#status-december-2026) ·
 | A5 | **Floor-change continuity.** Carry yaw/pitch across floor switches and draw an "escalator/stairs" hint marker between floors. | M | M |
 | A6 | **Share/deep-link a product.** `/s/:slug?p=<productId>` auto-selects the item and shows the route. Pairs with the OG tags (add product name to the injected title). | M | S |
 | A7 | **Multi-language UI.** Store names/labels are user data, but the chrome ("Search an item…", "Add to list") is English-only. A tiny i18n dictionary (nav, viewer, badge) + `Accept-Language` default covers shopper-facing strings. | M | M |
-| A8 | **Keyboard shortcuts on the map**: `/` focuses search, `Esc` clears route, `2`/`3` switch views, `F` flight. Cheap, discoverable via the hint line. | L | S |
+| A8 | **Keyboard shortcuts on the map**: `/` focuses search, `Esc` clears route, `2`/`3` switch views. Cheap, discoverable via the hint line. | L | S |
 
 ## B. Editor experience
 
@@ -91,7 +91,7 @@ are at the end: [Status](#status-december-2026) ·
 |---|---|---|---|
 | G1 | **Screen-reader map summaries** — folds into A3: every map interaction announces state. | H | M |
 | G2 | **Contrast audit.** Run an automated pass (axe) and adjust tokens. | M | S |
-| G3 | **Reduced-motion in flights.** The hero honors `prefers-reduced-motion`; the flight path does too (it is switched off for now). | M | S |
+| G3 | **Reduced-motion.** The hero honors `prefers-reduced-motion`; the route flight this was about has been removed, and nothing on the map now moves on its own. | M | S |
 | G4 | **Touch target sizes.** Lift icon buttons to ≥ 40 px on coarse pointers. | M | S |
 
 ## H. Mobile / offline
@@ -155,9 +155,9 @@ C6 · D2 D5 · E3 E4 · F4 · H1 · I6 · J3 J5.
 
 **First cut in place, short of the whole item** (none urgent; re-read the item
 against the code when one is picked up): B6 B7 B8 B10 · D4 · E1 E2 E5 E6 ·
-F5 F6 F7 · G1 G2 G3 G4 · H3 · I1 · J5. The route flight is switched off for now
-(`FLY_ENABLED` in `ViewerPage.tsx`), so the parts of A2 A4 A5 A8 that hung on it
-are dormant.
+F5 F6 F7 · G1 G2 G3 G4 · H3 · I1 · J5. The route flight has been removed (its
+code is gone from `ViewerPage.tsx` and `Map3D.tsx`), so the parts of A2 A4 A5
+A8 that hung on it are moot.
 
 **Not started:** A7 · C4 · D1's remainder · D3 · D6 · F2 · H2 · H4 · I2 I3 I4
 I5 · J1 (as K5) · J2 · J4 · J6 · K1 K2 K3 K4.

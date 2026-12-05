@@ -3,6 +3,9 @@ import { seal, open, __resetKeyForTests } from '../src/sealed';
 import { webhookHmacValid, normalizeShop, adminUrl, handleWebhook } from '../src/shopify';
 import type { Env } from '../src/config';
 import { utf8 } from '../src/util';
+import { migrate } from '../src/migrate';
+import { run } from '../src/db';
+import { sqliteEnv, insertUser } from './helpers/d1';
 
 /** HMAC-SHA256 base64 — computed with Node's crypto, independently of the code under test. */
 // @ts-expect-error — Node's crypto types are not in the worker's tsconfig; the test runs under Node
@@ -61,6 +64,31 @@ describe('sealed credentials (Worker)', () => {
     const { open } = await freshSeal();
     expect(await open(env(key), `v1:${b64(iv)}:${b64(ct)}`)).toBe('from-node');
   });
+
+  // Pinned: Shopify credentials that are already sealed in D1 must keep
+  // opening, and new boxes must look exactly the same. These were sealed by
+  // the hand-rolled base64 of the first implementation (standard alphabet,
+  // padded), under this key and a fixed iv.
+  it('opens — and seals again, byte for byte — the boxes earlier builds wrote', async () => {
+    const earlier = {
+      key: 'AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dw=',
+      boxes: {
+        'shpatu_SECRET-TOKEN': 'v1:WlpaWlpaWlpaWlpa:ZC0Jq4j0fVDGZvS1jwyq4q9zlOZKNJNeEnAW1i0nrrmAHVE=',
+        '{"token":"shpatu_abc","secret":"whsec_xyz"}': 'v1:WlpaWlpaWlpaWlpa:bGcNpZfkTCG5B9WYq0CK2LtXuOCfeElr6glxJb0aK4ZUP3fYZ3CQXblyD1fOT1IlmzH4E7ov/3X5r/U=',
+      },
+    };
+    const { seal, open } = await freshSeal();
+    expect(await open(env(earlier.key), earlier.boxes['shpatu_SECRET-TOKEN'])).toBe('shpatu_SECRET-TOKEN');
+    expect(await open(env(earlier.key), earlier.boxes['{"token":"shpatu_abc","secret":"whsec_xyz"}'])).toBe('{"token":"shpatu_abc","secret":"whsec_xyz"}');
+
+    // the iv is the only random part of a box: fix it, and sealing is reproducible
+    const random = vi.spyOn(crypto, 'getRandomValues').mockImplementation(((buf: Uint8Array) => buf.fill(0x5a)) as never);
+    try {
+      for (const [plain, box] of Object.entries(earlier.boxes)) expect(await seal(env(earlier.key), plain)).toBe(box);
+    } finally {
+      random.mockRestore();
+    }
+  });
 });
 
 describe('webhook HMAC (Worker)', () => {
@@ -108,52 +136,73 @@ describe('shop domain normalisation', () => {
   });
 });
 
-/** A D1 stub that answers the handful of statements the webhook handler runs. */
-function stubEnv(opts: { events: string[]; stock: Record<string, number>; bySku: Record<string, string>; byVariant: Record<string, string>; itemMap: Record<string, string> }) {
-  const state = { ...opts };
-  const prepare = (sql: string, bound: unknown[] = []) => ({
-    sql,
-    bind: (...a: unknown[]) => prepare(sql, a),
-    first: async (..._i: unknown[]) => {
-      const a = bound;
-      if (sql.includes('FROM webhook_events')) return state.events.includes(String(a[0])) ? { id: a[0] } : null;
-      if (sql.includes('FROM integrations')) return { config: JSON.stringify({ shop: 'x.myshopify.com', itemToProduct: state.itemMap }) };
-      if (sql.includes('sku = ?')) return state.bySku[String(a[1])] ? { id: state.bySku[String(a[1])] } : null;
-      if (sql.includes('barcode = ?')) return { id: null };
-      return null;
-    },
-    all: async () => ({
-      results: sql.includes('external_id')
-        ? Object.entries(state.byVariant).map(([ext, id]) => ({ id, external_id: ext }))
-        : [],
-    }),
-    run: async () => {
-      if (sql.startsWith('INSERT INTO webhook_events')) state.events.push(String(bound[0]));
-      return { success: true };
-    },
-  });
-  const DB = {
-    prepare,
-    // adjustStock / setStock run a batch: apply the delta or the set to the stub's stock
-    batch: async (stmts: { sql: string }[]) => {
-      const text = stmts.map((s) => s.sql).join('\n');
-      return stmts.map(() => ({ success: true, meta: {}, results: [] }));
-    },
-  };
-  return { env: { DB } as unknown as Env, state };
+/**
+ * A real database with one store, one product (sku BEANS-1) and a Shopify
+ * connection whose sync mapped inventory item 7 to that product — what the
+ * webhook handler reads.
+ */
+async function fresh() {
+  const { env, close } = sqliteEnv();
+  await migrate(env);
+  await insertUser(env, 'demo');
+  await env.DB.prepare("INSERT INTO stores (id, owner_id, name, slug) VALUES ('s1', 'demo', 'Shop', 'shop')").run();
+  await env.DB.prepare("INSERT INTO products (id, store_id, name, sku, barcode) VALUES ('p1', 's1', 'Beans', 'BEANS-1', '0123456789')").run();
+  await run(
+    env,
+    "INSERT INTO integrations (id, store_id, provider, credentials, config) VALUES ('i1', 's1', 'shopify', '{}', ?)",
+    JSON.stringify({ shop: 'x.myshopify.com', itemToProduct: { 'gid://shopify/InventoryItem/7': 'p1', '7': 'p1' } })
+  );
+  const stock = async () =>
+    (await env.DB.prepare('SELECT quantity FROM stock_levels WHERE product_id = ?').bind('p1').first<{ quantity: number }>())?.quantity ?? null;
+  const events = async () => (await env.DB.prepare('SELECT id FROM webhook_events ORDER BY id').all()).results.map((r) => r.id);
+  return { env, close, stock, events };
 }
 
-describe('handleWebhook (Worker): dedupe + the event table', () => {
+const order = { topic: 'orders/create', eventId: 'order-1', body: { name: '#1001', line_items: [{ sku: 'BEANS-1', quantity: 3 }] } };
+
+describe('handleWebhook: an event is processed once, however many times — or how close together — Shopify delivers it', () => {
   it('records an event id and treats a repeat as a duplicate', async () => {
-    const { env, state } = stubEnv({ events: [], stock: {}, bySku: {}, byVariant: {}, itemMap: {} });
+    const { env, close, events } = await fresh();
     expect(await handleWebhook(env, 's1', { topic: 'products/update', eventId: 'e1', body: {} })).toEqual({ ignored: 'products/update' });
-    expect(state.events).toEqual(['e1']);
-    expect(await handleWebhook(env, 's1', { topic: 'orders/create', eventId: 'e1', body: { line_items: [{ sku: 'X', quantity: 1 }] } })).toEqual({ duplicate: true });
+    expect(await events()).toEqual(['e1']);
+    // the same id under another topic is still that event
+    expect(await handleWebhook(env, 's1', { topic: 'orders/create', eventId: 'e1', body: { line_items: [{ sku: 'BEANS-1', quantity: 1 }] } })).toEqual({
+      duplicate: true,
+    });
+    expect(await events()).toEqual(['e1']);
+    close();
+  });
+
+  it('two deliveries of one event that overlap: one is processed, the rest are duplicates, and none fails', async () => {
+    const { env, close, stock } = await fresh();
+    // Shopify retries while the first delivery is still being handled: both
+    // start before either has written its event id
+    const deliveries = await Promise.all([handleWebhook(env, 's1', order), handleWebhook(env, 's1', order), handleWebhook(env, 's1', order)]);
+    expect(deliveries.filter((r) => 'adjusted' in r)).toEqual([{ adjusted: 1 }]);
+    expect(deliveries.filter((r) => 'duplicate' in r)).toEqual([{ duplicate: true }, { duplicate: true }]);
+    // the order took its three units once — not once per delivery
+    expect(await stock()).toBe(-3);
+    close();
+  });
+
+  it('an event with no id is handled every time (nothing to recognise it by)', async () => {
+    const { env, close, stock } = await fresh();
+    const { eventId: _unheadered, ...anonymous } = order;
+    await handleWebhook(env, 's1', anonymous);
+    await handleWebhook(env, 's1', anonymous);
+    expect(await stock()).toBe(-6);
+    expect((await env.DB.prepare('SELECT COUNT(*) AS n FROM webhook_events').first())?.n).toBe(0);
+    close();
   });
 
   it('an unknown inventory item or a missing quantity is a skip, never a throw', async () => {
-    const { env } = stubEnv({ events: [], stock: {}, bySku: {}, byVariant: {}, itemMap: {} });
-    expect(await handleWebhook(env, 's1', { topic: 'inventory_levels/update', body: { inventory_item_id: 'nope', available: 1 } })).toEqual({ skipped: 'unknown item' });
-    expect(await handleWebhook(env, 's1', { topic: 'inventory_levels/update', body: { inventory_item_id: undefined } })).toEqual({ skipped: 'unknown item' });
+    const { env, close } = await fresh();
+    expect(await handleWebhook(env, 's1', { topic: 'inventory_levels/update', eventId: 'e1', body: { inventory_item_id: 'nope', available: 1 } })).toEqual({
+      skipped: 'unknown item',
+    });
+    expect(await handleWebhook(env, 's1', { topic: 'inventory_levels/update', eventId: 'e2', body: { inventory_item_id: undefined } })).toEqual({
+      skipped: 'unknown item',
+    });
+    close();
   });
 });

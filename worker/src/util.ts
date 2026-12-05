@@ -1,4 +1,5 @@
 /** Byte/string helpers shared by the crypto and route layers. */
+import { decodeBase64Url, encodeBase64Url } from 'hono/utils/encode';
 
 export function utf8(s: string): Uint8Array {
   return new TextEncoder().encode(s);
@@ -8,22 +9,20 @@ export function fromUtf8(b: ArrayBuffer | Uint8Array): string {
   return new TextDecoder().decode(b);
 }
 
-const B64 = '+/';
-const B64URL = '-_';
-
+/** base64url WITHOUT padding — the JWT encoding. */
 export function toB64Url(bytes: Uint8Array): string {
-  let bin = '';
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return encodeBase64Url(bytes).replace(/=+$/, '');
 }
 
+/**
+ * Reads base64url, padded or not (and standard base64: the URL alphabet is
+ * mapped back first). Padded before decoding so that a length that is one
+ * short of a group is rejected rather than guessed at.
+ */
 export function fromB64Url(s: string): Uint8Array {
-  let t = String(s || '').replace(/-/g, '+').replace(/_/g, '/');
+  let t = String(s || '');
   while (t.length % 4) t += '=';
-  const bin = atob(t);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
+  return decodeBase64Url(t);
 }
 
 export function toHex(bytes: Uint8Array): string {

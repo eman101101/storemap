@@ -391,8 +391,8 @@ In-store Wi-Fi is often bad — the QR flow must work offline after first view.
 - UI: offline banner ("Offline — showing saved map"), taps on search are hidden
   or served from the cached product list (search runs client-side against the
   cached payload — the whole catalog is already in that JSON).
-- Route+fly features work offline (all client-side math) — a shopper can pull up
-  the route to an item with airplane mode on, after having opened the map once.
+- Routes work offline (all client-side math) — a shopper can pull up the
+  route to an item with airplane mode on, after having opened the map once.
 
 ### 11.2 Export / import bundle (transfer between accounts or instances)
 

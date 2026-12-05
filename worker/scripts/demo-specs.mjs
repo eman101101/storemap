@@ -1,9 +1,13 @@
 /**
  * The three homepage example stores as plain specs — floor plan, catalogue
- * and stocking — shared by the seeder (seed-demo.mjs) and the tests, so the
- * guarantees below can be checked without touching a database. Each store is
- * mirrored for the Cloudflare Worker in worker/src/seed.ts; keep the two in
- * step.
+ * and stocking — the ONE source of the example maps. Both seeders read it
+ * directly: the Cloudflare Worker's (worker/src/seed.ts imports this file, so
+ * it ships in the Worker bundle — keep it free of Node built-ins, and note
+ * that Wrangler parses .mjs as JSX-capable, so a `<` before a name needs its
+ * space: `i <n` reads as a tag) and the catalogue loader's
+ * (scripts/load-demo-catalog.mjs); the tests check the guarantees below
+ * without touching a database. The types the Worker sees are hand-written in
+ * demo-specs.d.mts — grow it with a spec.
  *
  * Every area is a department (zone) and every shelf one titled item group:
  * ONE map pin per group (meta.groupPin, sized to the group's plan length),
@@ -11,18 +15,69 @@
  * shelf. Nothing may sit in a catalogue unstocked — a shopper's search lists
  * an item with no facing as "out of stock" (see stockEverything).
  */
-import { readFileSync } from 'node:fs';
+import photoMap from './demo-photos.json' with { type: 'json' };
 
 /** name → demo photo url, written by scripts/fetch-demo-photos.mjs (Open
  *  Food Facts) and scripts/fetch-demo-photos-cc.mjs (openly-licensed photos),
  *  with generated packshot fallbacks — every item resolves to an image. The
  *  files live in worker/demo-products and are stored in the database by the
- *  seeder; these urls are what products reference. */
-export const PHOTOS = JSON.parse(readFileSync(new URL('./demo-photos.json', import.meta.url), 'utf8'));
+ *  seeder; these urls are what products reference. (A static import, which
+ *  Node and the bundlers both take in place: nothing here reads the disk.) */
+export const PHOTOS = photoMap;
+
+/* ══════════════ shelving and stocking, shared by the three stores ══════════════
+   A shelf group is a run: a long rect whose width runs along it, turned by
+   its rotation, with `face` the side shoppers stand on. */
+
+/** Which way each `face` points in the world for an unturned run. */
+const FACE = { N: [0, -1], S: [0, 1], E: [1, 0], W: [-1, 0], NE: [1, -1], SW: [-1, 1], SE: [1, 1] };
+
+/** A point on a run: `along` (0..1) of its length, `across` (0..1) of its depth, in the rect's own frame. */
+const onRun = (gr, along, across) => {
+  const a = (gr.rot * Math.PI) / 180;
+  const dx = (along - 0.5) * gr.len;
+  const dy = (across - 0.5) * gr.depth;
+  return {
+    x: +(gr.cx + dx * Math.cos(a) - dy * Math.sin(a)).toFixed(3),
+    y: +(gr.cy + dx * Math.sin(a) + dy * Math.cos(a)).toFixed(3),
+  };
+};
+
+/** Where a run's group pin sits across its depth. A pin in the middle of a
+ *  run is as near one long edge as the other and would anchor on an
+ *  arbitrary one, so it goes a quarter-depth in from the face shoppers
+ *  stand on. A double-sided gondola (face C, the middle of a display) keeps
+ *  the middle: its route then ends on the side the shopper arrives from. */
+const across = (gr) => {
+  if (gr.face === 'C') return 0.5;
+  // the run's own top edge, turned by its rotation: which world side it faces
+  const a = (gr.rot * Math.PI) / 180;
+  const [wx, wy] = FACE[gr.face];
+  return Math.sin(a) * wx - Math.cos(a) * wy > 0 ? 0.25 : 0.75;
+};
+
+/** A text's words: lower-cased, singularised, and none shorter than three letters. */
+const words = (text) => text.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2).map((w) => w.replace(/s$/, ''));
+
+/** The shelf an item goes to: that of its department whose title — `titles`, one word-set
+ *  per shelf — shares the most words with its name; of equals, the one loaded least so far
+ *  (`load`, one count per shelf). One whose name points at no title goes to the emptiest
+ *  shelf of its department. The item is counted on the shelf it names. */
+const shelfFor = (item, groups, titles, load) => {
+  let best = -1;
+  let bestScore = 0;
+  groups.forEach((gr, i) => {
+    if (gr.cat !== item.category) return;
+    const score = words(item.name).filter((w) => titles[i].has(w)).length;
+    if (score > bestScore || (score > 0 && score === bestScore && load[i] < load[best])) [best, bestScore] = [i, score];
+  });
+  if (best < 0) groups.forEach((gr, i) => { if (gr.cat === item.category && (best < 0 || load[i] < load[best])) best = i; });
+  load[best] += 1;
+  return best;
+};
 
 /* ══════════════════════════════════════════════════════════════════════════
-   Walmart Example — parity with worker/src/seed.ts walmartSpec(): the same
-   floor plan, catalogue and group stocking, expressed for better-sqlite3.
+   Walmart Example
    ══════════════════════════════════════════════════════════════════════════ */
 
 const WW = 96;
@@ -459,29 +514,6 @@ export function walmartSpec() {
   const groupsOfCat = {};
   for (const gr of groups) groupsOfCat[gr.cat] = (groupsOfCat[gr.cat] ?? 0) + 1;
   const catGroupIdx = {};
-  /** A point on a run: `along` (0..1) of its length, `across` (0..1) of its depth, in the rect's own frame. */
-  const onRun = (gr, along, across) => {
-    const a = (gr.rot * Math.PI) / 180;
-    const dx = (along - 0.5) * gr.len;
-    const dy = (across - 0.5) * gr.depth;
-    return {
-      x: +(gr.cx + dx * Math.cos(a) - dy * Math.sin(a)).toFixed(3),
-      y: +(gr.cy + dx * Math.sin(a) + dy * Math.cos(a)).toFixed(3),
-    };
-  };
-  const FACE = { N: [0, -1], S: [0, 1], E: [1, 0], W: [-1, 0], NE: [1, -1], SW: [-1, 1], SE: [1, 1] };
-  /** Where a run's group pin sits across its depth. A pin in the middle of a
-   *  run is as near one long edge as the other and would anchor on an
-   *  arbitrary one, so it goes a quarter-depth in from the face shoppers
-   *  stand on. A double-sided gondola keeps the middle: its route then ends on
-   *  the side the shopper arrives from. */
-  const across = (gr) => {
-    if (gr.face === 'C') return 0.5;
-    // the run's own top edge, turned by its rotation: which world side it faces
-    const a = (gr.rot * Math.PI) / 180;
-    const [wx, wy] = FACE[gr.face];
-    return Math.sin(a) * wx - Math.cos(a) * wy > 0 ? 0.25 : 0.75;
-  };
   for (const gr of groups) {
     const pool = poolByCat[gr.cat];
     const pinSpan = Math.round(Math.min(6, Math.max(2, gr.len)) * 10) / 10;
@@ -1013,23 +1045,10 @@ export function homeDepotSpec() {
   // no title goes to the emptiest shelf of its department. Each group's first
   // item carries its ONE map pin, the rest are planogram-only facings spread
   // along the shelf and staggered across the levels.
-  const words = (text) => text.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2).map((w) => w.replace(/s$/, ''));
   const titles = groups.map((gr) => new Set(words(gr.label)));
   const load = groups.map(() => 0);
-  const shelfFor = (item) => {
-    let best = -1;
-    let bestScore = 0;
-    groups.forEach((gr, i) => {
-      if (gr.cat !== item.category) return;
-      const score = words(item.name).filter((w) => titles[i].has(w)).length;
-      if (score > bestScore || (score > 0 && score === bestScore && load[i] < load[best])) [best, bestScore] = [i, score];
-    });
-    if (best < 0) groups.forEach((gr, i) => { if (gr.cat === item.category && (best < 0 || load[i] < load[best])) best = i; });
-    load[best] += 1;
-    return best;
-  };
   const mine = groups.map(() => []);
-  products.forEach((p, i) => mine[shelfFor(p)].push(i));
+  products.forEach((p, i) => mine[shelfFor(p, groups, titles, load)].push(i));
   // a group no item chose takes one off the fullest shelf of its department: a
   // group without an item of its own would share a pin's item with another
   groups.forEach((gr, i) => {
@@ -1039,26 +1058,6 @@ export function homeDepotSpec() {
     if (item != null) mine[i].push(item);
   });
   const locations = [];
-  /** A point on a run: `along` (0..1) of its length, `across` (0..1) of its depth, in the rect's own frame. */
-  const onRun = (gr, along, across) => {
-    const a = (gr.rot * Math.PI) / 180;
-    const dx = (along - 0.5) * gr.len;
-    const dy = (across - 0.5) * gr.depth;
-    return {
-      x: +(gr.cx + dx * Math.cos(a) - dy * Math.sin(a)).toFixed(3),
-      y: +(gr.cy + dx * Math.sin(a) + dy * Math.cos(a)).toFixed(3),
-    };
-  };
-  const FACE = { N: [0, -1], S: [0, 1], E: [1, 0], W: [-1, 0] };
-  /** Where a run's group pin sits across its depth: a quarter-depth in from the
-   *  face shoppers stand on (a pin in the middle of a run is as near one long
-   *  edge as the other and would anchor on an arbitrary one); a display's in the middle. */
-  const across = (gr) => {
-    if (gr.face === 'C') return 0.5;
-    const a = (gr.rot * Math.PI) / 180;
-    const [wx, wy] = FACE[gr.face];
-    return Math.sin(a) * wx - Math.cos(a) * wy > 0 ? 0.25 : 0.75;
-  };
   groups.forEach((gr, gi) => {
     const pinSpan = Math.round(Math.min(6, Math.max(2, gr.len)) * 10) / 10;
     const at = across(gr);
@@ -1331,23 +1330,10 @@ export function cornerStoreSpec() {
   // ONE map pin, the rest are planogram-only facings spread along the shelf
   // and staggered across the levels. (The generated SKUs are stocked the same
   // way, by demo-catalog.mjs's SHELF_WORDS.)
-  const words = (text) => text.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2).map((w) => w.replace(/s$/, ''));
   const titles = groups.map((gr) => new Set([...words(gr.label), ...((CS_HINTS[gr.cat] ?? {})[gr.label] ?? []).flatMap((x) => [...words(x)])]));
   const load = groups.map(() => 0);
-  const shelfFor = (item) => {
-    let best = -1;
-    let bestScore = 0;
-    groups.forEach((gr, i) => {
-      if (gr.cat !== item.category) return;
-      const score = words(item.name).filter((w) => titles[i].has(w)).length;
-      if (score > bestScore || (score > 0 && score === bestScore && load[i] < load[best])) [best, bestScore] = [i, score];
-    });
-    if (best < 0) groups.forEach((gr, i) => { if (gr.cat === item.category && (best < 0 || load[i] < load[best])) best = i; });
-    load[best] += 1;
-    return best;
-  };
   const mine = groups.map(() => []);
-  products.forEach((p, i) => mine[shelfFor(p)].push(i));
+  products.forEach((p, i) => mine[shelfFor(p, groups, titles, load)].push(i));
   // a group no item chose takes one off the fullest shelf of its department: a
   // group without an item of its own would share a pin's item with another
   groups.forEach((gr, i) => {
@@ -1357,25 +1343,6 @@ export function cornerStoreSpec() {
     if (item != null) mine[i].push(item);
   });
   const locations = [];
-  /** A point on a run: `along` (0..1) of its length, `across` (0..1) of its depth, in the rect's own frame. */
-  const onRun = (gr, along, across) => {
-    const a = (gr.rot * Math.PI) / 180;
-    const dx = (along - 0.5) * gr.len;
-    const dy = (across - 0.5) * gr.depth;
-    return {
-      x: +(gr.cx + dx * Math.cos(a) - dy * Math.sin(a)).toFixed(3),
-      y: +(gr.cy + dx * Math.sin(a) + dy * Math.cos(a)).toFixed(3),
-    };
-  };
-  const FACE = { N: [0, -1], S: [0, 1], E: [1, 0], W: [-1, 0] };
-  /** Where a run's group pin sits across its depth: a quarter-depth in from the
-   *  face shoppers stand on (a pin in the middle of a run is as near one long
-   *  edge as the other and would anchor on an arbitrary one). */
-  const across = (gr) => {
-    const a = (gr.rot * Math.PI) / 180;
-    const [wx, wy] = FACE[gr.face];
-    return Math.sin(a) * wx - Math.cos(a) * wy > 0 ? 0.25 : 0.75;
-  };
   groups.forEach((gr, gi) => {
     const pinSpan = Math.round(Math.max(0.8, Math.min(4, gr.len)) * 10) / 10;
     const at = across(gr);

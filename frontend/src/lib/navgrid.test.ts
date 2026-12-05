@@ -1,6 +1,7 @@
 /** Tests for store wayfinding — nav grid, A*, and route assembly. */
 import { describe, it, expect } from 'vitest';
 import type { Floor, MapElement } from '../types';
+import { makeElement } from '../types';
 import {
   buildNavGrid, isBlocked, cellCenter, nearestOpen, astar,
   simplifyPath, pathLengthM, computeRoute, computeTrip, pickStartPoint, standingPoint, canStand,
@@ -13,17 +14,12 @@ const floor: Floor = {
 };
 
 let seq = 0;
-const el = (type: MapElement['type'], shape: MapElement['shape'], geom: unknown): MapElement => ({
-  id: `e${++seq}`,
-  floor_id: 'f1',
-  type,
-  shape,
-  geom: geom as MapElement['geom'],
-  label: '',
-  color: '',
-  meta: '',
-  z_index: 1,
-});
+const el = (type: MapElement['type'], shape: MapElement['shape'], geom: unknown): MapElement =>
+  makeElement(
+    { id: `e${++seq}`, floor_id: 'f1', type, label: '', color: '', meta: '', z_index: 1 },
+    shape,
+    geom,
+  );
 
 const rect = (x: number, y: number, w: number, h: number) => ({ x, y, w, h, rot: 0 });
 const pt = (x: number, y: number) => ({ x, y });

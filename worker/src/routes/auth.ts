@@ -5,7 +5,7 @@ import { providersConfigured } from '../config';
 import { verifyOidcToken } from '../crypto';
 import { json, rateLimit } from '../http';
 import { issueSession, clearSession, endSession, upsertUser, currentUser, requireAuth, type UserRow } from '../session';
-import { parseCookies } from '../cookies';
+import { getCookie } from 'hono/cookie';
 import { createPlanCheckout, confirmPlanCheckout, setPlanCancellation, planStatus } from '../stripe';
 import { FREE_PHOTO_BYTES } from '../photos';
 
@@ -34,11 +34,11 @@ function hostOf(url: string): string {
  * sessionStorage instead.
  */
 app.post('/hanko', hankoLimiter, async (c) => {
-  const env = c.env as Env;
+  const env = c.env;
   const cfg = c.get('config');
   if (!providersConfigured(cfg).hanko) return json(c, 403, { error: 'Hanko sign-in is not configured on this server.' });
   const body = await c.req.json().catch(() => ({}) as { token?: string });
-  const token = parseCookies(c).hanko || String(body?.token || '');
+  const token = getCookie(c, 'hanko') || String(body?.token || '');
   if (!token) return json(c, 400, { error: 'No sign-in token was provided.' });
   try {
     const claims = await verifyOidcToken(token, {
@@ -124,7 +124,7 @@ app.post('/plan/cancel', planLimiter, requireAuth, async (c) => {
   const u = c.get('user') as UserRow;
   if (!u.photo_plan_active) return json(c, 409, { error: 'This account is not on the Photo plan' });
   try {
-    const plan = await setPlanCancellation(c.env as Env, u, true);
+    const plan = await setPlanCancellation(c.env, u, true);
     return json(c, 200, { ok: true, photo_plan: plan });
   } catch (err) {
     console.error('Photo plan cancel failed:', (err as Error).message);
@@ -149,7 +149,7 @@ app.post('/plan/resume', planLimiter, requireAuth, async (c) => {
  *  `{ everywhere: true }` ends every session of the account. */
 app.post('/logout', async (c) => {
   const body = await c.req.json().catch(() => ({}) as { everywhere?: unknown });
-  await endSession(c, c.env as Env, body?.everywhere === true);
+  await endSession(c, c.env, body?.everywhere === true);
   clearSession(c);
   return json(c, 200, { ok: true });
 });

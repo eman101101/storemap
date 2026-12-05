@@ -8,10 +8,10 @@
 import { useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Modal } from './ui';
-import { useTheme, type ModePref } from '../theme';
+import { useTheme } from '../theme';
 import { getViewPref, setViewPref, getEnginePref, setEnginePref, type MapView, type EnginePref } from '../lib/prefs';
 import { MOON_ICON, SUN_ICON } from './ThemeSettings';
-import { useAuth } from '../App';
+import { useAuth } from '../contexts';
 import { api } from '../api';
 import { logoutHanko } from '../lib/hankoSession';
 

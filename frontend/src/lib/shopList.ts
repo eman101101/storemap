@@ -48,7 +48,7 @@ export function parseListParam(
 export function linesToList(text: string): string[] {
   return text
     .split(/\r?\n|,|;|•|\t/)
-    .map((s) => s.replace(/^[\s\d).(*\-]+/, '').trim())
+    .map((s) => s.replace(/^[\s\d).(*-]+/, '').trim())
     .filter(Boolean)
     .slice(0, MAX_LIST);
 }

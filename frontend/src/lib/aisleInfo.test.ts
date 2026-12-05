@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { MapElement } from '../types';
 import { polyMidpoint, distToPolyline } from './geometry';
-import { aisleContents, aisleMidpoint, shelfContents, shelfDirectory, AISLE_REACH_M, SHELF_TOL_M } from './aisleInfo';
+import { aisleContents, shelfContents, AISLE_REACH_M, SHELF_TOL_M } from './aisleInfo';
 
 const el = (type: string, shape: string, geom: unknown): MapElement =>
   ({ id: `x-${Math.random().toString(36).slice(2, 7)}`, floor_id: 'f', type, shape, geom, label: '', color: '', meta: '', z_index: 1 }) as MapElement;
@@ -61,13 +61,6 @@ describe('aisleContents', () => {
     expect(aisleContents(aisle, pin(AISLE_REACH_M + 0.01)).count).toBe(0);
   });
 
-  it('midpoint of an aisle element lies on its path', () => {
-    const m = aisleMidpoint(aisle)!;
-    expect(m.y).toBeCloseTo(10, 5);
-    expect(m.x).toBeCloseTo(10, 5);
-    expect(aisleMidpoint(el('shelf', 'rect', { x: 0, y: 0, w: 2, h: 1, rot: 0 }))).toBeNull();
-  });
-
   it('rect aisle zones count pins inside and within reach of their edges', () => {
     const zone = el('aisle', 'rect', { x: 10, y: 0, w: 6, h: 2, rot: 0 });
     const pins = [
@@ -112,37 +105,5 @@ describe('shelfContents', () => {
 
   it('non-rect elements report empty', () => {
     expect(shelfContents(el('aisle', 'polyline', [[0, 0], [1, 1]]), [pin(0, 0, 'A', 'C')])).toEqual({ categories: [], count: 0, examples: [] });
-  });
-});
-
-describe('shelfDirectory', () => {
-  const labelled = (label: string, x: number, y: number) => ({ ...el('shelf', 'rect', { x, y, w: 4, h: 1, rot: 0 }), label });
-
-  it('groups labelled shelves by label with merged contents, sorted numerically', () => {
-    const shelves = [
-      labelled('Aisle 10', 0, 20),
-      labelled('Aisle 2', 0, 0),
-      labelled('Aisle 2', 0, 2), // the facing row of the same aisle
-      { ...el('shelf', 'rect', { x: 0, y: 40, w: 4, h: 1, rot: 0 }), label: '' }, // unlabelled: skipped
-      { ...el('wall', 'rect', { x: 0, y: 50, w: 4, h: 1, rot: 0 }), label: 'North wall' }, // not a shelf
-    ];
-    const rows = shelfDirectory(shelves, [
-      pin(1, 0.5, 'Milk', 'Dairy'),
-      pin(1, 2.5, 'Yogurt', 'Dairy'),
-      pin(3, 2.5, 'Chips', 'Snacks', '#d4a017'),
-      pin(1, 20.5, 'Bleach', 'Household', '#3a7ca5'),
-    ]);
-    expect(rows.map((r) => r.label)).toEqual(['Aisle 2', 'Aisle 10']);
-    expect(rows[0].shelfIds).toHaveLength(2);
-    expect(rows[0].count).toBe(3);
-    expect(rows[0].categories[0]).toMatchObject({ name: 'Dairy', count: 2 });
-    expect(rows[1]).toMatchObject({ count: 1, categories: [{ name: 'Household', color: '#3a7ca5', count: 1 }] });
-  });
-
-  it('a pin touching two shelves of one aisle is counted once', () => {
-    // two rows 0.3 m apart; a pin in the gap is within tolerance of both
-    const shelves = [labelled('Aisle 1', 0, 0), labelled('Aisle 1', 0, 1.3)];
-    const rows = shelfDirectory(shelves, [pin(2, 1.15, 'Milk', 'Dairy')]);
-    expect(rows[0].count).toBe(1);
   });
 });

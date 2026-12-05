@@ -1,5 +1,6 @@
 /** Shared element palette for the 2D and 3D map renderers. */
 import type { MapElement } from '../types';
+import type { V3 } from './camera3d';
 
 export const TYPE_COLOR: Record<MapElement['type'], string> = {
   wall: '#4b5147',
@@ -42,3 +43,61 @@ export function inkOn(hex: string): string {
   const luminance = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
   return luminance > 0.36 ? '#1b1f27' : '#ffffff';
 }
+
+/* ---------------- the 3D scene theme ---------------- */
+
+/** Scale a hex color's channels by `mult` (multiplicative darken/lighten). */
+
+export function scaleColor(hex: string, mult: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  const ch = (v: number) => Math.max(0, Math.min(255, Math.round(v * mult)));
+  const r = ch((n >> 16) & 255);
+  const g = ch((n >> 8) & 255);
+  const b = ch(n & 255);
+  return `#${((r << 16) | (g << 8) | b).toString(16).padStart(6, '0')}`;
+}
+
+/**
+ * Visual theme for the 3D scene. LIGHT is the classic look; DARK follows the
+ * app's dark mode (dim fixtures, dark backdrop, light labels). Pure data —
+ * every themed function takes one as an optional arg and defaults to LIGHT.
+ */
+
+export interface MapTheme {
+  floorFill: string;
+  gridFill: string;
+  skyTop: string;
+  skyBottom: string;
+  /** key-light direction (need not be normalized; z is up) */
+  light: V3;
+  ambient: number; // brightness floor
+  diffuse: number; // how strongly facing the light matters
+  /** fixture colors are multiplied by this (dark themes dim the palette) */
+  fixtureShade: number;
+  /** dark backdrop → light labels, dark aisle chips */
+  dark: boolean;
+}
+
+export const MODERN_THEME: MapTheme = {
+  floorFill: '#f5f3ec',
+  gridFill: '#dfe3d8',
+  skyTop: '#e3e9ef',
+  skyBottom: '#eef0e8',
+  light: { x: -0.38, y: -0.5, z: 0.78 },
+  ambient: 0.55,
+  diffuse: 0.45,
+  fixtureShade: 1,
+  dark: false,
+};
+
+export const DARK_THEME: MapTheme = {
+  floorFill: '#2e3236',
+  gridFill: '#3d434a',
+  skyTop: '#15181c',
+  skyBottom: '#22252a',
+  light: { x: -0.38, y: -0.5, z: 0.78 },
+  ambient: 0.62,
+  diffuse: 0.38,
+  fixtureShade: 0.82,
+  dark: true,
+};

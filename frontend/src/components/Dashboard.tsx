@@ -5,7 +5,7 @@ import { STORE_KINDS, type StoreKind, vocabFor } from '../lib/vocab';
 import { buildingTemplate } from '../lib/buildingTemplates';
 import { elementToRow } from '../types';
 import { api, ApiError } from '../api';
-import { useAuth, usePlanModal } from '../App';
+import { useAuth, usePlanModal } from '../contexts';
 import { Modal, Field, copyToClipboard } from './ui';
 import { TeamModal } from './Team';
 import type { StoreSummary } from '../types';
@@ -34,7 +34,7 @@ export default function Dashboard() {
   };
   useEffect(() => {
     if (user) load();
-  }, [user]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [user]);
 
   /** Restore a transfer bundle exported from another StoreMap instance. */
   const importFile = async (file: File) => {

@@ -3,7 +3,8 @@
 import { describe, it, expect } from 'vitest';
 import { PerspectiveCamera, Vector3 } from 'three';
 import { aimCamera, buildLines, buildPhotoMesh, buildMesh, triangulate, GL_NEAR } from './threeScene';
-import { project, cameraEye, DEFAULT_FOV, type Camera3D, type Face, type V3 } from './render3d';
+import { project, cameraEye, DEFAULT_FOV, type Camera3D, type V3 } from './camera3d';
+import { type Face } from './faces';
 
 const W = 390;
 const H = 700;

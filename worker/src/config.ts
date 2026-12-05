@@ -1,4 +1,6 @@
-/** Bindings + per-request configuration. */
+/** Bindings + per-request configuration, and the Hono environment built on them. */
+import type { D1Row } from './db';
+import type { UserRow } from './session';
 
 export interface Env {
   DB: D1Database;
@@ -44,11 +46,28 @@ export interface Config {
   stripe: { enabled: boolean; priceId: string };
 }
 
-/** Shared Hono generics: every sub-app sees the same bindings + variables. */
+/**
+ * Shared Hono generics: every sub-app sees the same bindings, and the
+ * variables the middlewares set on the context.
+ *  - `config`: the first middleware of index.ts, for every request.
+ *  - `user`: attachUser, for /api/* — null for an anonymous request.
+ */
 export type AppEnv = {
   Bindings: Env;
-  Variables: { user: any; config: Config; store: any; body: any };
+  Variables: {
+    user: UserRow | null;
+    config: Config;
+  };
 };
+
+/**
+ * A router behind requireAuth: every route of it has answered 401 to
+ * everybody else, so its handlers read `user` as a signed-in UserRow.
+ */
+export type AuthedEnv = AppEnv & { Variables: { user: UserRow } };
+
+/** A router whose routes each load the store the request is about (`store`). */
+export type StoreEnv = AuthedEnv & { Variables: { store: D1Row } };
 
 export function makeConfig(env: Env, origin: string): Config {
   const isProd = true; // Workers run production always — dev gates are explicit

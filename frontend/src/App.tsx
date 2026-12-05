@@ -1,43 +1,27 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Routes, Route, Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from './api';
 import type { AuthInfo } from './types';
+import { AuthContext, LoginModalContext, PlanModalContext, useLoginModal } from './contexts';
 import { ThemeProvider } from './theme';
 import { BlockText } from './components/GridHero';
 import Landing from './components/Landing';
 import LoginModal from './components/Login';
-import StoreDirectory from './components/StoreDirectory';
-import InviteAcceptPage from './components/Team';
-import Dashboard from './components/Dashboard';
-import EditorPage from './components/EditorPage';
-import TryEditor from './components/TryEditor';
-import StockPage from './components/StockPage';
 import ViewerPage from './components/ViewerPage';
 import AccountMenu from './components/AccountMenu';
 import PricingModal from './components/PricingModal';
+import ErrorBoundary from './components/ErrorBoundary';
 import { RotateScreenButton } from './components/ui';
 
-export interface AuthCtx extends AuthInfo {
-  loading: boolean;
-  refresh: () => Promise<void>;
-}
-
-export const AuthContext = createContext<AuthCtx>({ user: null, providers: { hanko: false }, loading: true, refresh: async () => {} });
-export const useAuth = () => useContext(AuthContext);
-
-interface LoginModalCtrl {
-  /** Open the sign-in popup; `next` is where to land after signing in. */
-  openLogin: (next?: string, error?: string) => void;
-}
-export const LoginModalContext = createContext<LoginModalCtrl>({ openLogin: () => {} });
-export const useLoginModal = () => useContext(LoginModalContext);
-
-interface PlanModalCtrl {
-  /** Open the Photo plan — from wherever the server refused a photo for lack of space. */
-  openPlan: (error?: string) => void;
-}
-export const PlanModalContext = createContext<PlanModalCtrl>({ openPlan: () => {} });
-export const usePlanModal = () => useContext(PlanModalContext);
+// The owner's pages load on demand. A shopper never opens them, and together
+// they were a third of the code in the main bundle. The storefront (Landing)
+// and the store view stay in the main bundle: they are the first paint.
+const EditorPage = lazy(() => import('./components/EditorPage'));
+const TryEditor = lazy(() => import('./components/TryEditor'));
+const Dashboard = lazy(() => import('./components/Dashboard'));
+const StockPage = lazy(() => import('./components/StockPage'));
+const StoreDirectory = lazy(() => import('./components/StoreDirectory'));
+const InviteAcceptPage = lazy(() => import('./components/Team'));
 
 export default function App() {
   const [auth, setAuth] = useState<AuthInfo>({ user: null, providers: { hanko: false } });
@@ -151,18 +135,22 @@ export default function App() {
       <ThemeProvider>
         <div className={'app-shell' + (isEditorRoute ? ' has-editor' : '')}>
           {!isViewer && <TopNav />}
-          <Routes>
-            <Route path="/" element={<Landing />} />
-            <Route path="/login" element={<LoginEntry />} />
-            <Route path="/invite/:token" element={<InviteAcceptPage />} />
-            <Route path="/stores" element={<StoreDirectory />} />
-            <Route path="/dashboard" element={<Dashboard />} />
-            <Route path="/try/:slug" element={<TryEditor />} />
-            <Route path="/dashboard/stores/:storeId" element={<EditorPage />} />
-            <Route path="/dashboard/stores/:storeId/stock" element={<StockPage />} />
-            <Route path="/s/:slug" element={<ViewerPage />} />
-            <Route path="*" element={<NotFound />} />
-          </Routes>
+          <ErrorBoundary>
+            <Suspense fallback={<div className="route-loading" role="status">Loading…</div>}>
+              <Routes>
+                <Route path="/" element={<Landing />} />
+                <Route path="/login" element={<LoginEntry />} />
+                <Route path="/invite/:token" element={<InviteAcceptPage />} />
+                <Route path="/stores" element={<StoreDirectory />} />
+                <Route path="/dashboard" element={<Dashboard />} />
+                <Route path="/try/:slug" element={<TryEditor />} />
+                <Route path="/dashboard/stores/:storeId" element={<EditorPage />} />
+                <Route path="/dashboard/stores/:storeId/stock" element={<StockPage />} />
+                <Route path="/s/:slug" element={<ViewerPage />} />
+                <Route path="*" element={<NotFound />} />
+              </Routes>
+            </Suspense>
+          </ErrorBoundary>
         </div>
         <LoginModal
           open={login.open}

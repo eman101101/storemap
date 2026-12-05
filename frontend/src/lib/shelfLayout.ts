@@ -4,8 +4,9 @@
  * and each product's facing position. Pure functions so they are trivially
  * testable and shared by the viewer and the editor.
  */
-import type { MapElement, PointGeom, PolyGeom, Product, ProductLocation, RectGeom } from '../types';
-import { rectCorners, type WorldPt } from './geometry';
+import type { MapElement, Product, ProductLocation, RectGeom } from '../types';
+import type { WorldPt } from './geometry';
+import { metaOf } from '../types';
 
 export interface ShelfPin {
   location: ProductLocation;
@@ -69,28 +70,19 @@ export const DEFAULT_ITEM_W = 0.2;
 const MIN_ITEM = 0.05;
 const MAX_ITEM = 1.2;
 
-function shelfMeta(el: MapElement): { bays?: number; levels?: number; facing?: number; height?: number; itemH?: number; itemW?: number; planWidth?: number; planDepth?: number; rowH?: number; planogramView?: unknown } {
-  try {
-    const m = JSON.parse(el.meta || '{}');
-    return typeof m === 'object' && m !== null ? m : {};
-  } catch {
-    return {};
-  }
-}
-
 /** Row count (levels) a shelf renders and plans with — meta override clamped to 1..8, else the default. */
 export function shelfLevels(el: MapElement): number {
-  return clampInt(shelfMeta(el).levels, 1, 8) ?? DEFAULT_LEVELS;
+  return clampInt(metaOf(el).levels, 1, 8) ?? DEFAULT_LEVELS;
 }
 
 /** Extrusion height of a shelf (m) — meta override clamped, else the default. */
 export function shelfHeight(el: MapElement): number {
-  return clampNum(shelfMeta(el).height, MIN_SHELF_HEIGHT, MAX_SHELF_HEIGHT) ?? DEFAULT_SHELF_HEIGHT;
+  return clampNum(metaOf(el).height, MIN_SHELF_HEIGHT, MAX_SHELF_HEIGHT) ?? DEFAULT_SHELF_HEIGHT;
 }
 
 /** Drawn product-facing size on a shelf (m): height and length along the shelf. */
 export function shelfItemSize(el: MapElement): { h: number; w: number } {
-  const m = shelfMeta(el);
+  const m = metaOf(el);
   return {
     h: clampNum(m.itemH, MIN_ITEM, MAX_ITEM) ?? DEFAULT_ITEM_H,
     w: clampNum(m.itemW, MIN_ITEM, MAX_ITEM) ?? DEFAULT_ITEM_W,
@@ -101,7 +93,7 @@ export function shelfItemSize(el: MapElement): { h: number; w: number } {
  *  callers fall back to their auto-detection. Stored 'photos' (a removed
  *  mode) migrates forward to 'images'. */
 export function shelfPlanogramView(el: MapElement): PlanogramView | null {
-  const v = shelfMeta(el).planogramView;
+  const v = metaOf(el).planogramView;
   if (v === 'photos') return 'images';
   return v === 'diagram' || v === 'images' ? v : null;
 }
@@ -158,7 +150,7 @@ export function shelfLocalToWorld(r: RectGeom, lx: number, ly: number): { x: num
 /** Does a pin sit inside this (rotated) rect shelf, within a small tolerance? */
 export function pinInShelf(shelf: MapElement, pin: ShelfPin, tol = 0.35): boolean {
   if (shelf.shape !== 'rect') return false;
-  const r = shelf.geom as RectGeom;
+  const r = shelf.geom;
   const local = worldToShelfLocal(r, pin.location);
   return local.x >= -tol && local.x <= r.w + tol && local.y >= -tol && local.y <= r.h + tol;
 }
@@ -170,8 +162,8 @@ export function pinInShelf(shelf: MapElement, pin: ShelfPin, tol = 0.35): boolea
  */
 export function computeShelfLayout(shelf: MapElement, pins: ShelfPin[]): ShelfLayout | null {
   if (shelf.shape !== 'rect') return null;
-  const r = shelf.geom as RectGeom;
-  const meta = shelfMeta(shelf);
+  const r = shelf.geom;
+  const meta = metaOf(shelf);
 
   // The planogram's length/depth are planogram-only options (meta.planWidth /
   // meta.planDepth) — they never touch the shelf's footprint on the map. The
@@ -198,14 +190,14 @@ export function computeShelfLayout(shelf: MapElement, pins: ShelfPin[]): ShelfLa
   }
 
   const slots: ShelfSlot[] = inside.map(({ location, product }) => {
-    const meta = safeParse(location.meta);
+    const meta = metaOf(location);
     // a facing's place along the shelf is its pin's — unless it records one
     // itself (meta.u: a generated item of a loaded catalogue, which is placed
     // by number and not by a pin on the map)
     const local = worldToShelfLocal(r, location);
     // One shelf face: the persisted planogram row wins; unpinned rows sit on
     // the bottom board.
-    const level = clampInt(meta.shelf_level as number, 1, levelCount) ?? 1;
+    const level = clampInt(meta.shelf_level, 1, levelCount) ?? 1;
     return {
       product,
       locationId: location.id,
@@ -213,7 +205,7 @@ export function computeShelfLayout(shelf: MapElement, pins: ShelfPin[]): ShelfLa
       level,
       // per-item width (meta.w, set in the planogram editor) wins over the
       // shelf-wide default
-      facingWidth: clampNum(meta.w as number, 0.05, 3) ?? facing,
+      facingWidth: clampNum(meta.w, 0.05, 3) ?? facing,
       // meta.imgRot is the photo's quarter-turn (not `rot`, which is the
       // pin's own bearing on the map)
       rot: photoTurn(meta.imgRot),
@@ -259,7 +251,7 @@ export function computeShelfLayout(shelf: MapElement, pins: ShelfPin[]): ShelfLa
 /** The shelf's run length (longest side of a rect shelf, rotation aware). */
 export function shelfRunLength(shelf: MapElement): number {
   if (shelf.shape !== 'rect') return 1;
-  const r = shelf.geom as RectGeom;
+  const r = shelf.geom;
   return Math.max(r.w, r.h);
 }
 
@@ -267,7 +259,7 @@ export function shelfRunLength(shelf: MapElement): number {
  *  shelf's local frame). Null when the shelf isn't a rect. */
 export function shelfSideOf(shelf: MapElement, worldPt: WorldPt): 'front' | 'back' | null {
   if (shelf.shape !== 'rect') return null;
-  const r = shelf.geom as RectGeom;
+  const r = shelf.geom;
   const local = worldToShelfLocal(r, worldPt);
   return local.y * 2 <= r.h ? 'front' : 'back';
 }
@@ -407,6 +399,26 @@ export function stockedLayout(board: ShelfLayout, opts: { perRow?: number; facin
 }
 
 /**
+ * Where facings sit along a shelf — what findFreeFacingU dodges: each one's
+ * place (0..1 of the shelf's length), how much of it it takes, and its row.
+ * A facing without a width in its meta counts as `defaultW` metres.
+ */
+export function facingFootprints(
+  r: RectGeom,
+  locs: ProductLocation[],
+  defaultW = 1,
+): { u: number; w: number; level: number }[] {
+  return locs.map((l) => {
+    const m = metaOf(l);
+    return {
+      u: worldToShelfLocal(r, l).x / r.w,
+      w: (typeof m.w === 'number' ? m.w : defaultW) / r.w,
+      level: typeof m.shelf_level === 'number' ? m.shelf_level : 1,
+    };
+  });
+}
+
+/**
  * Find a free along-shelf position (0..1) for a facing of `facingWidth` (in
  * u-fraction units) near `nearU`, avoiding the occupied [u - w/2, u + w/2]
  * intervals of already-placed facings. Scans outward from `nearU`; always
@@ -430,24 +442,6 @@ export function findFreeFacingU(
   return nearU >= 0.5 ? 1 - fw / 2 : fw / 2;
 }
 
-/** Bounding box of any element, for click-targets and layout fallbacks. */
-export function shelfBounds(el: MapElement) {
-  if (el.shape === 'rect') {
-    const corners = rectCorners(el.geom as RectGeom);
-    const xs = corners.map((c) => c.x);
-    const ys = corners.map((c) => c.y);
-    return { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) };
-  }
-  if (el.shape === 'point') {
-    const p = el.geom as PointGeom;
-    return { minX: p.x, minY: p.y, maxX: p.x, maxY: p.y };
-  }
-  const pts = el.geom as PolyGeom;
-  const xs = pts.map((p) => p[0]);
-  const ys = pts.map((p) => p[1]);
-  return { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) };
-}
-
 function clampInt(v: unknown, min: number, max: number): number | null {
   const n = Number(v);
   if (!Number.isFinite(n)) return null;
@@ -458,13 +452,4 @@ function clampNum(v: unknown, min: number, max: number): number | null {
   const n = Number(v);
   if (!Number.isFinite(n)) return null;
   return Math.min(max, Math.max(min, n));
-}
-
-function safeParse(s: string): Record<string, unknown> {
-  try {
-    const v = JSON.parse(s);
-    return typeof v === 'object' && v !== null ? v : {};
-  } catch {
-    return {};
-  }
 }

@@ -1,13 +1,20 @@
 /** Sessions + user upsert on D1. */
-import type { Context } from 'hono';
-import type { Env } from './config';
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
+import type { Context, Next } from 'hono';
+import { HTTPException } from 'hono/http-exception';
+import type { AppEnv, Env } from './config';
 import { signHs256, verifyHs256 } from './crypto';
 import { first, run } from './db';
 import { newId } from './util';
-import { parseCookies, setCookie, clearCookie } from './cookies';
-import { json } from './http';
 
 const COOKIE = 'st_session';
+
+/**
+ * The session cookie's attributes: readable by the server alone (HttpOnly),
+ * sent on same-site navigations (SameSite=Lax), over TLS only (Secure — a
+ * Worker sits behind a TLS-terminating edge), for the whole site.
+ */
+const COOKIE_OPTIONS = { path: '/', secure: true, httpOnly: true, sameSite: 'Lax' } as const;
 
 export interface UserRow {
   id: string;
@@ -39,15 +46,15 @@ export async function issueSessionToken(env: Env, secret: string, userId: string
   return signHs256({ sub: userId, sid, iat: now, exp }, secret);
 }
 
-export async function issueSession(c: Context, env: Env, userId: string): Promise<void> {
+export async function issueSession(c: Context<AppEnv>, env: Env, userId: string): Promise<void> {
   const cfg = c.get('config');
   const token = await issueSessionToken(env, cfg.sessionSecret, userId, cfg.sessionDays);
-  setCookie(c, COOKIE, token, { maxAge: cfg.sessionDays * 86400 });
+  setCookie(c, COOKIE, token, { ...COOKIE_OPTIONS, maxAge: cfg.sessionDays * 86400 });
 }
 
 /** Delete the session behind this request's cookie — or all of the user's. */
-export async function endSession(c: Context, env: Env, everywhere = false): Promise<void> {
-  const token = parseCookies(c)[COOKIE];
+export async function endSession(c: Context<AppEnv>, env: Env, everywhere = false): Promise<void> {
+  const token = getCookie(c, COOKIE);
   if (!token) return;
   try {
     const payload = await verifyHs256(token, c.get('config').sessionSecret);
@@ -67,12 +74,13 @@ export async function pruneSessions(env: Env): Promise<void> {
   await run(env, 'DELETE FROM sessions WHERE expires_at < ?', Math.floor(Date.now() / 1000));
 }
 
-export function clearSession(c: Context): void {
-  clearCookie(c, COOKIE);
+/** Log out: the cookie goes with the session row (Max-Age=0). */
+export function clearSession(c: Context<AppEnv>): void {
+  deleteCookie(c, COOKIE, COOKIE_OPTIONS);
 }
 
-export async function currentUser(c: Context, env: Env): Promise<UserRow | null> {
-  const token = parseCookies(c)[COOKIE];
+export async function currentUser(c: Context<AppEnv>, env: Env): Promise<UserRow | null> {
+  const token = getCookie(c, COOKIE);
   if (token) {
     try {
       const cfg = c.get('config');
@@ -100,14 +108,18 @@ export async function currentUser(c: Context, env: Env): Promise<UserRow | null>
 }
 
 /** Hono middleware: resolves c.get('user') for every /api request. */
-export async function attachUser(c: Context, next: () => Promise<void>): Promise<void> {
-  const env = c.env as Env;
-  c.set('user', await currentUser(c, env));
+export async function attachUser(c: Context<AppEnv>, next: Next): Promise<void> {
+  c.set('user', await currentUser(c, c.env));
   await next();
 }
 
-export async function requireAuth(c: Context, next: () => Promise<void>): Promise<Response | void> {
-  if (!c.get('user')) return json(c, 401, { error: 'Authentication required' });
+/**
+ * Hono middleware: answers 401 unless the request is signed in. A router that
+ * puts it in front of its routes is typed AuthedEnv, so its handlers read
+ * `user` as a UserRow rather than checking for null again.
+ */
+export async function requireAuth<E extends AppEnv>(c: Context<E>, next: Next): Promise<void> {
+  if (!c.get('user')) throw new HTTPException(401, { message: 'Authentication required' });
   await next();
 }
 

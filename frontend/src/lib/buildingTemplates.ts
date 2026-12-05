@@ -4,7 +4,7 @@
  * shape; the owner reshapes, renames and fills them in. Labels use the
  * kind's own vocabulary (a warehouse's rows are "Row 1", not "Aisle 1").
  */
-import type { MapElement } from '../types';
+import { makeElement, type MapElement } from '../types';
 import { vocabFor, type StoreKind } from './vocab';
 
 type Geom = MapElement['geom'];
@@ -12,7 +12,7 @@ type Geom = MapElement['geom'];
 /** Walls all the way round, an entrance on the front edge. */
 function shell(floorId: string, W: number, H: number, entranceLabel: string): MapElement[] {
   const add = (type: MapElement['type'], shape: MapElement['shape'], geom: Geom, label = '') =>
-    els.push({ id: crypto.randomUUID(), floor_id: floorId, type, shape, geom, label, color: '', meta: '{}', z_index: 0 });
+    els.push(makeElement({ id: crypto.randomUUID(), floor_id: floorId, type, label, color: '', meta: '{}', z_index: 0 }, shape, geom));
   const els: MapElement[] = [];
   add('wall', 'rect', { x: 0, y: 0, w: W, h: 0.4, rot: 0 });
   add('wall', 'rect', { x: 0, y: H - 0.4, w: W, h: 0.4, rot: 0 });
@@ -26,7 +26,7 @@ function shell(floorId: string, W: number, H: number, entranceLabel: string): Ma
  *  grocery aisles, warehouse rows and library stacks. */
 function rows(floorId: string, els: MapElement[], W: number, H: number, v: ReturnType<typeof vocabFor>, opts: { len: number; gap: number; pitch: number; h: number; fixtureWord?: string }) {
   const add = (type: MapElement['type'], shape: MapElement['shape'], geom: Geom, label = '') =>
-    els.push({ id: crypto.randomUUID(), floor_id: floorId, type, shape, geom, label, color: '', meta: '{}', z_index: 0 });
+    els.push(makeElement({ id: crypto.randomUUID(), floor_id: floorId, type, label, color: '', meta: '{}', z_index: 0 }, shape, geom));
   const len = Math.min(W - 6, opts.len);
   const x0 = (W - len) / 2;
   const pairs = Math.max(1, Math.min(6, Math.floor((H - 6) / opts.pitch)));
@@ -43,7 +43,7 @@ function rows(floorId: string, els: MapElement[], W: number, H: number, v: Retur
 /** Desks / stations arranged in blocks with corridors between them. */
 function deskBlocks(floorId: string, els: MapElement[], W: number, H: number, v: ReturnType<typeof vocabFor>) {
   const add = (type: MapElement['type'], shape: MapElement['shape'], geom: Geom, label = '') =>
-    els.push({ id: crypto.randomUUID(), floor_id: floorId, type, shape, geom, label, color: '', meta: '{}', z_index: 0 });
+    els.push(makeElement({ id: crypto.randomUUID(), floor_id: floorId, type, label, color: '', meta: '{}', z_index: 0 }, shape, geom));
   const bw = 5.5; // a block of desks is 5.5 m wide
   const bh = 3.2;
   const cols = Math.max(1, Math.min(3, Math.floor((W - 8) / (bw + 2))));

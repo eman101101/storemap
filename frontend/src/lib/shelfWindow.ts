@@ -7,21 +7,18 @@
  */
 import type { MapElement, ProductLocation, ShelfWindow } from '../types';
 import { computeShelfLayout, photoTurn, type ShelfLayout, type ShelfSlot } from './shelfLayout';
+import { metaOf } from '../types';
 
 /** The shelf, level and place along it that a facing's meta records (a
  *  generated item carries all three), and its photo's quarter-turn. */
 export function facingPlace(location: { meta?: string | null }): { shelfId: string | null; level: number | null; u: number | null; rot: number } {
-  try {
-    const m = JSON.parse(location.meta || '{}');
-    return {
-      shelfId: typeof m.shelfId === 'string' ? m.shelfId : null,
-      level: Number.isFinite(Number(m.shelf_level)) ? Number(m.shelf_level) : null,
-      u: typeof m.u === 'number' ? m.u : null,
-      rot: photoTurn(m.imgRot),
-    };
-  } catch {
-    return { shelfId: null, level: null, u: null, rot: 0 };
-  }
+  const m = metaOf(location);
+  return {
+    shelfId: typeof m.shelfId === 'string' ? m.shelfId : null,
+    level: Number.isFinite(Number(m.shelf_level)) ? Number(m.shelf_level) : null,
+    u: typeof m.u === 'number' ? m.u : null,
+    rot: photoTurn(m.imgRot),
+  };
 }
 
 /** Where a place along a shelf is, 0..1 from the left end. */

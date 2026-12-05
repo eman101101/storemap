@@ -24,7 +24,7 @@ export default function StockPage() {
     api.stock(storeId).then((r) => { setStock(r.stock); setMovements(r.movements); }).catch((e) => setError(e.message));
     api.apiKeys(storeId).then((r) => setKeys(r.keys.filter((k) => !k.revoked))).catch(() => {});
   };
-  useEffect(load, [storeId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(load, [storeId]);
 
   if (error) {
     return (

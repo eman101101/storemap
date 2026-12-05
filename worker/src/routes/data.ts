@@ -1,29 +1,27 @@
 /** CSV interchange + StockTrack v1 API (ports of integrations.js and v1.js). */
-import { Hono } from 'hono';
-import type { AppEnv, Env } from '../config';
-import { all, first, run } from '../db';
-import { json, badRequest, rateLimit } from '../http';
+import { Hono, type Context } from 'hono';
+import { HTTPException } from 'hono/http-exception';
+import type { AuthedEnv, Env } from '../config';
+import { all, first, type D1Row } from '../db';
+import { json, badRequest, jsonBody, rateLimit } from '../http';
 import { ownedStore } from '../ownership';
 import { requireAuth } from '../session';
+import { sentText } from '../validate';
 import { rowsFromCsv, toCsv } from '../csv';
 import { upsertProduct, storeForApiKey, keyFromHeaders, adjustStock, setStock, stockForStore } from '../stock';
 
 /* ---------------- CSV interchange (owner) ---------------- */
 
-const csv = new Hono<AppEnv>();
-csv.use('*', async (c, next) => {
-  if (!c.get('user')) return json(c, 401, { error: 'Authentication required' });
-  await next();
-});
+const csv = new Hono<AuthedEnv>();
+csv.use('*', requireAuth);
 
 csv.post('/:storeId/integrations/csv', async (c) => {
-  const env = c.env as Env;
+  const env = c.env;
   const store = await ownedStore(c, env, c.req.param('storeId'));
-  if (store instanceof Response) return store;
-  const body = await c.req.json().catch(() => ({}));
+  const body = await jsonBody(c);
   let rows;
   try {
-    rows = rowsFromCsv(String(body?.csv ?? ''));
+    rows = rowsFromCsv(body?.csv);
   } catch (err) {
     return badRequest(c, (err as Error).message); // e.g. the 5000-row import cap
   }
@@ -37,9 +35,8 @@ csv.post('/:storeId/integrations/csv', async (c) => {
 });
 
 csv.get('/:storeId/catalog.csv', async (c) => {
-  const env = c.env as Env;
+  const env = c.env;
   const store = await ownedStore(c, env, c.req.param('storeId'));
-  if (store instanceof Response) return store;
   const rows = await all(
     env,
     `SELECT p.name, p.brand, p.sku, p.barcode, p.price, c.name AS category,
@@ -61,13 +58,15 @@ csv.get('/:storeId/catalog.csv', async (c) => {
 
 /* ---------------- StockTrack v1 (API key) ---------------- */
 
-const v1 = new Hono<AppEnv>();
+/** The v1 API's context: the store its API key opened, set by the gate below. */
+type V1Env = { Bindings: Env; Variables: { store: D1Row } };
+
+const v1 = new Hono<V1Env>();
 const v1Limiter = rateLimit({ windowMs: 60_000, max: 300 });
 
 v1.use('*', v1Limiter);
 v1.use('*', async (c, next) => {
-  const env = c.env as Env;
-  const store = await storeForApiKey(env, keyFromHeaders(c.req.header('authorization'), c.req.header('x-api-key')));
+  const store = await storeForApiKey(c.env, keyFromHeaders(c.req.header('authorization'), c.req.header('x-api-key')));
   if (!store) {
     c.header('WWW-Authenticate', 'Bearer realm="stocktrack-v1"');
     return json(c, 401, { error: 'A valid API key is required (Authorization: Bearer skm_…)' });
@@ -82,9 +81,8 @@ v1.get('/store', (c) => {
 });
 
 v1.get('/products', async (c) => {
-  const env = c.env as Env;
   const products = await all(
-    env,
+    c.env,
     `SELECT p.id, p.name, p.brand, p.sku, p.barcode, p.price, c.name AS category_name
      FROM products p LEFT JOIN categories c ON c.id = p.category_id
      WHERE p.store_id = ? ORDER BY p.name COLLATE NOCASE`,
@@ -94,8 +92,7 @@ v1.get('/products', async (c) => {
 });
 
 v1.get('/stock', async (c) => {
-  const env = c.env as Env;
-  const stock = await stockForStore(env, c.get('store').id);
+  const stock = await stockForStore(c.env, String(c.get('store').id));
   const items = stock.map((s) =>
     c.req.query('include_products')
       ? s
@@ -105,11 +102,10 @@ v1.get('/stock', async (c) => {
 });
 
 v1.post('/products', async (c) => {
-  const env = c.env as Env;
-  const b = await c.req.json().catch(() => null);
+  const b: unknown = await c.req.json().catch(() => null);
   if (!b || typeof b !== 'object') return badRequest(c, 'JSON body required');
   try {
-    const result = await upsertProduct(env, c.get('store').id, b, { source: 'api' });
+    const result = await upsertProduct(c.env, String(c.get('store').id), b as Record<string, unknown>, { source: 'api' });
     if (!result) return badRequest(c, 'Provide at least one of name, sku or barcode');
     return json(c, result.created ? 201 : 200, result);
   } catch (err) {
@@ -117,29 +113,28 @@ v1.post('/products', async (c) => {
   }
 });
 
-async function resolveProduct(c: any, env: Env): Promise<string | Response> {
-  const b = await c.req.json().catch(() => ({}));
-  c.set('body', b ?? {});
-  const store = c.get('store');
-  let row = null;
-  if (b?.product_id) row = await first(env, 'SELECT id FROM products WHERE id = ? AND store_id = ?', String(b.product_id), String(store.id));
-  if (!row && b?.sku) row = await first(env, 'SELECT id FROM products WHERE store_id = ? AND sku = ?', String(store.id), String(b.sku));
-  if (!row && b?.barcode) row = await first(env, 'SELECT id FROM products WHERE store_id = ? AND barcode = ?', String(store.id), String(b.barcode));
-  if (!row) return badRequest(c, 'Unknown product: pass product_id, sku or barcode');
-  return row.id as string;
+/** The product a stock call names — by product_id, then sku, then barcode —
+ *  together with the call's JSON body. */
+async function resolveProduct(c: Context<V1Env>, env: Env): Promise<{ productId: string; body: Record<string, unknown> }> {
+  const body = await jsonBody(c);
+  const storeId = String(c.get('store').id);
+  let row: D1Row | null = null;
+  if (body.product_id) row = await first(env, 'SELECT id FROM products WHERE id = ? AND store_id = ?', String(body.product_id), storeId);
+  if (!row && body.sku) row = await first(env, 'SELECT id FROM products WHERE store_id = ? AND sku = ?', storeId, String(body.sku));
+  if (!row && body.barcode) row = await first(env, 'SELECT id FROM products WHERE store_id = ? AND barcode = ?', storeId, String(body.barcode));
+  if (!row) throw new HTTPException(400, { message: 'Unknown product: pass product_id, sku or barcode' });
+  return { productId: String(row.id), body };
 }
 
 v1.post('/stock/adjust', async (c) => {
-  const env = c.env as Env;
-  const productId = await resolveProduct(c, env);
-  if (productId instanceof Response) return productId;
-  const b = c.get('body');
-  const delta = Number(b?.delta);
+  const env = c.env;
+  const { productId, body } = await resolveProduct(c, env);
+  const delta = Number(body.delta);
   if (!Number.isFinite(delta)) return badRequest(c, 'delta must be a number');
   try {
-    const level = await adjustStock(env, c.get('store').id, productId, delta, {
-      reason: b?.reason,
-      source: String(b?.source || 'api').slice(0, 40),
+    const level = await adjustStock(env, String(c.get('store').id), productId, delta, {
+      reason: sentText(body.reason),
+      source: String(body.source || 'api').slice(0, 40),
     });
     return json(c, 200, { level });
   } catch (err) {
@@ -148,16 +143,14 @@ v1.post('/stock/adjust', async (c) => {
 });
 
 v1.post('/stock/set', async (c) => {
-  const env = c.env as Env;
-  const productId = await resolveProduct(c, env);
-  if (productId instanceof Response) return productId;
-  const b = c.get('body');
-  const quantity = Number(b?.quantity);
+  const env = c.env;
+  const { productId, body } = await resolveProduct(c, env);
+  const quantity = Number(body.quantity);
   if (!Number.isFinite(quantity) || quantity < 0) return badRequest(c, 'quantity must be a non-negative number');
   try {
-    const level = await setStock(env, c.get('store').id, productId, quantity, {
-      reason: b?.reason,
-      source: String(b?.source || 'api').slice(0, 40),
+    const level = await setStock(env, String(c.get('store').id), productId, quantity, {
+      reason: sentText(body.reason),
+      source: String(body.source || 'api').slice(0, 40),
     });
     return json(c, 200, { level });
   } catch (err) {
@@ -166,8 +159,8 @@ v1.post('/stock/set', async (c) => {
 });
 
 v1.get('/map', async (c) => {
-  const env = c.env as Env;
-  const storeId = c.get('store').id;
+  const env = c.env;
+  const storeId = String(c.get('store').id);
   const floors = await all(env, 'SELECT id, name, level, width_m, height_m FROM floors WHERE store_id = ?', storeId);
   const ids = floors.map((f) => f.id as string);
   const elements = ids.length

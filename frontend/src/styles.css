@@ -96,11 +96,6 @@ a:hover { text-decoration: underline; }
 }
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 17px; color: var(--ink); }
 .brand:hover { text-decoration: none; }
-.brand-logo {
-  width: 28px; height: 28px; border-radius: 8px; background: var(--green);
-  color: #fff; display: inline-flex; align-items: center; justify-content: center;
-  font-size: 15px; font-weight: 900;
-}
 .topnav .spacer { flex: 1; }
 .nav-user { position: relative; display: flex; align-items: center; gap: 10px; color: var(--ink-soft); font-size: 14px; }
 .avatar {
@@ -235,10 +230,6 @@ label.field > span { display: block; font-size: 13px; font-weight: 600; color: v
 .results-drop mark { background: transparent; color: var(--green-dark); font-weight: 800; padding: 0; }
 .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-top: 10px; }
 .step { padding: 16px; }
-.step .num {
-  width: 26px; height: 26px; border-radius: 50%; background: var(--green-soft); color: var(--green-dark);
-  display: inline-flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px; margin-bottom: 8px;
-}
 .step h4 { margin: 4px 0 6px; }
 .step p { margin: 0; color: var(--ink-soft); font-size: 13.5px; }
 
@@ -481,15 +472,6 @@ html[data-mode='dark'] .tool-rail .tool-btn.danger:not(:disabled):hover { backgr
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 
-.fly-btn {
-  flex-shrink: 0; height: 40px; border: none; cursor: pointer;
-  background: var(--green); color: #fff; font-weight: 700; font-size: 13px;
-  padding: 0 14px; border-radius: 12px; font-family: var(--font);
-  box-shadow: 0 2px 12px rgba(0,0,0,0.07);
-  animation: fadeIn 0.2s ease;
-}
-.fly-btn:hover { background: #275c34; }
-
 .edit-btn {
   flex-shrink: 0; height: 40px; border: 1px solid var(--line); cursor: pointer;
   background: var(--surface-glass); color: var(--ink); font-weight: 600; font-size: 13px;
@@ -512,13 +494,6 @@ html[data-mode='dark'] .tool-rail .tool-btn.danger:not(:disabled):hover { backgr
   border-radius: 50%; cursor: pointer; font-size: 11px; line-height: 1;
 }
 .search-clear:hover { background: var(--hover); color: var(--ink); }
-.search-img-toggle {
-  position: absolute; right: 34px; top: 50%; transform: translateY(-50%);
-  width: 26px; height: 26px; border: none; background: none; cursor: pointer;
-  border-radius: 7px; font-size: 13px; color: var(--ink-soft);
-}
-.search-img-toggle:hover { background: var(--hover); }
-.search-img-toggle.active { background: var(--green-soft); color: var(--green-dark); }
 .results-drop {
   position: absolute; left: 0; right: 0; max-height: min(52dvh, 420px);
   overflow-y: auto; background: var(--surface-solid); border: 1px solid var(--line); border-radius: 14px;
@@ -656,15 +631,6 @@ html[data-mode='dark'] .tool-rail .tool-btn.danger:not(:disabled):hover { backgr
   padding: 4px; box-shadow: 0 2px 12px rgba(0,0,0,0.07);
 }
 
-.fly-skip {
-  position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 9;
-  border: none; background: rgba(29, 32, 27, 0.82); color: #fff; font-weight: 600;
-  padding: 9px 16px; border-radius: 999px; cursor: pointer; font-size: 13px; font-family: var(--font);
-  box-shadow: 0 4px 16px rgba(0,0,0,0.25);
-  animation: fadeIn 0.2s ease;
-}
-.fly-skip:hover { background: rgba(29, 32, 27, 0.95); }
-
 /* ---------- Editor: autosave history ---------- */
 .snapshot-item {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -685,7 +651,7 @@ html[data-mode='dark'] .tool-rail .tool-btn.danger:not(:disabled):hover { backgr
 .move-pad button:hover { background: var(--green-soft); border-color: var(--green); color: var(--green-dark); }
 .move-dot { place-self: center; width: 6px; height: 6px; border-radius: 50%; background: var(--line); }
 
-/* ---------- Editor: outline / multi-select / csv / warnings ---------- */
+/* ---------- Editor: outline / multi-select / warnings ---------- */
 .multi-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
 .outline-list { margin-top: 8px; max-height: min(46dvh, 460px); overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 2px; }
 .outline-group { display: flex; flex-direction: column; gap: 4px; }
@@ -709,7 +675,6 @@ html[data-mode='dark'] .tool-rail .tool-btn.danger:not(:disabled):hover { backgr
 .outline-pick:hover { background: var(--green-soft); }
 .outline-pick b { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .outline-pick .muted { font-size: 11px; }
-.csv-box textarea { font-family: ui-monospace, monospace; font-size: 12px; resize: vertical; }
 .warn-note {
   background: #fdf3e4; border: 1px solid #ecd9b5; color: #7a5b1e; font-size: 12.5px;
   border-radius: 8px; padding: 7px 10px; margin-bottom: 6px;
@@ -838,12 +803,10 @@ html[data-mode='dark'] .tool-rail .tool-btn.danger:not(:disabled):hover { backgr
 
 /* G4: comfortable touch targets on coarse pointers */
 @media (pointer: coarse) {
-  .view-toggle button, .edit-btn, .fly-btn, .route-badge-x, .search-clear { min-width: 44px; min-height: 44px; }
-  /* the search field's two buttons both grow to 44px — laid side by side they
-     no longer land on each other (the ✕ used to cover half of the 🖼) */
+  .view-toggle button, .edit-btn, .route-badge-x, .search-clear { min-width: 44px; min-height: 44px; }
+  /* the search field's ✕ grows to 44px — the text stops short of it */
   .search-clear { right: 2px; }
-  .search-img-toggle { right: 48px; width: 44px; height: 44px; }
-  .search-float .input { padding-right: 96px; }
+  .search-float .input { padding-right: 52px; }
 }
 
 /* ---------- Route overlay (shared by 2D SVG and 3D canvas views) ---------- */
@@ -912,6 +875,8 @@ html[data-mode='dark'] .el-label { fill: var(--ink); }
 @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 
 .empty-state { text-align: center; color: var(--ink-soft); padding: 40px 16px; }
+/* shown while an on-demand page (the owner's pages) is still loading */
+.route-loading { text-align: center; color: var(--ink-soft); padding: 60px 16px; font-size: 14px; }
 .footer { text-align: center; color: var(--ink-soft); font-size: 13px; padding: 26px 0 34px; }
 
 /* ---- Stock & integrations ---- */
@@ -1196,33 +1161,7 @@ html[data-mode='dark'] .gh-walker circle { stroke: #131518; }
 /* the destination block lights up red where the walker lands */
 .gh-target { fill: #e4572e; stroke: rgba(255, 255, 255, 0.9); stroke-width: 1.4; }
 
-/* ---------- Viewer: aisle directory + category browse (pre-search) ---------- */
-.dir-btn {
-  position: absolute; left: 12px; bottom: 12px; z-index: 7;
-  height: 38px; border: 1px solid var(--line); cursor: pointer;
-  background: var(--surface-glass); backdrop-filter: blur(4px); color: var(--ink);
-  font-weight: 600; font-size: 13px; padding: 0 13px; border-radius: 12px;
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.07); font-family: var(--font);
-}
-.dir-btn:hover { border-color: var(--green); color: var(--green-dark); }
-.dir-panel {
-  position: absolute; left: 12px; bottom: 58px; z-index: 9;
-  width: 300px; max-width: calc(100vw - 24px);
-  max-height: min(62dvh, 480px); overflow-y: auto;
-  padding: 12px 14px; box-shadow: 0 14px 40px rgba(0, 0, 0, 0.16);
-  animation: fadeIn 0.15s ease; font-size: 13px;
-}
-.dir-row { padding: 8px 0; border-bottom: 1px solid var(--line); }
-.dir-row:last-of-type { border-bottom: none; }
-.dir-open {
-  width: 100%; display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
-  border: none; background: transparent; cursor: pointer; font-family: var(--font);
-  padding: 2px 0; text-align: left; color: var(--ink);
-}
-.dir-open:hover b { color: var(--green-dark); }
-.dir-open b { font-size: 13.5px; }
-.dir-open .muted { font-size: 11.5px; white-space: nowrap; }
-.dir-cats { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+/* ---------- Viewer: section chips (.dir-cat) ---------- */
 .dir-cat {
   display: inline-flex; align-items: center; gap: 5px;
   border: 1px solid var(--line); background: var(--surface-solid); border-radius: 999px;
@@ -1232,23 +1171,10 @@ html[data-mode='dark'] .gh-walker circle { stroke: #131518; }
 .dir-cat:hover { border-color: currentColor; color: var(--ink); }
 .dir-cat .dot { width: 8px; height: 8px; border-radius: 50%; }
 
-.browse-badge {
-  position: absolute; top: calc(var(--viewer-top, 66px) + 2px); left: 12px; z-index: 7;
-  display: inline-flex; align-items: center; gap: 7px;
-  background: var(--surface-glass); border: 1px solid var(--line); border-radius: 10px;
-  padding: 7px 11px; font-size: 13px; color: var(--ink-soft);
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08);
-}
-.browse-badge b { color: var(--ink); }
-.browse-badge .dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
-
 /* example products line in the aisle/shelf hover card */
 .aisle-tip-ex {
   font-size: 12px; color: var(--ink);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 230px;
-}
-@media (pointer: coarse) {
-  .dir-btn { min-height: 44px; }
 }
 
 /* ---------- Sandbox editor (/try/:slug — no-account trial) ---------- */
@@ -1258,13 +1184,6 @@ html[data-mode='dark'] .gh-walker circle { stroke: #131518; }
   font-size: 10.5px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase;
   vertical-align: 1px;
 }
-.try-banner {
-  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
-  padding: 8px 14px; border-bottom: 1px solid var(--line);
-  background: var(--surface); font-size: 13px; color: var(--ink-soft);
-}
-.try-banner-text b { color: var(--ink); }
-.try-banner-actions { display: flex; gap: 8px; flex-shrink: 0; }
 
 /* ---------- Homepage: examples carousel inside the rotating 3D hero ---------- */
 .hero-map { animation: fadeIn 0.45s ease; }
@@ -1330,8 +1249,14 @@ html[data-mode='dark'] .gh-walker circle { stroke: #131518; }
 /* ---------- Phone & tablet: keep every surface un-overlapped ---------- */
 @media (max-width: 760px) {
   /* homepage */
-  .topnav { flex-wrap: wrap; row-gap: 8px; padding: 8px 12px; }
-  .topnav .nav-user { flex-wrap: wrap; }
+  /* the top bar stays one line: the brand, "Find a store" and Account share
+     the row (Account used to wrap onto a second line). The logo gives way
+     first and never wraps; on the narrowest phones Account drops its word */
+  .topnav { flex-wrap: nowrap; gap: 8px; padding: 8px 12px; }
+  .topnav .nav-user { flex: none; }
+  .topnav .brand { flex: 0 10 auto; min-width: 64px; }
+  .topnav .brand svg { max-width: 100%; height: auto; }
+  .topnav-link { flex-shrink: 0; margin-right: 2px; font-size: 13px; white-space: nowrap; }
   .hero-tagline { font-size: 15px; }
   /* exactly two lines: ‹ names › on one, actions on the other */
   .hero-carousel-nav { flex-wrap: nowrap; min-width: 0; }
@@ -1346,10 +1271,22 @@ html[data-mode='dark'] .gh-walker circle { stroke: #131518; }
   .editor-top { gap: 6px; padding: 6px 8px; }
   .editor-top .btn { padding: 5px 8px; font-size: 12.5px; }
   .editor-top .store-name { font-size: 13px; flex-basis: 100%; }
-  .try-banner-actions { flex-wrap: wrap; }
   .controls-card { width: min(320px, calc(100vw - 24px)); }
   .tool-hint { max-width: calc(100% - 140px); font-size: 11.5px; }
 
+}
+
+@media (max-width: 480px) {
+  /* the top bar's one line gets tighter: smaller gaps, a smaller Account and
+     rotate button, so the logo keeps most of its size (scoped under .topnav:
+     their base rules come later in this file) */
+  .topnav { gap: 4px; padding: 8px 10px; }
+  .topnav .topnav-rotate { width: 30px; height: 30px; }
+  .topnav .account-btn { padding-right: 8px; gap: 5px; font-size: 13px; }
+}
+@media (max-width: 340px) {
+  /* the narrowest phones: Account keeps its glyph and loses its word */
+  .account-btn .account-label { display: none; }
 }
 
 @media (max-width: 1024px) and (min-width: 761px) {
@@ -1405,11 +1342,8 @@ html[data-mode='dark'] .gh-walker circle { stroke: #131518; }
   .result-item.section-item .rkind { order: 3; }
   .result-item.section-item .rgo { order: 4; margin-left: auto; }
   .pan-pad { grid-template-columns: repeat(3, 40px); grid-auto-rows: 40px; }
-  .pan-pad .cam-label { font-size: 8px; }
   .pan-pad + .controls-btn { right: auto; }
   .zoom-column button { height: 36px; padding: 0 9px; gap: 5px; }
-  .zoom-column .zoom-sym { font-size: 15px; }
-  .zoom-column .zoom-word { font-size: 11px; }
 }
 
 /* aisle strip labels: white outline on the light floor, dark on the dark one */
@@ -1515,24 +1449,14 @@ kbd {
 .map-ctx-menu button:disabled { opacity: 0.45; cursor: not-allowed; }
 
 /* planogram facing editor (ShelfDetail edit mode) */
-.facing-editor { margin-top: 12px; display: grid; gap: 5px; }
-.facing-editor-title { font-size: 12.5px; color: var(--ink-soft); }
 .facing-row {
   display: flex; align-items: center; gap: 8px;
   border: 1px solid var(--line); border-radius: 9px; padding: 6px 9px;
 }
 .facing-row b { flex: 1; min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .facing-dot { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }
-.facing-controls { display: inline-flex; align-items: center; gap: 5px; }
-/* normal-sized action buttons in the facing properties panel (the 26px
-   squares of .facing-controls are for the little ▲/▼ steppers only) */
+/* normal-sized action buttons in the facing properties panel */
 .facing-actions { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
-.facing-controls button {
-  width: 26px; height: 26px; border: 1px solid var(--line); background: var(--surface);
-  border-radius: 7px; cursor: pointer; font-size: 11px; line-height: 1; color: var(--ink);
-}
-.facing-controls button:disabled { opacity: 0.4; cursor: not-allowed; }
-.facing-level { font-size: 12px; color: var(--ink-soft); min-width: 52px; text-align: center; }
 .facing-width { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--ink-soft); }
 .facing-width input {
   width: 56px; padding: 4px 6px; font-size: 12.5px;
@@ -1631,7 +1555,6 @@ kbd {
   .search-float { order: 5; flex: 1 1 0; margin: 0; }
   .search-float .input { height: 44px; }
   .edit-btn { order: 6; height: 44px; }
-  .fly-btn { order: 7; flex: 1 1 100%; height: 44px; }
 
   /* the control column: the pan pad (3D, once opened) above the zoom buttons */
   .viewer-side {
@@ -1651,12 +1574,11 @@ kbd {
   .viewer-stack > :not(.product-sheet):not(.sr-only) { position: static; transform: none; }
   /* (the stack itself ignores taps, so its padding never steals them from the
      map — each panel inside opts back in, the product sheet included) */
-  .viewer-stack .route-badge, .viewer-stack .browse-badge, .viewer-stack .floor-float,
-  .viewer-stack .trip-panel, .viewer-stack .dir-panel, .viewer-stack .product-sheet { pointer-events: auto; }
+  .viewer-stack .route-badge, .viewer-stack .floor-float,
+  .viewer-stack .trip-panel, .viewer-stack .product-sheet { pointer-events: auto; }
   .offline-banner { order: 1; align-self: center; }
   .floor-float { order: 2; max-width: 100%; overflow-x: auto; }
-  .route-badge, .browse-badge { order: 3; }
-  .dir-panel { order: 4; width: auto; max-width: 100%; }
+  .route-badge { order: 3; }
   .trip-panel { order: 5; width: auto; max-width: 100%; max-height: calc(var(--app-h) * 0.34); overflow-y: auto; }
   .map-hint { order: 6; max-width: 100%; text-align: center; }
   /* an opened pan pad is 138px wide: the stack steps aside for it */
@@ -1730,7 +1652,6 @@ html.rotate-90 .viewer-top-break { display: none; }
 html.rotate-90 .viewer-ui-top { flex-wrap: nowrap; }
 html.rotate-90 .store-pill { flex: 0 1 auto; max-width: 240px; }
 html.rotate-90 .search-float { flex: 1 1 220px; }
-html.rotate-90 .fly-btn { flex: 0 0 auto; }
 html.rotate-90 .editor-top .store-name { flex-basis: auto; }
 html.rotate-90 .zoom-column button { width: 40px; height: 40px; font-size: 18px; }
 html.rotate-90 .editor-side { width: min(320px, calc(var(--app-w) * 0.45)); }

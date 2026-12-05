@@ -1,25 +1,33 @@
 /** Catalog routes: categories, products, product images, pins. */
-import { Hono, type Context } from 'hono';
-import type { AppEnv, Config, Env } from '../config';
-import { all, first, run } from '../db';
+import { Hono, type Context, type Next } from 'hono';
+import { HTTPException } from 'hono/http-exception';
+import type { AuthedEnv, Config, Env } from '../config';
+import { first, run, type D1Row } from '../db';
 import { newId } from '../util';
-import { json, badRequest, notFound, rateLimit } from '../http';
-import { str, num } from '../validate';
-import { ownedStore, ownedFloor, touchStore, catalogCap } from '../ownership';
+import { json, badRequest, jsonBody, rateLimit } from '../http';
+import { readFields, invalidField, num, CATEGORY_FIELDS, PRODUCT_FIELDS } from '../validate';
+import { ownedStore, ownedFloor, ownedRow, touchStore, catalogCap } from '../ownership';
 import { saveImage, deleteImage, detectImage } from '../storage';
-import { photoMeter, chargePhoto, chargePhotoIfWithinQuota, refundPhoto, releaseProductPhoto, MB_BYTES, PLAN_PHOTO_BYTES, type PhotoMeter } from '../photos';
+import { photoMeter, chargePhoto, chargePhotoIfWithinQuota, releaseProductPhoto, MB_BYTES, PLAN_PHOTO_BYTES, type PhotoMeter } from '../photos';
 import { reindexStoreFts } from '../search';
-import { roleForStore, roleAtLeast } from '../members';
+import { requireAuth } from '../session';
 
-const app = new Hono<AppEnv>();
+/**
+ * Mounted at /api, next to routes that are public (the invitation lookup) —
+ * so the sign-in check is on each route, never router-wide.
+ */
+const app = new Hono<AuthedEnv>();
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
+const isHex = (v: unknown): v is string => typeof v === 'string' && HEX.test(v);
 
-/** A product as clients see it. The photo-metering ledger (who uploaded the
- *  original and how big it is) stays internal. */
-function productJson(row: Record<string, unknown>) {
-  const { image_bytes: _bytes, image_paid_by: _payer, ...rest } = row;
-  return { ...rest, price: row.price ?? null };
+/** Columns of the photo-metering ledger: who uploaded the original and how big it is. Internal — never in a payload. */
+const LEDGER = new Set(['image_bytes', 'image_paid_by']);
+
+/** A product as clients see it. */
+function productJson(row: D1Row): Record<string, unknown> {
+  const visible = Object.entries(row).filter(([column]) => !LEDGER.has(column));
+  return { ...Object.fromEntries(visible), price: row.price ?? null };
 }
 
 /**
@@ -40,114 +48,95 @@ export function locationJson(row: Record<string, unknown>) {
 const PRODUCT_JOIN = `SELECT p.*, c.name AS category_name, c.color AS category_color
   FROM products p LEFT JOIN categories c ON c.id = p.category_id WHERE p.id = ?`;
 
-async function requireAuth(c: any, next: () => Promise<void>) {
-  if (!c.get('user')) return json(c, 401, { error: 'Authentication required' });
-  await next();
-}
+/* ---- Guards: the row behind the id, for a caller with edit access (the
+ * `stock` role) on its store. A row that is not there and one the caller may
+ * not touch are the same 404. ---- */
 
-/** Load a category and require at least the `stock` role on its store (edit access). */
-async function ownedCategory(c: any, env: Env, id: unknown): Promise<Record<string, unknown> | Response> {
-  const row = await first(
-    env,
-    'SELECT c.*, s.owner_id FROM categories c JOIN stores s ON s.id = c.store_id WHERE c.id = ?',
-    String(id)
-  );
-  const role = row ? await roleForStore(env, c.get('user').id, String(row.store_id)) : null;
-  if (!row || !role || !roleAtLeast(role, 'stock')) return notFound(c, 'Category not found');
-  return row;
-}
+const ownedCategory = <E extends AuthedEnv>(c: Context<E>, env: Env, id: unknown) =>
+  ownedRow(c, env, 'SELECT c.*, s.owner_id FROM categories c JOIN stores s ON s.id = c.store_id WHERE c.id = ?', id, 'Category');
 
-/** Load a product and require at least the `stock` role on its store (edit access). */
-async function ownedProduct(c: any, env: Env, id: unknown): Promise<Record<string, unknown> | Response> {
-  const row = await first(
+const ownedLocation = <E extends AuthedEnv>(c: Context<E>, env: Env, id: unknown) =>
+  ownedRow(
+    c,
     env,
-    'SELECT p.*, s.owner_id FROM products p JOIN stores s ON s.id = p.store_id WHERE p.id = ?',
-    String(id)
+    `SELECT l.*, s.owner_id FROM product_locations l
+     JOIN products p ON p.id = l.product_id
+     JOIN stores s ON s.id = p.store_id WHERE l.id = ?`,
+    id,
+    'Location'
   );
-  const role = row ? await roleForStore(env, c.get('user').id, String(row.store_id)) : null;
-  if (!row || !role || !roleAtLeast(role, 'stock')) return notFound(c, 'Product not found');
-  return row;
-}
 
 /* ---- Categories ---- */
 
 app.post('/stores/:storeId/categories', requireAuth, async (c) => {
-  const env = c.env as Env;
+  const env = c.env;
   const store = await ownedStore(c, env, c.req.param('storeId'), catalogCap);
-  if (store instanceof Response) return store;
-  const body = await c.req.json().catch(() => ({}));
-  const name = str(body?.name, { max: 60, allowEmpty: false });
+  const body = await jsonBody(c);
+  const fields = readFields(CATEGORY_FIELDS, body);
+  const name = fields.name ?? '';
   if (!name) return badRequest(c, 'Category name is required');
-  const color = HEX.test(body?.color || '') ? body.color : '#4f7d3f';
+  const invalid = invalidField(fields);
+  if (invalid) return badRequest(c, `Invalid value for ${invalid}`);
+  const color = isHex(body?.color) ? body.color : '#4f7d3f';
   const id = newId();
-  await run(env, 'INSERT INTO categories (id, store_id, name, color, icon) VALUES (?, ?, ?, ?, ?)', id, store.id, name, color, str(body?.icon, { max: 16 }));
+  await run(env, 'INSERT INTO categories (id, store_id, name, color, icon) VALUES (?, ?, ?, ?, ?)', id, store.id, name, color, fields.icon ?? '');
   return json(c, 201, { category: await first(env, 'SELECT * FROM categories WHERE id = ?', id) });
 });
 
 app.patch('/categories/:id', requireAuth, async (c) => {
-  const env = c.env as Env;
+  const env = c.env;
   const cat = await ownedCategory(c, env, c.req.param('id'));
-  if (cat instanceof Response) return cat;
-  const body = await c.req.json().catch(() => ({}));
-  const updates: Record<string, unknown> = {};
-  if (body?.name !== undefined) {
-    const name = str(body.name, { max: 60, allowEmpty: false });
-    if (!name) return badRequest(c, 'Category name is required');
-    updates.name = name;
-  }
-  if (body?.color !== undefined) {
-    if (!HEX.test(body.color || '')) return badRequest(c, 'Color must be a hex value');
-    updates.color = body.color;
-  }
-  if (body?.icon !== undefined) updates.icon = str(body.icon, { max: 16 });
+  const body = await jsonBody(c);
+  const fields = readFields(CATEGORY_FIELDS, body);
+  if ('name' in fields && !fields.name) return badRequest(c, 'Category name is required');
+  if (body?.color !== undefined && !isHex(body.color)) return badRequest(c, 'Color must be a hex value');
+  const invalid = invalidField(fields);
+  if (invalid) return badRequest(c, `Invalid value for ${invalid}`);
+  const updates: Record<string, unknown> = { ...fields };
+  if (body?.color !== undefined) updates.color = body.color;
   const keys = Object.keys(updates);
   if (keys.length) {
     await run(env, `UPDATE categories SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...keys.map((k) => updates[k]), cat.id);
     // Category renames don't fire the product triggers — refresh the search index.
-    if (updates.name !== undefined) await reindexStoreFts(env, cat.store_id as string);
+    if (updates.name !== undefined) await reindexStoreFts(env, String(cat.store_id));
   }
   return json(c, 200, { category: await first(env, 'SELECT * FROM categories WHERE id = ?', cat.id) });
 });
 
 app.delete('/categories/:id', requireAuth, async (c) => {
-  const env = c.env as Env;
+  const env = c.env;
   const cat = await ownedCategory(c, env, c.req.param('id'));
-  if (cat instanceof Response) return cat;
   await run(env, 'DELETE FROM categories WHERE id = ?', cat.id);
-  await reindexStoreFts(env, cat.store_id as string); // FK SET NULL bypasses triggers
-  await touchStore(c, env, cat.store_id as string);
+  await reindexStoreFts(env, String(cat.store_id)); // FK SET NULL bypasses triggers
+  await touchStore(c, env, cat.store_id);
   return json(c, 200, { ok: true });
 });
 
 /* ---- Products ---- */
 
 app.post('/stores/:storeId/products', requireAuth, async (c) => {
-  const env = c.env as Env;
+  const env = c.env;
   const store = await ownedStore(c, env, c.req.param('storeId'), catalogCap);
-  if (store instanceof Response) return store;
-  const body = await c.req.json().catch(() => ({}));
-  const name = str(body?.name, { max: 200, allowEmpty: false });
+  const body = await jsonBody(c);
+  const fields = readFields(PRODUCT_FIELDS, body);
+  const name = fields.name ?? '';
   if (!name) return badRequest(c, 'Product name is required');
   let categoryId: string | null = null;
   if (body?.category_id) {
     const cat = await ownedCategory(c, env, body.category_id);
-    if (cat instanceof Response) return cat;
-    categoryId = cat.id as string;
+    categoryId = String(cat.id);
   }
-  let price: number | null = null;
-  if (body?.price !== undefined && body?.price !== null && body?.price !== '') {
-    price = num(body.price)!;
-    if (price === undefined || price < 0) return badRequest(c, 'Invalid price');
-  }
+  const invalid = invalidField(fields);
+  if (invalid === 'price') return badRequest(c, 'Invalid price');
+  if (invalid) return badRequest(c, `Invalid value for ${invalid}`);
   const id = newId();
   await run(
     env,
     `INSERT INTO products (id, store_id, category_id, name, brand, sku, barcode, description, price, image_url)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id, store.id, categoryId, name,
-    str(body?.brand, { max: 100 }), str(body?.sku, { max: 60 }),
-    str(body?.barcode, { max: 60 }), str(body?.description, { max: 1000 }),
-    price, str(body?.image_url, { max: 400 })
+    fields.brand ?? '', fields.sku ?? '', fields.barcode ?? '', fields.description ?? '',
+    fields.price ?? null, fields.image_url ?? ''
   );
   const product = productJson((await first(env, PRODUCT_JOIN, id))!);
   await touchStore(c, env, store.id);
@@ -156,21 +145,24 @@ app.post('/stores/:storeId/products', requireAuth, async (c) => {
 
 const imageLimiter = rateLimit({ windowMs: 60_000, max: 30 });
 
-/** The raw bytes of an image upload, once the type, size and magic-byte
- *  checks pass. A Response means the request was refused. */
-async function readImage(c: Context<AppEnv>, cfg: Config): Promise<{ buf: Uint8Array; ext: string } | Response> {
+/** The raw bytes of an image upload. Anything else is a 400: the type, size
+ *  and magic-byte checks each answer with the reason, as `{ error }`. */
+async function readImage<E extends AuthedEnv>(c: Context<E>, cfg: Config): Promise<{ buf: Uint8Array; ext: string }> {
   const type = (c.req.header('content-type') || '').split(';')[0].trim();
-  if (!['image/png', 'image/jpeg', 'image/webp'].includes(type)) return badRequest(c, 'Only PNG, JPEG or WebP images are accepted');
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(type)) throw new HTTPException(400, { message: 'Only PNG, JPEG or WebP images are accepted' });
   const buf = new Uint8Array(await c.req.arrayBuffer());
-  if (!buf.length) return badRequest(c, 'Empty upload');
-  if (buf.length > cfg.maxUploadBytes) return badRequest(c, 'Image exceeds 10 MB limit');
+  if (!buf.length) throw new HTTPException(400, { message: 'Empty upload' });
+  if (buf.length > cfg.maxUploadBytes) throw new HTTPException(400, { message: 'Image exceeds 10 MB limit' });
   const real = detectImage(buf);
-  if (!real || real.type !== type) return badRequest(c, 'File content does not match its image type');
+  if (!real || real.type !== type) throw new HTTPException(400, { message: 'File content does not match its image type' });
   return { buf, ext: real.ext };
 }
 
-/** Store bytes on R2, unless the day's media budget is spent. */
-async function storeImage(c: Context<AppEnv>, env: Env, buf: Uint8Array, ext: string): Promise<{ url: string } | Response> {
+/**
+ * Store bytes on R2. A spent daily media budget answers with a 503 of its own
+ * shape (`retry: true`) — so this one returns the response rather than throw.
+ */
+async function storeImage<E extends AuthedEnv>(c: Context<E>, env: Env, buf: Uint8Array, ext: string): Promise<{ url: string } | Response> {
   try {
     return await saveImage(env, buf, ext);
   } catch (err) {
@@ -198,21 +190,38 @@ async function meterJson(env: Env, userId: string) {
   return { photo_bytes_used: m.used, photo_bytes_quota: m.quota };
 }
 
+/** What the photo routes need from a product row: where its photo is, and its entry on the ledger. */
 type Ledger = { id: string; image_url?: string; image_bytes?: number; image_paid_by?: string };
+
+/**
+ * `/api/products/:id…` — every route here is about one product, which is
+ * loaded once per request for its handler. A router of its own, mounted at
+ * `/products`: the rest of the catalogue is not about one resource. As on the
+ * parent, the sign-in check is on each route, never router-wide.
+ */
+type ProductEnv = AuthedEnv & { Variables: { product: D1Row } };
+const products = new Hono<ProductEnv>();
+
+/** The product of the route, for a caller with edit access on its store; anyone else gets the 404 ownedRow gives. */
+async function productOf(c: Context<ProductEnv>, next: Next): Promise<void> {
+  c.set(
+    'product',
+    await ownedRow(c, c.env, 'SELECT p.*, s.owner_id FROM products p JOIN stores s ON s.id = p.store_id WHERE p.id = ?', c.req.param('id'), 'Product')
+  );
+  await next();
+}
 
 /**
  * POST /api/products/:id/image — a product photo, metered against the
  * UPLOADING account's storage (free allowance, raised by the Photo plan).
  * Replacing a photo gives the old one's bytes back.
  */
-app.post('/products/:id/image', requireAuth, imageLimiter, async (c) => {
-  const env = c.env as Env;
+products.post('/:id/image', requireAuth, imageLimiter, productOf, async (c) => {
+  const env = c.env;
   const cfg = c.get('config');
   const uploader = c.get('user');
-  const product = await ownedProduct(c, env, c.req.param('id'));
-  if (product instanceof Response) return product;
+  const product = c.get('product');
   const image = await readImage(c, cfg);
-  if (image instanceof Response) return image;
 
   const stored = await storeImage(c, env, image.buf, image.ext);
   if (stored instanceof Response) return stored;
@@ -235,19 +244,18 @@ app.post('/products/:id/image', requireAuth, imageLimiter, async (c) => {
     'UPDATE products SET image_url = ?, image_bytes = ?, image_paid_by = ? WHERE id = ?',
     stored.url, image.buf.length, uploader.id, product.id
   );
-  await touchStore(c, env, product.store_id as string);
+  await touchStore(c, env, String(product.store_id));
   await deleteImage(env, product.image_url); // the replaced image, if any
   return json(c, 200, { url: stored.url, product: productJson((await first(env, PRODUCT_JOIN, product.id))!), ...(await meterJson(env, uploader.id)) });
 });
 
-app.delete('/products/:id/image', requireAuth, async (c) => {
-  const env = c.env as Env;
-  const product = await ownedProduct(c, env, c.req.param('id'));
-  if (product instanceof Response) return product;
+products.delete('/:id/image', requireAuth, productOf, async (c) => {
+  const env = c.env;
+  const product = c.get('product');
   // removing a photo frees the space it used (releaseProductPhoto clears the ledger too)
   await releaseProductPhoto(env, product as Ledger);
   await run(env, "UPDATE products SET image_url = '' WHERE id = ?", product.id);
-  await touchStore(c, env, product.store_id as string);
+  await touchStore(c, env, String(product.store_id));
   await deleteImage(env, product.image_url);
   return json(c, 200, { ok: true, ...(await meterJson(env, c.get('user').id)) });
 });
@@ -259,67 +267,51 @@ app.delete('/products/:id/image', requireAuth, async (c) => {
  * back to it. A crop is cut from that original and is never metered — which
  * is why it needs one: otherwise it would be a way around the meter.
  */
-app.post('/products/:id/image-crop', requireAuth, imageLimiter, async (c) => {
-  const env = c.env as Env;
+products.post('/:id/image-crop', requireAuth, imageLimiter, productOf, async (c) => {
+  const env = c.env;
   const cfg = c.get('config');
-  const product = await ownedProduct(c, env, c.req.param('id'));
-  if (product instanceof Response) return product;
+  const product = c.get('product');
   if (!product.image_url) return badRequest(c, 'Add the product photo first — the crop is cut from it');
   const image = await readImage(c, cfg);
-  if (image instanceof Response) return image;
   const stored = await storeImage(c, env, image.buf, image.ext);
   if (stored instanceof Response) return stored;
   await run(env, 'UPDATE products SET image_crop_url = ? WHERE id = ?', stored.url, product.id);
-  await touchStore(c, env, product.store_id as string);
+  await touchStore(c, env, String(product.store_id));
   await deleteImage(env, product.image_crop_url); // the replaced crop, if any
   return json(c, 200, { url: stored.url, product: productJson((await first(env, PRODUCT_JOIN, product.id))!) });
 });
 
-app.delete('/products/:id/image-crop', requireAuth, async (c) => {
-  const env = c.env as Env;
-  const product = await ownedProduct(c, env, c.req.param('id'));
-  if (product instanceof Response) return product;
+products.delete('/:id/image-crop', requireAuth, productOf, async (c) => {
+  const env = c.env;
+  const product = c.get('product');
   await run(env, "UPDATE products SET image_crop_url = '' WHERE id = ?", product.id);
-  await touchStore(c, env, product.store_id as string);
+  await touchStore(c, env, String(product.store_id));
   await deleteImage(env, product.image_crop_url);
   return json(c, 200, { ok: true });
 });
 
-app.patch('/products/:id', requireAuth, async (c) => {
-  const env = c.env as Env;
-  const product = await ownedProduct(c, env, c.req.param('id'));
-  if (product instanceof Response) return product;
-  const body = await c.req.json().catch(() => ({}));
-  const updates: Record<string, unknown> = {};
-  if (body?.name !== undefined) {
-    const name = str(body.name, { max: 200, allowEmpty: false });
-    if (!name) return badRequest(c, 'Product name is required');
-    updates.name = name;
-  }
-  for (const field of ['brand', 'sku', 'barcode', 'description', 'image_url']) {
-    if (body?.[field] !== undefined) updates[field] = str(body[field], { max: 1000 });
-  }
-  if (body?.price !== undefined) {
-    if (body.price === null || body.price === '') {
-      updates.price = null;
-    } else {
-      const price = num(body.price);
-      if (price === undefined || price < 0) return badRequest(c, 'Invalid price');
-      updates.price = price;
-    }
-  }
+products.patch('/:id', requireAuth, productOf, async (c) => {
+  const env = c.env;
+  const product = c.get('product');
+  const body = await jsonBody(c);
+  const fields = readFields(PRODUCT_FIELDS, body);
+  if ('name' in fields && !fields.name) return badRequest(c, 'Product name is required');
+  const invalid = invalidField(fields);
+  if (invalid === 'price') return badRequest(c, 'Invalid price');
+  if (invalid) return badRequest(c, `Invalid value for ${invalid}`);
+  const updates: Record<string, unknown> = { ...fields };
   if (body?.category_id !== undefined) {
     if (!body.category_id) {
       updates.category_id = null;
     } else {
       const cat = await ownedCategory(c, env, body.category_id);
-      if (cat instanceof Response) return cat;
       updates.category_id = cat.id;
     }
   }
   // A photo set by URL (typed or pasted) is not an upload, so the old photo's
   // metered bytes go back and the new one is not on the ledger.
-  if (updates.image_url !== undefined && updates.image_url !== product.image_url) {
+  const photoReplaced = updates.image_url !== undefined && updates.image_url !== product.image_url;
+  if (photoReplaced) {
     await releaseProductPhoto(env, product as Ledger);
   }
   const keys = Object.keys(updates);
@@ -332,21 +324,20 @@ app.patch('/products/:id', requireAuth, async (c) => {
     );
     // Write first, THEN purge: purging before the write lets a concurrent
     // cache miss re-serve the stale payload for the full TTL.
-    await touchStore(c, env, product.store_id as string);
-    if (updates.image_url !== undefined && updates.image_url !== product.image_url) {
+    await touchStore(c, env, String(product.store_id));
+    if (photoReplaced) {
       await deleteImage(env, product.image_url); // orphaned R2 object otherwise
     }
   }
   return json(c, 200, { product: productJson((await first(env, PRODUCT_JOIN, product.id))!) });
 });
 
-app.delete('/products/:id', requireAuth, async (c) => {
-  const env = c.env as Env;
-  const product = await ownedProduct(c, env, c.req.param('id'));
-  if (product instanceof Response) return product;
+products.delete('/:id', requireAuth, productOf, async (c) => {
+  const env = c.env;
+  const product = c.get('product');
   await releaseProductPhoto(env, product as Ledger); // its photo's bytes go back
   await run(env, 'DELETE FROM products WHERE id = ?', product.id);
-  await touchStore(c, env, product.store_id as string);
+  await touchStore(c, env, String(product.store_id));
   return json(c, 200, { ok: true });
 });
 
@@ -387,14 +378,12 @@ export function pinMetaJson(fields: {
   });
 }
 
-app.post('/products/:id/locations', requireAuth, async (c) => {
-  const env = c.env as Env;
-  const product = await ownedProduct(c, env, c.req.param('id'));
-  if (product instanceof Response) return product;
-  const body = await c.req.json().catch(() => ({}));
-  const floor = body?.floor_id ? await ownedFloor(c, env, body.floor_id, catalogCap) : null;
-  if (floor instanceof Response) return floor;
-  if (!floor) return badRequest(c, 'floor_id is required');
+products.post('/:id/locations', requireAuth, productOf, async (c) => {
+  const env = c.env;
+  const product = c.get('product');
+  const body = await jsonBody(c);
+  if (!body?.floor_id) return badRequest(c, 'floor_id is required');
+  const floor = await ownedFloor(c, env, body.floor_id, catalogCap);
   const x = num(body?.x);
   const y = num(body?.y);
   if (x === undefined || y === undefined) return badRequest(c, 'x and y are required');
@@ -444,17 +433,11 @@ app.post('/products/:id/locations', requireAuth, async (c) => {
   return json(c, 201, { location: locationJson((await first(env, 'SELECT * FROM product_locations WHERE id = ?', id))!) });
 });
 
+app.route('/products', products);
+
 app.delete('/locations/:id', requireAuth, async (c) => {
-  const env = c.env as Env;
-  const row = await first(
-    env,
-    `SELECT l.*, s.owner_id FROM product_locations l
-     JOIN products p ON p.id = l.product_id
-     JOIN stores s ON s.id = p.store_id WHERE l.id = ?`,
-    String(c.req.param('id'))
-  );
-  const role = row ? await roleForStore(env, c.get('user').id, String(row.store_id)) : null;
-  if (!row || !role || !roleAtLeast(role, 'stock')) return notFound(c, 'Location not found');
+  const env = c.env;
+  const row = await ownedLocation(c, env, c.req.param('id'));
   await run(env, 'DELETE FROM product_locations WHERE id = ?', row.id);
   return json(c, 200, { ok: true });
 });

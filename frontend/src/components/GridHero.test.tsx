@@ -102,7 +102,7 @@ describe('grid wordmark', () => {
 
   it('routes to a fresh random spot on each loop pass', () => {
     // manual rAF pump — the loop is clock-driven, so feed frames by hand
-    let pending = new Map<number, (now: number) => void>();
+    const pending = new Map<number, (now: number) => void>();
     let nextId = 1;
     let now = 0;
     vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: false }));

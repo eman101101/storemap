@@ -42,14 +42,11 @@ with **Hanko** (passkeys, email passcodes, or social sign-in).
   appear only while searching, and the selected item's marker stays afterwards.
 - **Item markers on the fixture** — a product's dot sits on the shelf face it is
   stocked against: on the shelf outline in 2D, on the shelf wall in 3D.
-- **3D fly-through on demand** — selecting a product draws the walking route
+- **3D routes on demand** — selecting a product draws the walking route
   (A* on a 0.25 m nav grid built from the floor's shelves and walls, with a 0.3 m
   shopper clearance, kept exactly on every segment — the route ends in the aisle
-  in front of the shelf, never on it) straight away and resets the camera to the store's original
-  angle; one tap on the **✈ Fly the route** button in the top bar sends the camera
-  on an overhead drone flight down the path to the item, holding one constant
-  angle from takeoff to arrival. Skip button included; touching the map takes
-  manual control anytime. Toggling 2D↔3D keeps your 3D angle.
+  in front of the shelf, never on it) straight away, and the aisle names stand
+  upright between the shelves in 3D. Toggling 2D↔3D keeps your 3D angle.
 - **Route overlay everywhere** — the orange route + distance/walk-time badge
   stays on screen in both 3D and the classic 2D SVG view.
 - **Two 3D engines, one picture** — the shopper's 3D map is drawn either with
@@ -208,14 +205,19 @@ Three suites guard the mapping functionality so it won't break:
 ```bash
 cd worker
 npm run typecheck     # tsc --noEmit
-npm test              # 134 tests in 14 files
+npm run lint          # ESLint (flat config)
+npm test              # 193 tests in 19 files
 ```
 
-115 unit tests in 13 files run over a SQLite-backed D1 double
+173 unit tests in 18 files run over a SQLite-backed D1 double
 (`worker/test/helpers/d1.ts`), so the real SQL runs: crypto and sessions,
 Hanko and Access token verification, element validation, CSV, the photo meter,
-the Photo plan against a stand-in for Stripe, Shopify, the example specs. The
-other 19 (`worker/test/integration/worker.test.ts`) run the **real Worker
+the Photo plan against a stand-in for Stripe, Shopify, the example specs — and
+the routes themselves, called in process through the real Hono app
+(`worker/test/helpers/api.ts`): who may do what, what each field accepts,
+deleting and duplicating a store, the public search and its limit, the
+transfer bundle. The
+other 20 (`worker/test/integration/worker.test.ts`) run the **real Worker
 runtime** through Wrangler's test harness (`worker/test/harness.ts`) — a local
 D1, a local R2, the built SPA and real HTTP — so they need the SPA built first
 (`npm --prefix frontend run build`).
@@ -224,14 +226,20 @@ D1, a local R2, the built SPA and real HTTP — so they need the SPA built first
 
 ```bash
 cd frontend
-npm test               # 403 tests in 30 files: coordinate transforms, hit-testing, resize/translate,
+npm run lint           # ESLint (flat config); react-hooks/exhaustive-deps is an error
+npm test               # 484 tests in 37 files: coordinate transforms, hit-testing, resize/translate,
                        # shelf planogram computation, element parse/serialise,
                        # ShelfDetail component (bays, levels, facings, interactions),
                        # wayfinding (nav grid, A* around shelves, unreachable goals,
                        # routes ending in the aisle at the full clearance, trips),
                        # 3D projection, box/route mesh building, the shared overlay,
-                       # the WebGL camera, the Account menu, the Photo plan dialog
+                       # the WebGL camera, the Account menu, the Photo plan dialog,
+                       # the editor hooks (pins, autosave, side panel, product
+                       # placement, planogram edits), the editor tour, types
 ```
+
+`tsc` runs with `noUnusedLocals` and `noUnusedParameters`, so `npm run build`
+also fails on a value that is declared and never used.
 
 The mapping core is covered on both sides: element validation
 (`worker/test/unit.test.ts`) rejects malformed geometry server-side, while
@@ -341,14 +349,24 @@ worker/            the only engine — a Cloudflare Worker (Hono + D1 + R2)
   src/session.ts   one row per sign-in  ·  src/transfer.ts  store export/import
   src/migrate.ts   migrations + first-boot bootstrap  ·  src/seed.ts  the example stores
   demo-products/   the example maps' photo files (loaded into the `media` table)
-  test/            115 unit tests + 19 integration tests over the real runtime
+  test/            173 unit tests + 20 integration tests over the real runtime
   scripts/         demo-specs.mjs — the three example stores as specs
                    load-demo-catalog.mjs / load-demo-photos.mjs — load them
 frontend/           React + TypeScript + Vite SPA
+  src/App.tsx       routes, each page lazy-loaded behind an ErrorBoundary
+  src/contexts.ts   the shared React contexts  ·  src/types.ts  rows, elements, meta
   src/components/   MapCanvas (SVG engine), Map3D (both 3D engines),
-                    EditorPage, ViewerPage, Dashboard…
+                    EditorPage (the editor's route: layout, tools, wiring),
+                    ViewerPage, Dashboard…
+  src/components/editor/
+                    the editor's panels (element, floor, history, pins,
+                    products, store) and its hooks (pins, autosave, side panel,
+                    product placement, planogram edits, tour steps)
   src/lib/          geometry (2D transforms) · navgrid (A* wayfinding)
-                    render3d (classic 3D painter) · threeScene (three.js, on demand)
+                    render3d — the classic 3D engine, one module per concern
+                    (camera3d, sceneBuild, bsp, classicRenderer, overlay, labels,
+                    faces, pickFixture) behind a short barrel
+                    threeScene (three.js, on demand)
                     prefs (the per-device 2D/3D and renderer choice)
 e2e/                Playwright journeys against the real Worker
 docs/PLAN.md        the original design plan (a historical document)

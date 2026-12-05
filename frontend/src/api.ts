@@ -12,6 +12,9 @@ export class ApiError extends Error {
   }
 }
 
+/** What a failed route answers: `{ error: the message }`. */
+type ErrorBody = { error?: string };
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const isFile = init?.body instanceof File;
   const res = await fetch(path, {
@@ -22,14 +25,16 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       ...(init?.headers ?? {}),
     },
   });
-  let body: any = null;
+  // the route's answer as JSON — read as an error body below, or handed to
+  // the caller as the type it asked for
+  let body: unknown = null;
   try {
     body = await res.json();
   } catch {
     /* non-JSON response */
   }
   if (!res.ok) {
-    throw new ApiError(res.status, body?.error || `Request failed (${res.status})`);
+    throw new ApiError(res.status, (body as ErrorBody | null)?.error || `Request failed (${res.status})`);
   }
   return body as T;
 }
@@ -198,8 +203,6 @@ export const api = {
       method: 'POST',
       body: json(body),
     }),
-  updateCategory: (id: string, body: Partial<Category>) =>
-    request<{ category: Category }>(`/api/categories/${id}`, { method: 'PATCH', body: json(body) }),
   deleteCategory: (id: string) =>
     request<{ ok: true }>(`/api/categories/${id}`, { method: 'DELETE' }),
 

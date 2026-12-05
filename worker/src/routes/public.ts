@@ -1,5 +1,6 @@
 /** Public shopper routes. */
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
+import { HTTPException } from 'hono/http-exception';
 import type { AppEnv, Env } from '../config';
 import { all, first, run } from '../db';
 import { json, badRequest, rateLimit } from '../http';
@@ -49,7 +50,7 @@ const DIST_KM = `(2 * ${R_KM} * asin(min(1.0, sqrt(
    + cos(radians(?)) * cos(radians(s.lat)) * pow(sin(radians(s.lng - ?) / 2), 2)))))`;
 
 app.get('/stores', async (c) => {
-  const env = c.env as Env;
+  const env = c.env;
   const q = String(c.req.query('q') || '').trim().slice(0, 100);
   const lat = Number(c.req.query('lat'));
   const lng = Number(c.req.query('lng'));
@@ -88,7 +89,7 @@ app.get('/stores', async (c) => {
 async function publicStorePayload(env: Env, slug: string) {
   const store = await first(env, 'SELECT * FROM stores WHERE slug = ? AND is_public = 1', slug);
   if (!store) return null;
-  const { owner_id, is_public, ...pub } = store;
+  const { owner_id: _owner_id, is_public: _is_public, ...pub } = store;
   const floors = await all(
     env,
     'SELECT id, name, level, width_m, height_m, background_url FROM floors WHERE store_id = ? ORDER BY level ASC',
@@ -133,7 +134,7 @@ async function publicStorePayload(env: Env, slug: string) {
 }
 
 app.get('/stores/:slug', async (c) => {
-  const env = c.env as Env;
+  const env = c.env;
   const slug = String(c.req.param('slug')).slice(0, 120);
   // Edge-cached (5 min, purged on edit — see src/cache.ts): repeat shopper
   // loads never touch D1. The view counter below therefore counts origin
@@ -169,8 +170,11 @@ const SEARCH_SELECT = `SELECT p.id, p.name, p.brand, p.sku, p.price, p.image_url
  LEFT JOIN map_elements e ON e.id = json_extract(l.meta, '$.shelfId')
  LEFT JOIN floors f ON f.id = l.floor_id`;
 
-app.get('/stores/:slug/search', async (c) => {
-  const env = c.env as Env;
+// A shopper on a loaded catalogue searches on every keystroke (the viewer
+// asks the server each time): 120 a minute from one address, like the beacon.
+const searchLimiter = rateLimit({ windowMs: 60_000, max: 120 });
+app.get('/stores/:slug/search', searchLimiter, async (c) => {
+  const env = c.env;
   const slug = String(c.req.param('slug')).slice(0, 120);
   const q = String(c.req.query('q') || '').trim().slice(0, 100);
   const store = await first(env, 'SELECT id FROM stores WHERE slug = ? AND is_public = 1', slug);
@@ -207,7 +211,9 @@ app.get('/stores/:slug/search', async (c) => {
       store.id, like, like, like, like, `%${q}%`
     );
   }
-  await recordSearch(env, String(store.id), { q, hits: results.length });
+  // The record is analytics, not the answer: a search whose row cannot be
+  // written is still a search.
+  await recordSearch(env, String(store.id), { q, hits: results.length }).catch(() => {});
   return json(c, 200, { results });
 });
 
@@ -216,10 +222,9 @@ app.get('/stores/:slug/search', async (c) => {
 // queries; the viewer reports each settled search and result click here.
 const beaconLimiter = rateLimit({ windowMs: 60_000, max: 120 });
 app.post('/stores/:slug/search/events', beaconLimiter, async (c) => {
-  const env = c.env as Env;
+  const env = c.env;
   const slug = String(c.req.param('slug')).slice(0, 120);
-  const store = await publicStore(c, env, slug);
-  if (store instanceof Response) return store;
+  const store = await publicStore(c, slug);
   const b = await c.req.json().catch(() => null);
   if (!b || typeof b !== 'object') return badRequest(c, 'JSON body required');
   const clicked = typeof b.clicked === 'string' ? b.clicked.slice(0, 80) : null;
@@ -228,10 +233,12 @@ app.post('/stores/:slug/search/events', beaconLimiter, async (c) => {
   return id ? c.body(null, 204) : json(c, 200, { ok: false });
 });
 
-/** The public store a request is about, or the 404 to return in its place. */
-async function publicStore(c: any, env: Env, slug: string): Promise<{ id: string } | Response> {
-  const store = await first(env, 'SELECT id FROM stores WHERE slug = ? AND is_public = 1', slug);
-  return store ? { id: String(store.id) } : json(c, 404, { error: 'Store not found' });
+/** The public store a request is about. No such store, or one that is not
+ *  published: the same 404 — a visitor learns nothing about drafts. */
+async function publicStore(c: Context<AppEnv>, slug: string): Promise<{ id: string }> {
+  const store = await first(c.env, 'SELECT id FROM stores WHERE slug = ? AND is_public = 1', slug);
+  if (!store) throw new HTTPException(404, { message: 'Store not found' });
+  return { id: String(store.id) };
 }
 
 /** A facing with its product, as the planogram window and product routes return them. */
@@ -262,13 +269,12 @@ const facingJson = (row: Record<string, unknown>) => ({
  * facings each level carries, so the caller can lay the window out to scale.
  */
 app.get('/stores/:slug/shelves/:shelfId/window', async (c) => {
-  const env = c.env as Env;
+  const env = c.env;
   const slug = String(c.req.param('slug')).slice(0, 120);
   const shelfId = String(c.req.param('shelfId')).slice(0, 80);
   const u = Math.min(1, Math.max(0, Number(c.req.query('u') ?? 0.5)) || 0);
   const each = Math.min(30, Math.max(1, Math.round(Number(c.req.query('each') ?? 8)) || 8));
-  const store = await publicStore(c, env, slug);
-  if (store instanceof Response) return store;
+  const store = await publicStore(c, slug);
   // the shelf must be this store's own
   const shelf = await first(
     env,
@@ -304,11 +310,10 @@ app.get('/stores/:slug/shelves/:shelfId/window', async (c) => {
 
 /** A product with everywhere it faces — for an item the payload did not carry. */
 app.get('/stores/:slug/products/:id', async (c) => {
-  const env = c.env as Env;
+  const env = c.env;
   const slug = String(c.req.param('slug')).slice(0, 120);
   const id = String(c.req.param('id')).slice(0, 80);
-  const store = await publicStore(c, env, slug);
-  if (store instanceof Response) return store;
+  const store = await publicStore(c, slug);
   const rows = await all(env, `${FACING_SELECT} WHERE p.store_id = ? AND p.id = ? ORDER BY l.rowid`, store.id, id);
   if (!rows.length) return json(c, 404, { error: 'Product not found' });
   return json(c, 200, { product: facingJson(rows[0]!).product, facings: rows.map(facingJson) });
@@ -322,11 +327,10 @@ export default app;
 // fileReport (daily cap, one open report per item).
 const reportLimiter = rateLimit({ windowMs: 60_000, max: 20 });
 app.post('/stores/:slug/reports', reportLimiter, async (c) => {
-  const env = c.env as Env;
+  const env = c.env;
   const user = c.get('user');
   if (!user) return json(c, 401, { error: 'Authentication required' });
-  const store = await publicStore(c, env, String(c.req.param('slug')).slice(0, 120));
-  if (store instanceof Response) return store;
+  const store = await publicStore(c, String(c.req.param('slug')).slice(0, 120));
   const body = await c.req.json().catch(() => null);
   if (!body?.productId) return badRequest(c, 'productId is required');
   const r = await fileReport(env, { id: String(store.id) }, { id: String(user.id) }, {

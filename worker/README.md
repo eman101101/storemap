@@ -158,30 +158,34 @@ stops re-checking for the rest of the day.
 # from the repo root (the wrangler.jsonc lives there)
 npm install --prefix worker && npm install --prefix frontend
 npm run build --prefix frontend                                  # the Worker serves frontend/dist
-npm run typecheck --prefix worker && npm test --prefix worker     # 134 tests — see Tests
+npm run typecheck --prefix worker && npm run lint --prefix worker && npm test --prefix worker   # 193 tests — see Tests
 cd worker && npm run dev            # = wrangler dev --config ../wrangler.jsonc
 # first request migrates + seeds: open http://localhost:8787
 ```
 
 ## Tests
 
-`npm test` in this directory runs **134 tests in 14 files** (Vitest):
+`npm test` in this directory runs **193 tests in 19 files** (Vitest):
 
-- **115 unit tests in 13 files**, over a D1 double backed by a real in-memory
+- **173 unit tests in 18 files**, over a D1 double backed by a real in-memory
   SQLite (`test/helpers/d1.ts`) — the Worker's SQL runs exactly as written.
   Crypto and sessions, Hanko and Access token verification, element
   validation, CSV, the photo meter, the Photo plan against a stand-in for
   Stripe's API, Shopify sync and webhooks, the example specs (and that they
   describe the same maps as `scripts/demo-specs.mjs`), bootstrap and example
-  rebuilds, the stored demo photos.
-- **19 integration tests** (`test/integration/worker.test.ts`) through the
+  rebuilds, the stored demo photos. The routes are tested in process through
+  the real Hono app (`test/helpers/api.ts`): who may do what, what each field
+  accepts, deleting and duplicating a store, the public search and its limit,
+  the transfer bundle.
+- **20 integration tests** (`test/integration/worker.test.ts`) through the
   **real Worker runtime**: `test/harness.ts` (`startServer()`) boots Wrangler's
   test harness with the deployed `wrangler.jsonc` — a local D1, a local R2,
   the built SPA and real HTTP — and a local stand-in for Stripe's API, selected
   by `STRIPE_API_BASE`. They need `frontend/dist` built first.
 
 The same harness drives the Playwright suite in `e2e/` (9 journeys).
-`npm run typecheck` (`tsc --noEmit`) is clean.
+`npm run typecheck` (`tsc --noEmit`) is clean, and `npm run lint` (ESLint, flat
+config) reports no errors.
 
 ## How it runs on the Worker
 

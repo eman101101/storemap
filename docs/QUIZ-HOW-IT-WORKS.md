@@ -431,7 +431,7 @@ row, and replies with its own cookie. From then on the app never talks to Hanko 
 cookie is `HttpOnly` (page scripts cannot read it), `SameSite=Lax`, and `Secure`. Option C
 is the tempting half-truth: there is a row, but the token is signed as well — and the
 signature alone is not enough, as B3 shows. *See:* `issueSessionToken` in
-`worker/src/session.ts`, and `setCookie` in `worker/src/cookies.ts`.
+`worker/src/session.ts`, where `setCookie` (from `hono/cookie`) writes it.
 
 **B3 — A.** A request counts as signed in only if `currentUser` finds a `sessions` row with
 the cookie's `sid`, for that user, and not expired. `endSession` deletes that row, so the
@@ -481,8 +481,8 @@ floor and are walkable. *See:* `buildNavGrid` in `frontend/src/lib/navgrid.ts`.
 
 **C4 — B.** Autosave replaces a floor's elements wholesale, and History keeps snapshots of
 the map — no more than one a minute, twenty kept. Restoring one asks for confirmation
-first. Undo is for the last few moves; History is for bigger mistakes. *See:* the History
-tab in `frontend/src/components/EditorPage.tsx`, and `maybeSnapshot` (with
+first. Undo is for the last few moves; History is for bigger mistakes. *See:*
+`HistoryPanel.tsx` in `frontend/src/components/editor/` (the editor's History tab), and `maybeSnapshot` (with
 `SNAP_MIN_INTERVAL_MS` and `SNAP_MAX_PER_FLOOR`) in `worker/src/routes/floors.ts`.
 
 **C5 — D.** "Try it out" runs the real editor without an account. The whole store lives in

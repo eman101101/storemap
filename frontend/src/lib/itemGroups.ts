@@ -5,7 +5,7 @@
  * shopper search flows and the tests.
  */
 import type { MapElement, ProductLocation } from '../types';
-import { groupDisplayName, locationFlags } from '../types';
+import { groupDisplayName, locationFlags, metaOf } from '../types';
 import { shelfContaining } from './departments';
 
 /** Deterministic demo price for a group item — no Math.random, so re-renders
@@ -54,10 +54,8 @@ export function buildGroupPins(locations: ProductLocation[], shelves: MapElement
     const cached = shelfCache.get(facing.id);
     if (cached !== undefined) return cached;
     let shelfId: string | null = null;
-    try {
-      const sid = JSON.parse(facing.meta || '{}').shelfId;
-      if (typeof sid === 'string' && shelfById.has(sid)) shelfId = sid;
-    } catch { /* no meta — use the pin's position */ }
+    const sid = metaOf(facing).shelfId; // unparsable or absent: the pin's position decides
+    if (typeof sid === 'string' && shelfById.has(sid)) shelfId = sid;
     if (!shelfId) shelfId = shelfContaining(facing.x, facing.y, shelves);
     shelfCache.set(facing.id, shelfId);
     return shelfId;

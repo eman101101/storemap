@@ -20,7 +20,8 @@
  * visitors who never open a 3D map never download three.js.
  */
 import * as THREE from 'three';
-import { cameraEye, DEFAULT_FOV, type Camera3D, type Face, type V3 } from './render3d';
+import { cameraEye, DEFAULT_FOV, type Camera3D, type V3 } from './camera3d';
+import { type Face } from './faces';
 
 /**
  * Near plane of the WebGL camera (m). The classic engine clips at 0.25 m; a

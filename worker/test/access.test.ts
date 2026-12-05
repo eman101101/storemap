@@ -1,16 +1,19 @@
-import { describe, it, expect } from 'vitest';
-import { decodeJwt, verifyEs256WithKeys, signHs256, verifyHs256, signEs256 } from '../src/crypto';
-import { toB64Url, fromB64Url, utf8 } from '../src/util';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { decodeJwt, verifyEs256WithKeys, signHs256, verifyHs256 } from '../src/crypto';
+import { toB64Url, utf8 } from '../src/util';
 
-/** Craft a minimal ES256 JWKS + signed token, the way Cloudflare Access does. */
-async function makeAccessFixture(claims: Record<string, unknown>, kid = 'test-key') {
+/**
+ * Craft a minimal ES256 JWKS + signed token, the way Cloudflare Access does.
+ * The token's header names `kid` unless `headerKid` is null.
+ */
+async function makeAccessFixture(claims: Record<string, unknown>, kid = 'test-key', headerKid: string | null = kid) {
   const pair = (await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, [
     'sign',
     'verify',
   ])) as CryptoKeyPair;
   const jwk = (await crypto.subtle.exportKey('jwk', pair.publicKey)) as JsonWebKey;
   const jwks = [{ ...jwk, kid, alg: 'ES256', use: 'sig' }];
-  const header = toB64Url(utf8(JSON.stringify({ alg: 'ES256', typ: 'JWT', kid })));
+  const header = toB64Url(utf8(JSON.stringify({ alg: 'ES256', typ: 'JWT', ...(headerKid === null ? {} : { kid: headerKid }) })));
   const body = toB64Url(utf8(JSON.stringify(claims)));
   const signingInput = `${header}.${body}`;
   const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, pair.privateKey, utf8(signingInput));
@@ -77,44 +80,76 @@ describe('HS256 sessions', () => {
   });
 });
 
-describe('ES256 signing (Apple client_secret)', () => {
-  it('produces a decodable ES256 token', async () => {
-    const pair = (await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, [
-      'sign',
-      'verify',
-    ])) as CryptoKeyPair;
-    const pkcs8 = (await crypto.subtle.exportKey('pkcs8', pair.privateKey)) as ArrayBuffer;
-    const b64 = btoa(String.fromCharCode(...new Uint8Array(pkcs8)));
-    const pem = `-----BEGIN PRIVATE KEY-----\n${b64}\n-----END PRIVATE KEY-----`;
-    const token = await signEs256({ iss: 'team', exp: 1 }, pem, 'kid');
-    const { header, payload } = decodeJwt(token);
-    expect(header.alg).toBe('ES256');
-    expect(payload.iss).toBe('team');
+/* ---- key rotation. The JWKS cache lives an hour; a token signed with a key
+ * newer than the cache must still get in. `fetch` is the network: a stub
+ * stands in for the team's certs endpoint. ---- */
+
+const CERTS = 'https://myteam.cloudflareaccess.com/cdn-cgi/access/certs';
+const access = { jwksUrl: CERTS, issuer: 'https://myteam.cloudflareaccess.com', audience: 'my-aud-tag.access' };
+
+/** The team's certs endpoint, publishing whatever `published` holds; counts its fetches. */
+function certsEndpoint(published: { keys: JsonWebKey[] }) {
+  const fetchMock = vi.fn(async () => new Response(JSON.stringify({ keys: published.keys }), { status: 200 }));
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+// The JWKS cache lives in the crypto module's closure: a fresh module per test is a fresh isolate.
+async function freshCrypto() {
+  vi.resetModules();
+  return import('../src/crypto');
+}
+
+describe('Cloudflare Access after a key rotation', () => {
+  it('verifies a token signed with a key the cache has not seen: the certs are fetched again, past the cache', async () => {
+    const old = await makeAccessFixture(baseClaims, 'key-2025');
+    const current = await makeAccessFixture(baseClaims, 'key-2026');
+    const published = { keys: old.jwks };
+    const fetchMock = certsEndpoint(published);
+    const { verifyEs256 } = await freshCrypto();
+    expect((await verifyEs256(old.token, access)).email).toBe('Owner@Example.com');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    published.keys = [current.jwks[0], ...old.jwks]; // the team rotated
+    expect((await verifyEs256(current.token, access)).email).toBe('Owner@Example.com');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    // the fresh set is what the cache holds now: the next sign-in asks nothing
+    await verifyEs256(current.token, access);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  // SEC1 fixture ("BEGIN EC PRIVATE KEY", openssl ecparam -genkey -name prime256v1).
-  // The public point is embedded in the SEC1 DER (last 65 bytes: 04||X||Y) —
-  // reconstructed as a JWK so the wrap is verified cryptographically, pure
-  // WebCrypto (the worker runtime has no node:crypto).
-  it('signs with a SEC1 PEM — the PKCS#8 wrap matches the key (no RangeError)', async () => {
-    const sec1Pem = `-----BEGIN EC PRIVATE KEY-----
-MHcCAQEEII/vzV4tjZU8iJVt60fTMLU8gGfAIhZgx4KUpjUMJ7hKoAoGCCqGSM49
-AwEHoUQDQgAEXY+kNnyzYub5J17r0O19MRNzUUNQt8ZZcjVLRPWfJCsPHPcmcrjO
-CRTyUabuRCTD4V8OF9pv2omOutXDDsDeqw==
------END EC PRIVATE KEY-----`;
-    const der = fromB64Url(sec1Pem.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/'));
-    const point = der.slice(der.length - 65); // 0x04 || X || Y
-    const jwk = {
-      kty: 'EC',
-      crv: 'P-256',
-      x: toB64Url(point.slice(1, 33)),
-      y: toB64Url(point.slice(33)),
-      kid: 'kid',
-      alg: 'ES256',
-      use: 'sig',
-    };
-    const token = await signEs256({ iss: 'team', exp: Math.floor(Date.now() / 1000) + 60 }, sec1Pem, 'kid');
-    const claims = await verifyEs256WithKeys(token, [jwk], {});
-    expect(claims.iss).toBe('team');
+  it("refuses a kid even the fresh set does not know — against the set's first key too", async () => {
+    // signed by the published key, but the header names one that was retired
+    const published = await makeAccessFixture(baseClaims, 'key-2025');
+    const { token: namesRetiredKey } = await makeAccessFixture(baseClaims, 'key-2025', 'key-retired');
+    const fetchMock = certsEndpoint({ keys: published.jwks });
+    const { verifyEs256 } = await freshCrypto();
+    // this used to pass: the unknown kid fell back to keys[0] — the very key that signed it
+    await expect(verifyEs256(namesRetiredKey, access)).rejects.toThrow('no matching JWKS key');
+    expect(fetchMock).toHaveBeenCalledTimes(2); // asked once more, past the cache
+    // …and a kid nobody has does not get the endpoint asked on every request
+    await expect(verifyEs256(namesRetiredKey, access)).rejects.toThrow('no matching JWKS key');
+    await expect(verifyEs256(namesRetiredKey, access)).rejects.toThrow('no matching JWKS key');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the first-key fallback for a header that carries no kid at all', async () => {
+    const { jwks, token } = await makeAccessFixture(baseClaims, 'test-key', null);
+    certsEndpoint({ keys: jwks });
+    const { verifyEs256 } = await freshCrypto();
+    expect(decodeJwt(token).header).toEqual({ alg: 'ES256', typ: 'JWT' });
+    expect((await verifyEs256(token, access)).email).toBe('Owner@Example.com');
+  });
+
+  it('the verifier given a key list makes the same distinction', async () => {
+    const named = await makeAccessFixture(baseClaims, 'test-key', 'gone'); // signed by a key it does not name
+    await expect(verifyEs256WithKeys(named.token, named.jwks, {})).rejects.toThrow('no matching JWKS key');
+    // the very same signature, under a header that names its key, verifies
+    const honest = await makeAccessFixture(baseClaims, 'test-key');
+    expect((await verifyEs256WithKeys(honest.token, honest.jwks, {})).email).toBe('Owner@Example.com');
+    const unnamed = await makeAccessFixture(baseClaims, 'test-key', null);
+    expect((await verifyEs256WithKeys(unnamed.token, unnamed.jwks, {})).email).toBe('Owner@Example.com');
   });
 });

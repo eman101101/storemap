@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { logoutHanko } from '../lib/hankoSession';
-import { useAuth, useLoginModal } from '../App';
+import { useAuth, useLoginModal } from '../contexts';
 import { useTheme } from '../theme';
 import { FaqModal, SettingsModal } from './Help';
 import PricingModal, { photoSize } from './PricingModal';
@@ -81,7 +81,7 @@ export default function AccountMenu() {
         ) : (
           <span className="account-glyph" aria-hidden>{ACCOUNT_ICON}</span>
         )}
-        <span>Account</span>
+        <span className="account-label">Account</span>
         <span className={`account-caret${open ? ' open' : ''}`} aria-hidden>▾</span>
       </button>
       {open && (

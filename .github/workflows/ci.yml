@@ -14,6 +14,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 24, cache: npm, cache-dependency-path: frontend/package-lock.json }
       - run: npm ci
+      - run: npm run lint
       - run: npm test
       - run: npm run build
 
@@ -36,6 +37,7 @@ jobs:
         working-directory: frontend
         run: npm ci && npm run build
       - run: npm ci
+      - run: npm run lint
       - run: npm run typecheck
       - run: npm test
       - run: npm audit --audit-level=high --omit=dev || true
@@ -56,6 +58,11 @@ jobs:
       - name: Install Playwright
         working-directory: e2e
         run: npm ci && npx playwright install --with-deps chromium
+      # the suite's pretest builds the SPA (tsc + vite), which needs the
+      # frontend's own dependencies installed in this job
+      - name: Install frontend deps (the suite builds the SPA first)
+        working-directory: frontend
+        run: npm ci
       - name: Install Worker deps (the suite boots the real Worker)
         working-directory: worker
         run: npm ci

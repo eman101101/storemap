@@ -1,9 +1,20 @@
 /** HTTP helpers (Hono-flavoured). */
 import type { Context } from 'hono';
+import { HTTPException } from 'hono/http-exception';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 
 export function json(c: Context, status: number, body: unknown): Response {
-  return c.json(body as any, status as ContentfulStatusCode);
+  return c.newResponse(JSON.stringify(body), status as ContentfulStatusCode, { 'Content-Type': 'application/json' });
+}
+
+/**
+ * The JSON body of a request as a plain object — {} when it sent none, sent
+ * something that is not JSON, or sent JSON that is not an object (a number,
+ * a string, a list). Reading a field of such a body is simply undefined.
+ */
+export async function jsonBody(c: Context): Promise<Record<string, unknown>> {
+  const body: unknown = await c.req.json().catch(() => null);
+  return body !== null && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
 }
 
 export function badRequest(c: Context, message: string): Response {
@@ -12,6 +23,28 @@ export function badRequest(c: Context, message: string): Response {
 
 export function notFound(c: Context, message = 'Not found'): Response {
   return json(c, 404, { error: message });
+}
+
+/** The standard reason phrase, for an HTTPException that carries no message of its own. */
+const REASON: Partial<Record<ContentfulStatusCode, string>> = {
+  400: 'Bad Request',
+  401: 'Unauthorized',
+  403: 'Forbidden',
+  404: 'Not Found',
+  429: 'Too Many Requests',
+  500: 'Internal Server Error',
+};
+
+/**
+ * The app's onError: an error that escapes a handler answers in JSON, as the
+ * deliberate errors do. An HTTPException (the guards throw these) carries its
+ * own status; anything else is a fault — 500, and a line in the log, since the
+ * caller must not be shown what broke.
+ */
+export function handleError(err: Error, c: Context): Response {
+  if (err instanceof HTTPException) return json(c, err.status, { error: err.message || REASON[err.status] || `HTTP ${err.status}` });
+  console.error(`Unhandled error (${c.req.method} ${c.req.path}):`, err);
+  return json(c, 500, { error: 'Internal Server Error' });
 }
 
 export function slugify(text: unknown): string {

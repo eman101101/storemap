@@ -5,7 +5,7 @@
  * shoppers see changes within seconds while D1 only sees cache misses.
  */
 import type { Context } from 'hono';
-import type { Env } from './config';
+import type { AppEnv, Env } from './config';
 import { first } from './db';
 
 const TTL_SECONDS = 300;
@@ -14,7 +14,7 @@ const TTL_SECONDS = 300;
  * Serve `path` (e.g. /api/public/stores/<slug>) through the edge cache.
  * `build` runs only on a miss. HIT/MISS is surfaced in X-Cache.
  */
-export async function cachedJson(c: Context, path: string, build: () => Promise<Response>): Promise<Response> {
+export async function cachedJson<E extends AppEnv>(c: Context<E>, path: string, build: () => Promise<Response>): Promise<Response> {
   const cache = caches.default;
   const key = new Request(new URL(path, new URL(c.req.url).origin).toString());
   const hit = await cache.match(key);
@@ -41,7 +41,7 @@ export async function cachedJson(c: Context, path: string, build: () => Promise<
  * request origin (they differ until PUBLIC_BASE_URL is set to a custom
  * domain) — cache.delete matches exact URLs.
  */
-export async function purgeStoreCache(c: Context, env: Env, storeId: unknown): Promise<void> {
+export async function purgeStoreCache<E extends AppEnv>(c: Context<E>, env: Env, storeId: unknown): Promise<void> {
   try {
     const store = await first(env, 'SELECT slug FROM stores WHERE id = ?', String(storeId));
     if (!store) return;
@@ -52,12 +52,12 @@ export async function purgeStoreCache(c: Context, env: Env, storeId: unknown): P
 }
 
 /** Purge by slug — usable after the store row itself is deleted. */
-export async function purgeStoreSlug(c: Context, slug: string): Promise<void> {
+export async function purgeStoreSlug<E extends AppEnv>(c: Context<E>, slug: string): Promise<void> {
   try {
     const path = `/api/public/stores/${slug}`;
     const origins = new Set<string>([new URL(c.req.url).origin]);
-    const cfg = c.get('config');
-    if (cfg?.publicBaseUrl) origins.add(new URL(cfg.publicBaseUrl).origin);
+    const { publicBaseUrl } = c.get('config');
+    if (publicBaseUrl) origins.add(new URL(publicBaseUrl).origin);
     await Promise.all([...origins].map((o) => caches.default.delete(new Request(`${o}${path}`))));
   } catch {
     /* best-effort */

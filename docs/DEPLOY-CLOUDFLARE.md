@@ -93,8 +93,8 @@ node worker/scripts/load-demo-catalog.mjs --remote      # needs `wrangler login`
   `CATALOG_VERSION` in `demo-catalog.mjs`, deploy, run the loader. A changed
   floor plan makes the Worker rebuild that store on its next start — load the
   catalogue after that first hit. The layout version is each example's own
-  (`layoutVersion` in its spec, in `worker/src/seed.ts` and
-  `worker/scripts/demo-specs.mjs`): bump the one whose plan changed and the
+  (`layoutVersion` in its spec, in `worker/scripts/demo-specs.mjs` — the one
+  source, which the seeder imports): bump the one whose plan changed and the
   other two keep their catalogues.
 - Team roles are `owner / manager (Editor) / layout / stock / viewer`: Layout
   draws the map but cannot touch the catalogue, Stock is the reverse, Viewer

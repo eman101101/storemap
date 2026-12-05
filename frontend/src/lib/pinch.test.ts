@@ -2,7 +2,7 @@
  *  way round as the wheel and the zoom buttons. (It used to scale the distance
  *  by the finger spread, so spreading fingers pulled the camera back.) */
 import { describe, it, expect } from 'vitest';
-import { pinchCameraDistance, DIST_MIN, DIST_MAX } from './render3d';
+import { pinchCameraDistance, DIST_MIN, DIST_MAX } from './camera3d';
 
 describe('pinchCameraDistance', () => {
   it('fingers apart bring the camera closer, together move it away', () => {

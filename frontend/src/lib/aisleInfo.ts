@@ -4,35 +4,21 @@
  * products pinned within arm's reach. Pure functions, trivially testable.
  */
 import type { MapElement, RectGeom } from '../types';
-import { distToPolyline, polyMidpoint, polyPoints, type WorldPt } from './geometry';
+import { distToPolyline, polyPoints, type WorldPt } from './geometry';
 import { worldToShelfLocal } from './shelfLayout';
 import { placeGlyph } from './placeSymbols';
-
-/** Aisle marker position: the arc-length midpoint of its path. */
-export function aisleMidpoint(aisle: MapElement): WorldPt | null {
-  if (aisle.shape !== 'polyline') return null;
-  return polyMidpoint(polyPoints(aisle));
-}
+import { metaOf } from '../types';
 
 /** The icon an aisle shows: the editor's own choice (meta.icon) first, then a
  *  glyph its label matches ("Dairy" → 🥛), else null — the plain ≡ disc. One
  *  rule for the 2D label, the 3D disc, the hover card and the search rows. */
 export function aisleIcon(aisle: MapElement): string | null {
-  try {
-    const icon = JSON.parse(aisle.meta || '{}').icon;
-    if (typeof icon === 'string' && icon.trim()) return icon.trim();
-  } catch { /* no meta */ }
+  const icon = metaOf(aisle).icon;
+  if (typeof icon === 'string' && icon.trim()) return icon.trim();
   return placeGlyph('aisle', aisle.label);
 }
 
-/** The icon an aisle shows: the editor's own choice (meta.icon) first, then a
- *  glyph its label matches ("Dairy" → 🥛), else null — the plain ≡ disc. One
- *  rule for the 2D label, the 3D disc, the hover card and the search rows. */
-
-/** The icon an aisle shows: the editor's own choice (meta.icon) first, then a
- *  glyph its label matches ("Dairy" → 🥛), else null — the plain ≡ disc. One
- *  rule for the 2D label, the 3D disc, the hover card and the search rows. */
-
+/** What the aisle tools need to know about a pin: where it stands, and what it is. */
 export interface AislePin {
   location: { x: number; y: number };
   product: { name: string; category_name?: string | null; category_color?: string | null };
@@ -61,7 +47,7 @@ export function aisleContents(aisle: MapElement, pins: AislePin[], reach = AISLE
     return collectContents(pins, (pin) => distToPolyline({ x: pin.location.x, y: pin.location.y }, pts) <= reach);
   }
   if (aisle.shape === 'rect') {
-    const r = aisle.geom as RectGeom;
+    const r = aisle.geom;
     return collectContents(pins, (pin) => distToRect({ x: pin.location.x, y: pin.location.y }, r) <= reach);
   }
   return { categories: [], count: 0, examples: [] };
@@ -89,7 +75,7 @@ export function shelfContents(
   side?: 'front' | 'back'
 ): AisleContents {
   if (shelf.shape !== 'rect') return { categories: [], count: 0, examples: [] };
-  const r = shelf.geom as RectGeom;
+  const r = shelf.geom;
   return collectContents(pins, (pin) => {
     const local = worldToShelfLocal(r, pin.location);
     const inside = local.x >= -tol && local.x <= r.w + tol && local.y >= -tol && local.y <= r.h + tol;
@@ -120,46 +106,4 @@ function collectContents(pins: AislePin[], include: (pin: AislePin) => boolean):
     count,
     examples,
   };
-}
-
-export interface DirectoryRow {
-  label: string;
-  /** shelf element ids carrying this label, in draw order */
-  shelfIds: string[];
-  /** categories across the whole labelled aisle, biggest first */
-  categories: { name: string; color: string; count: number }[];
-  count: number;
-}
-
-/**
- * The pre-search "What's where" directory: rect shelves grouped by label
- * ("Aisle 1", "North wall", …) with the categories pinned on them. Unlabelled
- * shelves are skipped — they have nothing a shopper can navigate by.
- */
-export function shelfDirectory(shelves: MapElement[], pins: AislePin[]): DirectoryRow[] {
-  const byLabel = new Map<string, { ids: string[]; pins: Set<AislePin> }>();
-  for (const shelf of shelves) {
-    if (shelf.type !== 'shelf' || shelf.shape !== 'rect') continue;
-    const label = shelf.label?.trim();
-    if (!label) continue;
-    const r = shelf.geom as RectGeom;
-    const entry = byLabel.get(label) ?? { ids: [], pins: new Set<AislePin>() };
-    entry.ids.push(shelf.id);
-    for (const pin of pins) {
-      const local = worldToShelfLocal(r, pin.location);
-      if (
-        local.x >= -SHELF_TOL_M && local.x <= r.w + SHELF_TOL_M &&
-        local.y >= -SHELF_TOL_M && local.y <= r.h + SHELF_TOL_M
-      ) {
-        entry.pins.add(pin); // identity-set: shelves sharing an edge don't double-count
-      }
-    }
-    byLabel.set(label, entry);
-  }
-  return [...byLabel.entries()]
-    .map(([label, { ids, pins: groupPins }]) => {
-      const contents = collectContents([...groupPins], () => true);
-      return { label, shelfIds: ids, categories: contents.categories, count: contents.count };
-    })
-    .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
 }

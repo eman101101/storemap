@@ -18,6 +18,15 @@ export async function run(env: Env, sql: string, ...params: unknown[]): Promise<
   await env.DB.prepare(sql).bind(...params).run();
 }
 
+/**
+ * run() for a statement whose outcome matters: what D1 says it changed
+ * (`meta.changes` — 0 when an INSERT … ON CONFLICT DO NOTHING hit a conflict).
+ */
+export async function runMeta(env: Env, sql: string, ...params: unknown[]): Promise<D1Result['meta']> {
+  const res = await env.DB.prepare(sql).bind(...params).run();
+  return res.meta;
+}
+
 export async function count(env: Env, sql: string, ...params: unknown[]): Promise<number> {
   const row = await first(env, sql, ...params);
   for (const v of Object.values(row ?? {})) if (typeof v === 'number') return v;

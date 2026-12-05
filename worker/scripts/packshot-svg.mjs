@@ -41,7 +41,7 @@ export function packshotSvg(name, hue = hashHue(name)) {
   const dark = `hsl(${hue} 60% 30%)`;
   const label = `hsl(${hue} 30% 96%)`;
   const shape = shapeFor(name);
-  let body = '';
+  let body;
   if (shape === 'bottle') {
     body = `<rect x="62" y="38" width="16" height="26" rx="6" fill="${dark}"/><rect x="50" y="60" width="40" height="150" rx="12" fill="${dark}"/><rect x="56" y="86" width="28" height="66" rx="6" fill="${label}"/>`;
   } else if (shape === 'can') {

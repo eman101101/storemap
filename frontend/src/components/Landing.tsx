@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api } from '../api';
 import Map3D from './Map3D';
 import GridHero, { BlockText } from './GridHero';
 import { PlanogramSvg } from './ShelfDetail';
 import { compactFilledLayout, computeShelfLayout, photoTurn, stockedLayout, type ShelfLayout, type ShelfSlot } from '../lib/shelfLayout';
 import { buildGroupPins } from '../lib/itemGroups';
-import { useAuth } from '../App';
-import type { Product, ProductLocation, PublicStorePayload, RectGeom } from '../types';
-import { parseElement, groupDisplayName, locationFlags } from '../types';
+import { useAuth } from '../contexts';
+import type { Product, ProductLocation, PublicStorePayload } from '../types';
+import { parseElement, groupDisplayName, locationFlags, isShelfRect } from '../types';
 import type { WorldPt } from '../lib/geometry';
 import type { Camera3D } from '../lib/render3d';
 import { fitCamera, MODERN_THEME, DARK_THEME } from '../lib/render3d';
@@ -88,7 +87,7 @@ function HeroMap({ data, kind }: { data: PublicStorePayload; kind: string }) {
   const { resolved } = useTheme();
   const sceneTheme = resolved === 'dark' ? DARK_THEME : MODERN_THEME;
   const elements = useMemo(() => data.elements.map(parseElement), [data]);
-  const shelves = useMemo(() => elements.filter((e) => e.type === 'shelf' && e.shape === 'rect'), [elements]);
+  const shelves = useMemo(() => elements.filter(isShelfRect), [elements]);
   // every shelf group shows ONE pin; an item is planogram-only, so the demo
   // routes to the pin of the group it sits in
   const groupPins = useMemo(() => buildGroupPins(data.locations, shelves), [data, shelves]);
@@ -242,7 +241,7 @@ function usePlanogramPicks(payloads: Record<string, PublicStorePayload | null>):
         .filter((x): x is { location: ProductLocation; product: Product } => !!x.product);
       for (const el of elements) {
         if (el.floor_id !== floor.id || el.type !== 'shelf' || el.shape !== 'rect') continue;
-        const g = el.geom as RectGeom;
+        const g = el.geom;
         if (g.w < g.h) continue; // landscape shelves planogram sensibly
         const layout = computeShelfLayout(el, pins);
         if (!layout) continue;

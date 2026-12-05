@@ -11,10 +11,9 @@ import { CameraPad, CameraToggle, ZoomPad, copyToClipboard } from './ui';
 import type {
   Floor, MapElement, Product, ProductLocation, PublicStorePayload, SearchResult, ShelfWindow, ShelfWindowSlot,
 } from '../types';
-import { parseElement, locationFlags, groupDisplayName } from '../types';
+import { parseElement, locationFlags, groupDisplayName, metaOf, isShelfRect } from '../types';
 import type { Viewport, WorldPt } from '../lib/geometry';
 import { buildNavGrid, computeRoute, computeTrip, pickStartPoint, WALK_M_PER_MIN, type NavGrid, type TourStop } from '../lib/navgrid';
-import { shelfDirectory } from '../lib/aisleInfo';
 import { buildSections, searchSections, type Box, type Section } from '../lib/sections';
 import { computeShelfLayout } from '../lib/shelfLayout';
 import { closestFacing, facingPlace, shelfFacings, whereOnShelf } from '../lib/shelfWindow';
@@ -24,7 +23,7 @@ import { formatStoreHours } from '../lib/storeHours';
 import { getViewPref, setViewPref, getEnginePref, setEnginePref, ENGINE_EVENT, type EnginePref } from '../lib/prefs';
 import { localRect, ROTATE_EVENT } from '../lib/screenRotation';
 import { fitCamera, MODERN_THEME, DARK_THEME, DIST_MIN, DIST_MAX, type Camera3D } from '../lib/render3d';
-import { useAuth } from '../App';
+import { useAuth } from '../contexts';
 import { useTheme } from '../theme';
 import ThemeSettings from './ThemeSettings';
 import { ReportModal } from './ReportModal';
@@ -130,21 +129,13 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   const [sentTo, setSentTo] = useState<SentTo | null>(null);
   const focusSeq = useRef(0);
   const deepLinkAsked = useRef('');
-  // search-result photos, on by default — the 🖼 chip turns them off. Every
-  // demo item carries a photo (or a generated packshot), so the results read
-  // as a shelf of products rather than a list of dots
-  const [showResultImages, setShowResultImages] = useState(true);
   // the 3D camera pad starts hidden behind the struck-through camera toggle
   const [camPadOpen, setCamPadOpen] = useState(false);
   // the store opens in 3D unless this device chose 2D (Account → Settings)
   const [view3d, setView3d] = useState(() => getViewPref() === '3d');
   const [route, setRoute] = useState<FloorRoute | null>(null);
-  const [flySeq, setFlySeq] = useState(0);
   // multi-stop trip (IMPROVEMENTS A1): ordered stops + routed legs
   const [trip, setTrip] = useState<{ product: Product; loc: ProductLocation }[]>([]);
-  // pre-search browsing: the "What's where" aisle directory + category filter
-  const [dirOpen, setDirOpen] = useState(false);
-  const [browseCat, setBrowseCat] = useState<{ name: string; color: string } | null>(null);
   // a section picked in the search — an aisle, a department, an area, a shelf group: its shelves light
   // up on the map, the walk is drawn to it and its shelf groups are listed in a card
   const [section, setSection] = useState<Section | null>(null);
@@ -165,9 +156,6 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   const navigate = useNavigate();
   const { resolved } = useTheme();
   const sceneTheme = resolved === 'dark' ? DARK_THEME : MODERN_THEME;
-
-  /** Route fly-through is hidden for now (kept wired for when it returns). */
-  const FLY_ENABLED = false;
 
   /** One tap from the shopper view into the owner's editor (login first if needed). */
   const goEdit = () => {
@@ -219,7 +207,6 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   // (declared here — the slug-change block below resets it)
   const reportOpened = useRef(false);
   const [listMisses, setListMisses] = useState<string[]>([]);
-  const [listLabel, setListLabel] = useState('');
   // the misplaced-item report modal: the item it is about, or closed
   const [reportProduct, setReportProduct] = useState<Product | null>(null);
   // list tools on the trip panel — state lives here, above the loading /
@@ -276,7 +263,6 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
     const list = params.get('list');
     if (!data || listSeeded.current || !list) return;
     listSeeded.current = true;
-    setListLabel(params.get('name') ?? '');
     const entries = parseListParam(list, data.products);
     entries.filter((e) => e.found).forEach((e) => e.product && addToTrip(e.product));
     const misses = entries.filter((e) => !e.found).map((e) => e.raw);
@@ -310,7 +296,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
       reportOpened.current = true;
       setReportProduct(product);
     }
-  }, [user, data, params]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [user, data, params]);
 
   // A8: viewer keyboard shortcuts (when not typing) — the handler is kept in
   // a ref so subscription happens once, not on every render
@@ -324,11 +310,8 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
       switchView(false);
     } else if (e.key === '3') {
       switchView(true);
-    } else if ((e.key === 'f' || e.key === 'F') && FLY_ENABLED) {
-      if (route) setFlySeq((n) => n + 1);
     } else if (e.key === 'Escape') {
       setTrip([]);
-      setBrowseCat(null);
       clearRoute();
     }
   };
@@ -405,21 +388,20 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   // facings. Searches hit items, so each hit resolves to its group's pin
   // here — what the map can light up and route to.
   const groupPins = useMemo(
-    () => buildGroupPins(data?.locations ?? [], elements.filter((e) => e.type === 'shelf' && e.shape === 'rect')),
+    () => buildGroupPins(data?.locations ?? [], elements.filter(isShelfRect)),
     [data, elements]
   );
 
   // The shelf a group pin belongs to: the persisted meta.shelfId wins; seeded
   // and legacy pins carry none, so fall back to the shelf the pin sits on.
   const shelfIdOfPin = (loc: { x: number; y: number; floor_id: string; meta?: string | null }): string | null => {
-    try {
-      const sid = JSON.parse(loc.meta || '{}').shelfId;
-      if (typeof sid === 'string' && sid) return sid;
-    } catch { /* fall through to the pin's position */ }
+    const sid = metaOf(loc).shelfId; // absent: the pin's position decides
+    if (typeof sid === 'string' && sid) return sid;
     return shelfContaining(loc.x, loc.y, elements.filter((e) => e.floor_id === loc.floor_id));
   };
 
   // (measured once the map and its bar exist — they mount after the load)
+  const mapMounted = !!data && !!floor;
   useEffect(() => {
     const map = mapRef.current;
     const bar = topBarRef.current;
@@ -440,7 +422,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
       ro.disconnect();
       window.removeEventListener(ROTATE_EVENT, measure);
     };
-  }, [!!data && !!floor]);
+  }, [mapMounted]);
   /** Canvas width ÷ height — what the 3D camera is fitted to. */
   const aspect = chrome ? chrome.w / chrome.h : undefined;
   /** The 2D fit on a phone (portrait or rotated landscape): clear of the bar and controls. */
@@ -497,30 +479,22 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
       alive = false;
       window.clearTimeout(timer);
     };
-  }, [search, isRemote, data, localHits]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [search, isRemote, data, localHits]);
   const hits = isRemote ? remoteHits : localHits;
   const matching = useMemo(() => hits.map((h) => h.product), [hits]);
   const productIds = useMemo(() => new Set(matching.map((p) => p.id)), [matching]);
-  // pre-search browsing: every product in the category picked from the directory
-  const catProductIds = useMemo(() => {
-    if (!data || !browseCat) return null;
-    const name = browseCat.name.toLowerCase();
-    return new Set(data.products.filter((p) => (p.category_name ?? '').trim().toLowerCase() === name).map((p) => p.id));
-  }, [data, browseCat]);
-  // the map preview stays clean — items appear only while searching or browsing a
-  // category, and the selected item's pin remains afterwards
+  // the map preview stays clean — items appear only while searching, and the
+  // selected item's pin remains afterwards
   const searchedPins: Pin[] = useMemo(() => {
     if (!data || !floor) return [];
     const tripIds = trip.map((t) => t.product.id);
     const wanted = hasSearch
       ? productIds
-      : catProductIds
-        ? new Set([...catProductIds, ...tripIds])
-        : focusProduct
-          ? new Set([focusProduct.id, ...tripIds])
-          : trip.length
-            ? new Set(tripIds)
-            : null;
+      : focusProduct
+        ? new Set([focusProduct.id, ...tripIds])
+        : trip.length
+          ? new Set(tripIds)
+          : null;
     if (!wanted) return [];
     // a match shows up as its GROUP's pin — the titled pin of every group
     // stocking it, never the item's own facing (items live inside the group
@@ -547,7 +521,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
       }
     }
     return out;
-  }, [data, floor?.id, productIds, catProductIds, hasSearch, focusProduct, remotePins, trip, groupPins]);
+  }, [data, floor, productIds, hasSearch, focusProduct, remotePins, trip, groupPins]);
 
   // The store's own facings on the current floor (unfiltered) — what the
   // shelves are stocked with and what the planogram draws.
@@ -584,18 +558,6 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
     return extra.length ? [...ownPins, ...extra] : ownPins;
   }, [ownPins, remotePins, floor?.id]);
 
-  // pre-search directory: this floor's labelled aisles + what's on them
-  const directory = useMemo(
-    () =>
-      floor
-        ? shelfDirectory(
-            elements.filter((e) => e.floor_id === floor.id),
-            ownPins.map((p) => ({ location: p.location, product: p.product }))
-          )
-        : [],
-    [floor, elements, ownPins]
-  );
-
   // the store's sections — its aisles, departments, areas and shelf groups — and those answering the search
   const sections = useMemo(() => (floor ? buildSections(floorEls, ownPins) : []), [floor, floorEls, ownPins]);
   const sectionHits = useMemo(() => searchSections(sections, search), [sections, search]);
@@ -626,7 +588,6 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
 
   const activeRoute = route && floor && route.floorId === floor.id ? route : null;
   const walkMin = activeRoute ? Math.max(1, Math.round(activeRoute.distanceM / WALK_M_PER_MIN)) : 0;
-  const flythrough = activeRoute ? { points: activeRoute.points, seq: flySeq } : null;
 
   // E3: the nav grid only changes with the fixtures — build it once, reuse for
   // every route/trip computation on this floor.
@@ -675,7 +636,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
       };
     });
     return { tour, legs };
-  }, [data, floor, trip, elements]);
+  }, [data, floor, trip, elements, navGrid]);
   const tripLegsFlat = useMemo(
     () => (tripResult ? tripResult.tour.legs.flat() : null),
     [tripResult]
@@ -787,7 +748,6 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   /** Focus a search hit or an item. `facing` is one the shopper picked on a
    *  planogram: for a catalogue item that is the one to go to, not the closest. */
   const focusResult = (target: SearchHit | Product, facing?: ProductLocation) => {
-    const hit: SearchHit | null = 'product' in target ? target : null;
     const product: Product = 'product' in target ? target.product : target;
     if (!data) return;
     // a picked search result is a click on that query (analytics; best-effort)
@@ -817,7 +777,6 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
     setQ('');
     setSearchOpen(false);
     setSheetProduct(product);
-    setBrowseCat(null); // searching takes over from category browsing
     setSection(null); // …and from a section
     // a planogram-only facing has no map pin — head to its group's
     landOn(product, own ? pinFor(own) : null);
@@ -831,7 +790,6 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
     setQ('');
     setSearchOpen(false);
     setSheetProduct(product);
-    setBrowseCat(null); // searching takes over from category browsing
     setSection(null); // …and from a section
     let facings: ShelfWindowSlot[] = [];
     try {
@@ -871,7 +829,6 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
     setSearchOpen(false);
     setSheetProduct(null);
     setGroupSheetId(null);
-    setBrowseCat(null);
     setFocusProduct(null);
     setHighlightFacingId(null);
     setSentTo(null);
@@ -980,12 +937,6 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
       </main>
     );
   }
-
-  /** The fly-through is played on demand from the top bar's button. */
-  const startFlight = () => {
-    switchView(true);
-    setFlySeq((s) => s + 1);
-  };
 
   const clearRoute = () => {
     setSection(null);
@@ -1107,7 +1058,6 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
               focusPinIds={groupPinIds}
               route={tripLegsFlat ?? activeRoute?.points ?? null}
               tripStops={tripResult ? tripResult.tour.order : undefined}
-              flythrough={flythrough}
               stockPins={floorPins}
               camera={cam3d}
               onCamera={setCam3d}
@@ -1175,17 +1125,12 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
               )}
             </span>
           </div>
-          {FLY_ENABLED && activeRoute && (
-            <button className="fly-btn" onClick={startFlight}>
-              ✈ Fly the route
-            </button>
-          )}
           <button className="edit-btn" onClick={goEdit} title={preview ? 'Leave the shopper preview' : 'Open this map in the editor'}>
             {preview ? '◀ Back to editor' : '✎ Edit map'}
           </button>
           <SearchBox
             value={q}
-            onChange={(v) => { setQ(v); setBrowseCat(null); }}
+            onChange={setQ}
             hits={results}
             onPick={(hit) => focusResult(hit)}
             sections={sectionHits}
@@ -1194,8 +1139,6 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
             open={searchOpen}
             setOpen={setSearchOpen}
             placeholder={`Search for ${withArticle(tv(data?.store, 'item'))}… e.g. ${tv(data?.store, 'example')}`}
-            images={showResultImages}
-            onToggleImages={() => setShowResultImages((v) => !v)}
             focusedId={focusPinLocationId}
           />
           <div className="view-toggle" aria-label="Map view mode">
@@ -1222,17 +1165,6 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
             </div>
           )}
 
-          {browseCat && !hasSearch && (
-            <div className="browse-badge">
-              <span className="dot" style={{ background: browseCat.color }} aria-hidden />
-              <b>{browseCat.name}</b>
-              <span>· {pins.length} on the map</span>
-              <button className="route-badge-x" onClick={() => setBrowseCat(null)} aria-label="Stop browsing this category">
-                ✕
-              </button>
-            </div>
-          )}
-
           {data.floors.length > 1 && (
             <div className="floor-float">
               <div className="floor-tabs">
@@ -1246,54 +1178,6 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
                   </button>
                 ))}
               </div>
-            </div>
-          )}
-
-          {/* the aisle directory button was removed — dirOpen stays false and
-              the panel below is kept for the data it renders */}
-          {dirOpen && (
-            <div className="dir-panel card" role="dialog" aria-label="Aisle directory">
-              <div className="row-between" style={{ marginBottom: 4 }}>
-                <b>What's where</b>
-                <button className="route-badge-x" onClick={() => setDirOpen(false)} aria-label="Close directory">
-                  ✕
-                </button>
-              </div>
-              {directory.length === 0 ? (
-                <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
-                  No labelled aisles on this floor yet — label shelves in the editor to build the directory.
-                </p>
-              ) : (
-                directory.map((row) => (
-                  <div key={row.label} className="dir-row">
-                    <button
-                      className="dir-open"
-                      onClick={() => { setDirOpen(false); openShelf(row.shelfIds[0]); }}
-                      title="Show this aisle's shelf layout"
-                    >
-                      <b>{row.label}</b>
-                      <span className="muted">{row.count} item{row.count === 1 ? '' : 's'} · tap</span>
-                    </button>
-                    <div className="dir-cats">
-                      {row.categories.slice(0, 4).map((c) => (
-                        <button
-                          key={c.name}
-                          className="dir-cat"
-                          title={`Show ${c.name} on the map`}
-                          onClick={() => {
-                            clearRoute();
-                            setBrowseCat({ name: c.name, color: c.color });
-                            setDirOpen(false);
-                          }}
-                        >
-                          <span className="dot" style={{ background: c.color }} aria-hidden />
-                          {c.name}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                ))
-              )}
             </div>
           )}
 
@@ -1383,7 +1267,6 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
                     ⚑ Report
                   </button>
                 )}
-                {FLY_ENABLED && <button className="fly-btn" onClick={startFlight}>✈ Fly</button>}
               </div>
             </div>
           )}

@@ -2,25 +2,35 @@ import { describe, it, expect } from 'vitest';
 import { Hono } from 'hono';
 import type { Env } from '../src/config';
 import { migrate } from '../src/migrate';
-import { issueSessionToken, currentUser, endSession, pruneSessions } from '../src/session';
+import { issueSession, clearSession, issueSessionToken, currentUser, endSession, pruneSessions } from '../src/session';
 import { signHs256 } from '../src/crypto';
 import { sqliteEnv, insertUser } from './helpers/d1';
 
 const SECRET = 'unit-secret';
 
-/** A tiny app around the session functions: who is the caller, and log them out. */
-function appFor(env: Env) {
+/** A tiny app around the session functions, as the auth routes use them: who is the caller, sign them in and out. */
+function appFor(env: Env, sessionDays = 30) {
   const app = new Hono<any>();
   app.use('*', async (c, next) => {
-    c.set('config', { sessionSecret: SECRET, sessionDays: 30 });
+    c.set('config', { sessionSecret: SECRET, sessionDays });
     await next();
   });
   app.get('/', async (c) => c.json({ userId: (await currentUser(c, env))?.id ?? null }));
+  app.post('/login', async (c) => {
+    await issueSession(c, env, 'u1');
+    return c.json({ ok: true });
+  });
   app.post('/logout', async (c) => {
     await endSession(c, env, c.req.query('everywhere') === '1');
+    clearSession(c);
     return c.json({ ok: true });
   });
   return {
+    /** What signing in or out tells the browser to keep: the Set-Cookie header, verbatim. */
+    setCookie: async (path: 'login' | 'logout', token?: string) => {
+      const res = await app.request(`http://x/${path}`, { method: 'POST', headers: token ? { cookie: `st_session=${token}` } : {} }, env as any, {} as any);
+      return res.headers.get('set-cookie');
+    },
     whoami: async (cookie?: string) => {
       const res = await app.request('http://x/', cookie ? { headers: { cookie } } : {}, env as any, {} as any);
       return ((await res.json()) as { userId: string | null }).userId;
@@ -110,6 +120,42 @@ describe('sessions: one row per sign-in', () => {
     expect(await whoami(`st_session=${token}`)).toBe('u2');
     await env.DB.prepare('DELETE FROM users WHERE id = ?').bind('u2').run();
     expect(await whoami(`st_session=${token}`)).toBeNull();
+    close();
+  });
+});
+
+/* ---- the cookie itself: the same attributes the hand-rolled one carried ---- */
+
+/** A Set-Cookie header's attributes by lower-cased name; one without a value is ''. */
+function attributes(header: string | null) {
+  return Object.fromEntries(
+    (header ?? '').split(';').slice(1).map((part) => {
+      const [name, value = ''] = part.trim().split('=');
+      return [name.toLowerCase(), value];
+    })
+  );
+}
+const EVERYWHERE = { path: '/', httponly: '', secure: '', samesite: 'Lax' };
+
+describe('the session cookie', () => {
+  it("is scoped to the whole site, lives the session's days, and no script can read it", async () => {
+    const { env, close } = await fresh();
+    const header = await appFor(env, 30).setCookie('login');
+    expect(header).toMatch(/^st_session=[\w-]+\.[\w-]+\.[\w-]+; /); // the signed token, first
+    expect(attributes(header)).toEqual({ ...EVERYWHERE, 'max-age': String(30 * 86400) });
+    // the days are the configuration's
+    expect(attributes(await appFor(env, 7).setCookie('login'))['max-age']).toBe(String(7 * 86400));
+    close();
+  });
+
+  it('is taken back with the same attributes on the way out', async () => {
+    const { env, close, sessions } = await fresh();
+    const { setCookie } = appFor(env);
+    const token = await issueSessionToken(env, SECRET, 'u1');
+    const header = await setCookie('logout', token);
+    expect(header).toMatch(/^st_session=; /);
+    expect(attributes(header)).toEqual({ ...EVERYWHERE, 'max-age': '0' });
+    expect(await sessions()).toHaveLength(0);
     close();
   });
 });

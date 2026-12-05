@@ -3,16 +3,10 @@
  *  or, when unset, generated once into app_settings (D1) — so every isolate
  *  opens the same box. A sealed value is "v1:<iv>:<ciphertext>", base64. */
 import type { Env } from './config';
+import { decodeBase64, encodeBase64 } from 'hono/utils/encode';
 import { first, run } from './db';
 
 const KEY_ROW = 'credentials_key';
-
-const b64 = (buf: Uint8Array) => {
-  let s = '';
-  for (const b of buf) s += String.fromCharCode(b);
-  return btoa(s);
-};
-const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
 let cached: Promise<CryptoKey> | null = null;
 
@@ -27,7 +21,7 @@ async function setSetting(env: Env, key: string, value: string): Promise<void> {
 async function key(env: Env): Promise<CryptoKey> {
   if (cached) return cached;
   cached = (async () => {
-    const fromEnv = env.CREDENTIALS_KEY ? unb64(env.CREDENTIALS_KEY) : null;
+    const fromEnv = env.CREDENTIALS_KEY ? decodeBase64(env.CREDENTIALS_KEY) : null;
     let raw: Uint8Array;
     if (fromEnv && fromEnv.length === 32) {
       raw = fromEnv;
@@ -36,10 +30,10 @@ async function key(env: Env): Promise<CryptoKey> {
       if (!stored) {
         // generate once; a concurrent isolate may win the race — its value is re-read
         const fresh = crypto.getRandomValues(new Uint8Array(32));
-        await setSetting(env, KEY_ROW, b64(fresh));
-        stored = (await getSetting(env, KEY_ROW)) ?? b64(fresh);
+        await setSetting(env, KEY_ROW, encodeBase64(fresh));
+        stored = (await getSetting(env, KEY_ROW)) ?? encodeBase64(fresh);
       }
-      raw = unb64(stored);
+      raw = decodeBase64(stored);
     }
     return crypto.subtle.importKey('raw', raw as BufferSource, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
   })();
@@ -55,14 +49,14 @@ export async function seal(env: Env, plain: string): Promise<string> {
   const k = await key(env);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, new TextEncoder().encode(plain));
-  return `v1:${b64(iv)}:${b64(new Uint8Array(ct))}`;
+  return `v1:${encodeBase64(iv)}:${encodeBase64(new Uint8Array(ct))}`;
 }
 
 export async function open(env: Env, sealed: string): Promise<string> {
   const [v, ivB64, ctB64] = String(sealed).split(':');
   if (v !== 'v1' || !ivB64 || !ctB64) throw new Error('not a sealed value');
   const k = await key(env);
-  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(ivB64) as BufferSource }, k, unb64(ctB64) as BufferSource);
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: decodeBase64(ivB64) }, k, decodeBase64(ctB64));
   return new TextDecoder().decode(pt);
 }
 
