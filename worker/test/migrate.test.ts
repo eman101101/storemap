@@ -208,7 +208,7 @@ describe('migrate — a statement that lost a race with another cold start', () 
     ]);
     // …and it counts as applied only because every statement was in fact attempted
     expect(ledger[0]).toBe('004-store-geo-views');
-    expect(ledger.at(-1)).toBe('026-sessions');
+    expect(ledger.at(-1)).toBe('029-shopify-inventory-item');
   });
 
   it('still fails the run for any other error, leaving that migration unrecorded', async () => {

@@ -18,9 +18,10 @@ import { buildSections, searchSections, type Box, type Section } from '../lib/se
 import { computeShelfLayout } from '../lib/shelfLayout';
 import { closestFacing, facingPlace, shelfFacings, whereOnShelf } from '../lib/shelfWindow';
 import { buildGroupPins } from '../lib/itemGroups';
+import { BROWSE_ROWS, browseHits, mergePage, moreToSee, searchesOnServer } from '../lib/productPage';
 import { parseListParam, listUrl, linesToList, fuzzyMatch } from '../lib/shopList';
 import { formatStoreHours } from '../lib/storeHours';
-import { getViewPref, setViewPref, getEnginePref, setEnginePref, ENGINE_EVENT, type EnginePref } from '../lib/prefs';
+import { getViewPref, setViewPref, getEnginePref, setEnginePref, ENGINE_EVENT, isAutoEngineEvent, type EnginePref } from '../lib/prefs';
 import { localRect, ROTATE_EVENT } from '../lib/screenRotation';
 import { fitCamera, MODERN_THEME, DARK_THEME, DIST_MIN, DIST_MAX, type Camera3D } from '../lib/render3d';
 import { useAuth } from '../contexts';
@@ -43,6 +44,8 @@ interface FloorRoute {
 /** How often, and for how long, the store view asks again while the API says the store is being updated. */
 const UPDATING_RETRY_MS = 3000;
 const UPDATING_RETRIES = 30;
+/** What the list says when a page of a store's items could not be loaded — what is loaded stays. */
+const MORE_FAILED = "Couldn't load more products — check your connection and try again.";
 
 /**
  * Where the item in the sheet was sent to: the facing ringed in the planogram,
@@ -99,6 +102,19 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   const [updating, setUpdating] = useState(false);
   const [q, setQ] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  // A store too big for its map lists the items it has loaded while nothing
+  // is searched, this many at a time. "Show more" at the end of the list
+  // brings the next of them, and asks the server for a page only once all
+  // that is loaded is on show (lib/productPage) — never more than one page
+  // on its way at a time.
+  const [shown, setShown] = useState(BROWSE_ROWS);
+  const [moreBusy, setMoreBusy] = useState(false);
+  const [moreNote, setMoreNote] = useState('');
+  /** the page on its way, if one is (state is a render behind a double tap) */
+  const moreInFlight = useRef(false);
+  /** the payload as last rendered: what a page on its way is merged into */
+  const dataRef = useRef(data);
+  dataRef.current = data;
   const [activeFloorId, setActiveFloorId] = useState('');
   const [focusPinLocationId, setFocusPinLocationId] = useState<string | null>(null);
   // the ITEM facing to ring inside the planogram (the map focus lands on the
@@ -183,8 +199,15 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   // which engine draws the 3D map: three.js on the GPU, or the classic canvas
   // painter (see Map3D). Follows the switch on the map and the Settings dialog.
   const [engine, setEngine] = useState<EnginePref>(getEnginePref);
+  // the frame guard switching this device to the classic engine
+  // (prefs.autoDowngradeEngine) is said once here — and retired by any
+  // engine this shopper then picks for themselves
+  const [engineNotice, setEngineNotice] = useState(false);
   useEffect(() => {
-    const sync = () => setEngine(getEnginePref());
+    const sync = (e: Event) => {
+      setEngine(getEnginePref());
+      setEngineNotice(isAutoEngineEvent(e));
+    };
     window.addEventListener(ENGINE_EVENT, sync);
     return () => window.removeEventListener(ENGINE_EVENT, sync);
   }, []);
@@ -206,6 +229,8 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   // ?p=<id>&report=1: opened once per store, once the shopper is signed in
   // (declared here — the slug-change block below resets it)
   const reportOpened = useRef(false);
+  /** the report link's item when the payload did not carry it: asked of the server once a store */
+  const reportAsked = useRef('');
   const [listMisses, setListMisses] = useState<string[]>([]);
   // the misplaced-item report modal: the item it is about, or closed
   const [reportProduct, setReportProduct] = useState<Product | null>(null);
@@ -242,8 +267,9 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
       focusResult(product);
       return;
     }
-    // a catalogue item is not in the payload: ask the server for it, once
-    if (!data.catalog || deepLinkAsked.current === `${slug}:${p}`) return;
+    // an item the payload did not carry (a catalogue's, or one past the map's
+    // first page): ask the server for it, once
+    if (!searchesOnServer(data) || deepLinkAsked.current === `${slug}:${p}`) return;
     deepLinkAsked.current = `${slug}:${p}`;
     api.publicProduct(data.store.slug, p)
       .then(({ product: found }) => {
@@ -267,10 +293,11 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
     entries.filter((e) => e.found).forEach((e) => e.product && addToTrip(e.product));
     const misses = entries.filter((e) => !e.found).map((e) => e.raw);
     setListMisses(misses);
-    // a catalogue store keeps most SKUs on the server — give each miss one ask.
-    // A catalogue item has no pin in the payload, so its facing must come from
-    // the server too (as focusRemote does): addToTrip(place-less) would no-op.
-    if (data.catalog) {
+    // a store that keeps items on the server (a catalogue's, or all past the
+    // map's first page) — give each miss one ask. Such an item has no pin in
+    // the payload, so its facing must come from the server too (as
+    // focusRemote does): addToTrip(place-less) would no-op.
+    if (searchesOnServer(data)) {
       misses.forEach((raw) => {
         api.publicProduct(data.store.slug, raw)
           .then(({ product, facings }) => {
@@ -295,7 +322,18 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
     if (product) {
       reportOpened.current = true;
       setReportProduct(product);
+      return;
     }
+    // an item the payload did not carry: the server knows it — asked once
+    if (!id || !searchesOnServer(data) || reportAsked.current === `${data.store.slug}:${id}`) return;
+    reportAsked.current = `${data.store.slug}:${id}`;
+    api.publicProduct(data.store.slug, id)
+      .then(({ product: found }) => {
+        if (reportOpened.current) return;
+        reportOpened.current = true;
+        setReportProduct(found);
+      })
+      .catch(() => { /* not in the store: there is nothing to open a report on */ });
   }, [user, data, params]);
 
   // A8: viewer keyboard shortcuts (when not typing) — the handler is kept in
@@ -355,6 +393,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
           setData(d);
           setElements(d.elements.map(parseElement));
           setActiveFloorId(d.floors[0]?.id ?? '');
+          setShown(BROWSE_ROWS); // a map lists its items from the top
         })
         .catch((e: unknown) => {
           if (!live) return;
@@ -431,9 +470,13 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
     [chrome]
   );
 
-  // a store with a loaded catalogue (the big-box examples): its generated SKUs
-  // are on the server, so the search goes there
-  const isRemote = !!data?.catalog;
+  // a store whose payload does not hold every item — one with a loaded
+  // catalogue (the big-box examples) keeps its generated SKUs on the server,
+  // and one too big for its map all but its first 2,000: the search goes there
+  const isRemote = searchesOnServer(data);
+  // …but only a catalogue draws a shelf from a window fetched for it: a store
+  // that merely pages draws the pins it has loaded, as any store does
+  const isCatalog = !!data?.catalog;
   const search = q.trim().toLowerCase();
   const hasSearch = search.length > 0;
   // the store's own items answer from the payload at once, and stand in when
@@ -480,7 +523,14 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
       window.clearTimeout(timer);
     };
   }, [search, isRemote, data, localHits]);
-  const hits = isRemote ? remoteHits : localHits;
+  // a store too big for its map, nothing searched: the items it has loaded,
+  // the first of them — "Show more" under the list brings the next
+  const paged = !!data?.products_page;
+  const browse = useMemo(
+    () => (data?.products_page && !hasSearch ? browseHits(data, groupPins, shown) : []),
+    [data, groupPins, hasSearch, shown]
+  );
+  const hits = !paged || hasSearch ? (isRemote ? remoteHits : localHits) : browse;
   const matching = useMemo(() => hits.map((h) => h.product), [hits]);
   const productIds = useMemo(() => new Set(matching.map((p) => p.id)), [matching]);
   // the map preview stays clean — items appear only while searching, and the
@@ -523,15 +573,25 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
     return out;
   }, [data, floor, productIds, hasSearch, focusProduct, remotePins, trip, groupPins]);
 
+  // the loaded items by id — every pin looks its item up here: a store that
+  // pages grows with every page, and a lookup each stays cheap where a search
+  // of the list for each pin would not
+  const productById = useMemo(() => {
+    const byId = new Map<string, Product>();
+    for (const p of data?.products ?? []) if (!byId.has(p.id)) byId.set(p.id, p);
+    return byId;
+  }, [data]);
   // The store's own facings on the current floor (unfiltered) — what the
   // shelves are stocked with and what the planogram draws.
+  const ownFloorId = floor?.id;
   const ownPins: Pin[] = useMemo(() => {
-    if (!data || !floor) return [];
-    return data.locations
-      .filter((l) => l.floor_id === floor.id)
-      .map((location) => ({ location, product: data.products.find((p) => p.id === location.product_id)! }))
-      .filter((p) => p.product);
-  }, [data, floor?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!data || !ownFloorId) return [];
+    return data.locations.flatMap((location) => {
+      if (location.floor_id !== ownFloorId) return [];
+      const product = productById.get(location.product_id);
+      return product ? [{ location, product }] : [];
+    });
+  }, [data, productById, ownFloorId]);
   /** The pins of some shelves — each one's own group pin (a shelf with none of
    *  its own: its first plain facing), at most one per shelf. */
   const groupPinsOf = (shelfIds: string[]): Pin[] => {
@@ -883,7 +943,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
    *  by default around the item the shopper is being sent to if it is on this shelf. */
   const openShelf = (shelfId: string, u?: number | null) => {
     setGroupSheetId(null);
-    if (isRemote) loadWindow(shelfId, u ?? (sentTo?.shelfId === shelfId ? sentTo.u : null));
+    if (isCatalog) loadWindow(shelfId, u ?? (sentTo?.shelfId === shelfId ? sentTo.u : null));
     setShelfPopupId(shelfId);
   };
 
@@ -898,7 +958,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   const tapShelf = (shelfId: string) => {
     setSheetProduct(null);
     setGroupSheetId(shelfId);
-    if (isRemote) loadWindow(shelfId, sentTo?.shelfId === shelfId ? sentTo.u : null);
+    if (isCatalog) loadWindow(shelfId, sentTo?.shelfId === shelfId ? sentTo.u : null);
   };
 
   const onPinTap = (productId: string) => {
@@ -949,12 +1009,13 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   };
 
   /** Add an item as the next trip stop (A1). `facing` is one the shopper
-   *  picked on a planogram: for a catalogue item that was never searched for
-   *  it is the only way to know where the item stands. */
+   *  picked on a planogram: for an item the payload did not carry (a
+   *  catalogue's, or one past the map's first page) that was never searched
+   *  for, it is the only way to know where the item stands. */
   const addToTrip = (product: Product, facing?: ProductLocation) => {
-    const catalogue = !!data?.catalog && !data?.products.some((p) => p.id === product.id);
+    const notInPayload = !data?.products.some((p) => p.id === product.id);
     const first = data?.locations.find((l) => l.product_id === product.id);
-    const loc = catalogue
+    const loc = notInPayload
       ? facing
         ? pinFor(facing)
         : (remotePins.find((x) => x.product.id === product.id)?.location ?? null)
@@ -963,9 +1024,60 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
         ? groupPins.of(first)
         : null;
     if (!loc) return;
-    if (catalogue) setRemotePins((list) => (list.some((x) => x.product.id === product.id) ? list : [...list, { location: loc, product }]));
+    if (notInPayload) setRemotePins((list) => (list.some((x) => x.product.id === product.id) ? list : [...list, { location: loc, product }]));
     setTrip((t) => (t.some((x) => x.product.id === product.id) ? t : [...t, { product, loc }]));
     setSheetProduct(null);
+  };
+
+  /**
+   * "Show more" under the list of a store too big for its map: the next of
+   * the items loaded — and once all of them are on show, one page more from
+   * the server, whose items then follow. Nothing asks for a page but this,
+   * and never while one is on its way.
+   */
+  const showMore = async () => {
+    const d = data;
+    if (!d.products_page || moreInFlight.current) return;
+    setMoreNote('');
+    if (moreToSee(d, shown) !== 'fetch') {
+      setShown((n) => Math.min(d.products.length, n + BROWSE_ROWS)); // more of what is loaded
+      return;
+    }
+    const cursor = d.products_page.next;
+    if (!cursor) return;
+    moreInFlight.current = true;
+    setMoreBusy(true);
+    try {
+      const page = await api.publicProductsPage(d.store.slug, cursor);
+      // the map may have been loaded again meanwhile, or another store
+      // opened: a page goes only to the payload that asked for it
+      const current = dataRef.current;
+      const waiting = current?.products_page;
+      if (!current || !waiting || waiting.next !== cursor) return;
+      setData(mergePage({ ...current, products_page: waiting }, page));
+      setShown((n) => n + BROWSE_ROWS);
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 409)) {
+        setMoreNote(MORE_FAILED);
+        return;
+      }
+      // the store changed since its map was loaded. Every change purges the
+      // map, so loading it again brings a fresh first page and cursor: the
+      // list starts again from there.
+      const fresh = await api.publicStore(d.store.slug).catch(() => null);
+      if (dataRef.current !== d) return;
+      if (!fresh) {
+        setMoreNote(MORE_FAILED);
+        return;
+      }
+      setData(fresh);
+      setElements(fresh.elements.map(parseElement));
+      setShown(BROWSE_ROWS);
+      setMoreNote('This store just changed — its list starts again from the top.');
+    } finally {
+      moreInFlight.current = false;
+      setMoreBusy(false);
+    }
   };
 
   // ---- list tools (handlers; their state lives with the other list state above) ----
@@ -1014,7 +1126,10 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
 
 
 
-  const results = hits.slice(0, 40);
+  // a search lists its first 40; a store too big for its map lists its items as far as "Show more" has brought them
+  const results = paged && !hasSearch ? hits : hits.slice(0, 40);
+  // …and what "Show more" does next: nothing, once the store is on show whole
+  const more = paged && !hasSearch ? moreToSee(data, shown) : null;
 
   // the section's card: its shelf groups, and the line under its name
   const sectionGroups = (section?.shelfIds ?? []).map((id) => shelfById(id)).filter((g): g is MapElement => !!g);
@@ -1032,7 +1147,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   const ownCount = groupSheet ? computeShelfLayout(groupSheet, ownPins)?.bays.reduce((n, b) => n + b.slots.length, 0) ?? 0 : 0;
   const groupNote = !groupSheet
     ? ''
-    : isRemote
+    : isCatalog
       ? shelfWin?.shelfId === groupSheet.id && shelfWin.win
         ? `≈${shelfFacings(shelfWin.win).toLocaleString('en-US')} products`
         : ''
@@ -1140,6 +1255,24 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
             setOpen={setSearchOpen}
             placeholder={`Search for ${withArticle(tv(data?.store, 'item'))}… e.g. ${tv(data?.store, 'example')}`}
             focusedId={focusPinLocationId}
+            // under the list of a store too big for its map: the next of its items, a page at a time
+            footer={
+              more && (
+                <div style={{ display: 'grid', justifyItems: 'center', gap: 6, padding: '6px 10px 4px' }}>
+                  {moreNote && (
+                    <span role="status" className="muted" style={{ fontSize: 13, textAlign: 'center' }}>
+                      {moreNote}
+                    </span>
+                  )}
+                  <button type="button" className="btn sm" onClick={showMore} disabled={moreBusy}>
+                    {moreBusy ? 'Loading more…' : 'Show more products'}
+                  </button>
+                  <span className="muted" style={{ fontSize: 12 }}>
+                    1–{Math.min(shown, data.products.length).toLocaleString('en-US')} of {data.products_page!.total.toLocaleString('en-US')} products
+                  </span>
+                </div>
+              )
+            }
           />
           <div className="view-toggle" aria-label="Map view mode">
             <button className={!view3d ? 'active' : ''} aria-pressed={!view3d} onClick={() => switchView(false)}>
@@ -1183,6 +1316,21 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
 
           {offline && !preview && (
             <div className="offline-banner">⚡ Offline — showing the saved map. Search and routes still work.</div>
+          )}
+
+          {engineNotice && !preview && (
+            // the pill above it, with a way to shut it: the stack on a phone
+            // ignores taps, so the banner opts back in for its button's sake
+            <div
+              className="offline-banner"
+              role="status"
+              style={{ pointerEvents: 'auto', width: 'max-content', maxWidth: 'calc(100% - 24px)', ...(offline ? { top: 'calc(var(--viewer-top, 66px) + 44px)' } : null) }}
+            >
+              Switched to the classic 3D engine — WebGL ran slowly on this device. You can switch it back in Settings.
+              <button className="route-badge-x" style={{ color: 'inherit', verticalAlign: 'middle' }} onClick={() => setEngineNotice(false)} aria-label="Dismiss">
+                ✕
+              </button>
+            </div>
           )}
 
           {/* live text for screen readers (A3/G1) */}
@@ -1378,13 +1526,13 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
             shelf={selectedShelf}
             pins={ownPins}
             // a catalogue store's planogram is the window fetched for this shelf
-            shelfWindow={isRemote ? (shelfWin?.shelfId === selectedShelf.id ? shelfWin.win : null) : undefined}
-            windowLoading={isRemote && shelfWin?.shelfId === selectedShelf.id && shelfWin.loading}
+            shelfWindow={isCatalog ? (shelfWin?.shelfId === selectedShelf.id ? shelfWin.win : null) : undefined}
+            windowLoading={isCatalog && shelfWin?.shelfId === selectedShelf.id && shelfWin.loading}
             elsewhere={elsewhereNote}
-            onShiftWindow={isRemote ? shiftWindow : undefined}
+            onShiftWindow={isCatalog ? shiftWindow : undefined}
             // the window rings the item sent to, and only that (the focused
             // group's pin is no item of the planogram)
-            highlightLocationId={isRemote ? highlightFacingId : highlightFacingId ?? focusPinLocationId}
+            highlightLocationId={isCatalog ? highlightFacingId : highlightFacingId ?? focusPinLocationId}
             onClose={() => setShelfPopupId(null)}
             onAddToList={addToTrip}
             onPickProduct={(p, facing) => {

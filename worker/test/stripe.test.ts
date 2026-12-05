@@ -1,15 +1,18 @@
 // @ts-expect-error — Node's crypto types are not in the worker's tsconfig; tests run under Node
 import { createHmac } from 'node:crypto';
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { Hono } from 'hono';
 import {
   safeReturnPath, verifyStripeSignature, createPlanCheckout,
-  confirmPlanCheckout, setPlanCancellation, handleStripeWebhookEvent,
+  confirmPlanCheckout, setPlanCancellation, createPortalSession, handleStripeWebhookEvent,
 } from '../src/stripe';
 import { migrate } from '../src/migrate';
-import { PHOTO_PLAN } from '../src/config';
+import { makeConfig, PHOTO_PLAN, type AppEnv, type Env } from '../src/config';
 import { FREE_PHOTO_BYTES, PLAN_PHOTO_BYTES } from '../src/photos';
 import { utf8 } from '../src/util';
 import { sqliteEnv, insertUser } from './helpers/d1';
+import type { UserRow } from '../src/session';
+import authRoutes from '../src/routes/auth';
 
 const sign = (body: string, secret: string, ts = 1_700_000_000) =>
   `t=${ts},v1=${createHmac('sha256', secret).update(`${ts}.${body}`, 'utf8').digest('hex')}`;
@@ -158,6 +161,132 @@ describe('the Photo plan — confirm, cancel, resume', () => {
     // still on the plan either way
     expect((await user()).photo_bytes_quota).toBe(PLAN_PHOTO_BYTES);
     close();
+  });
+});
+
+describe('the Photo plan — the billing portal', () => {
+  const PORTAL = { id: 'bps_test_abc123def456', url: 'https://billing.stripe.com/p/session/ptest_abc123def456', customer: 'cus_1' };
+  /** Stripe answering a refusal, as `stripeStub` never does. */
+  const refusing = (status: number, message: string) =>
+    (async () => new Response(JSON.stringify({ error: { message } }), { status })) as unknown as typeof fetch;
+
+  it('is one call, for the account’s Stripe customer, coming back to where they were', async () => {
+    const { env, close } = sqliteEnv(STRIPE);
+    const stub = stripeStub({ '/billing_portal/sessions': PORTAL });
+    const res = await createPortalSession(env, 'https://item.place', {
+      user: { id: 'u1', stripe_customer_id: 'cus_1' }, returnPath: '//evil.example', fetchImpl: stub.fetchImpl,
+    });
+    expect(res).toEqual({ url: PORTAL.url });
+    // nothing is sold, so there is no Price to check first
+    expect(stub.calls.map((c) => c.path)).toEqual(['/billing_portal/sessions']);
+    expect(stub.calls[0].method).toBe('POST');
+    expect(stub.calls[0].body!.get('customer')).toBe('cus_1');
+    // an outside return path lands on the dashboard, as Checkout's does
+    expect(stub.calls[0].body!.get('return_url')).toBe('https://item.place/dashboard');
+    close();
+  });
+
+  it('refuses an account with no billing history before it calls Stripe', async () => {
+    const { env, close } = sqliteEnv(STRIPE);
+    const stub = stripeStub({ '/billing_portal/sessions': PORTAL });
+    await expect(
+      createPortalSession(env, 'https://item.place', { user: { id: 'u1' }, fetchImpl: stub.fetchImpl }),
+    ).rejects.toThrow(/no billing history/);
+    expect(stub.calls).toEqual([]);
+    close();
+  });
+
+  it("surfaces Stripe's own refusal, and will not hand the browser an empty link", async () => {
+    const { env, close } = sqliteEnv(STRIPE);
+    const subscriber = { id: 'u1', stripe_customer_id: 'cus_1' };
+    await expect(
+      createPortalSession(env, 'https://item.place', {
+        user: subscriber, fetchImpl: refusing(400, 'You must configure the customer portal in your Stripe Dashboard before using this API.'),
+      }),
+    ).rejects.toThrow(/configure the customer portal/);
+    const empty = stripeStub({ '/billing_portal/sessions': { id: 'bps_test_abc123def456' } });
+    await expect(createPortalSession(env, 'https://item.place', { user: subscriber, fetchImpl: empty.fetchImpl })).rejects.toThrow(/no portal URL/);
+    // the browser is sent to the link as it is: anything but Stripe's https pages is refused
+    const script = stripeStub({ '/billing_portal/sessions': { url: 'javascript:alert(1)' } });
+    await expect(createPortalSession(env, 'https://item.place', { user: subscriber, fetchImpl: script.fetchImpl })).rejects.toThrow(/no portal URL/);
+    close();
+  });
+});
+
+describe('the Photo plan — the portal route', () => {
+  /** POST /api/auth/plan/portal on the auth router alone, with the account and
+   *  the bindings a test hands it. */
+  function planApp(user: Record<string, unknown> | null, vars: Record<string, string> = STRIPE) {
+    const app = new Hono<AppEnv>();
+    app.use('*', async (c, next) => {
+      c.set('config', makeConfig(c.env, 'https://item.place'));
+      c.set('user', user as UserRow | null);
+      await next();
+    });
+    app.route('/api/auth', authRoutes);
+    return (body: Record<string, unknown> = {}) =>
+      app.request(
+        'https://item.place/api/auth/plan/portal',
+        { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) },
+        vars as unknown as Env,
+        {} as ExecutionContext,
+      );
+  }
+  const subscriber = { id: 'u1', email: 'owner@example.com', stripe_customer_id: 'cus_1', stripe_subscription_id: 'sub_test_xyz789abc01' };
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('answers 400 where billing is off, and 409 for an account with no billing history — Stripe is not asked', async () => {
+    const asked = vi.fn();
+    vi.stubGlobal('fetch', asked);
+    const off = await planApp(subscriber, {})();
+    expect(off.status).toBe(400);
+    expect(((await off.json()) as { error: string }).error).toBe('The Photo plan is not for sale on this instance');
+    const never = await planApp({ id: 'u2', email: 'other@example.com' })();
+    expect(never.status).toBe(409);
+    expect(((await never.json()) as { error: string }).error).toBe('This account has no billing history');
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it('hands the browser the portal link, built on this instance’s own address', async () => {
+    vi.stubGlobal(
+      'fetch',
+      (async () => new Response(JSON.stringify({ url: 'https://billing.stripe.com/p/session/ptest_abc123def456' }), { status: 200 })) as unknown as typeof fetch,
+    );
+    const res = await planApp(subscriber)({ returnPath: '/dashboard' });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ url: 'https://billing.stripe.com/p/session/ptest_abc123def456' });
+  });
+
+  it('when Stripe fails, the person gets one plain sentence and the log says what the operator must do', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.stubGlobal(
+      'fetch',
+      (async () =>
+        new Response(
+          JSON.stringify({ error: { message: 'You must configure the customer portal in your Stripe Dashboard before using this API.' } }),
+          { status: 400 },
+        )) as unknown as typeof fetch,
+    );
+    const res = await planApp(subscriber)();
+    expect(res.status).toBe(502);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toBe('Could not open the payment pages just now. Please try again in a moment.');
+    // the person is not shown Stripe's wording; the operator is told where the setting is
+    expect(body.error).not.toMatch(/Dashboard/i);
+    expect(logged).toHaveBeenCalledTimes(1);
+    expect(String(logged.mock.calls[0].join(' '))).toMatch(/customer portal/i);
+    expect(String(logged.mock.calls[0].join(' '))).toMatch(/dashboard\.stripe\.com\/settings\/billing\/portal/);
+
+    // an unrelated failure is logged without that hint
+    logged.mockClear();
+    vi.stubGlobal(
+      'fetch',
+      (async () => new Response(JSON.stringify({ error: { message: 'Rate limit exceeded' } }), { status: 429 })) as unknown as typeof fetch,
+    );
+    expect((await planApp(subscriber)()).status).toBe(502);
+    expect(String(logged.mock.calls[0].join(' '))).not.toMatch(/settings\/billing\/portal/);
+    vi.restoreAllMocks();
   });
 });
 

@@ -1,7 +1,9 @@
 /** HTTP helpers (Hono-flavoured). */
-import type { Context } from 'hono';
+import type { Context, Next } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
+import type { AppEnv } from './config';
+import { executionCtxOf, reportError } from './errors';
 
 export function json(c: Context, status: number, body: unknown): Response {
   return c.newResponse(JSON.stringify(body), status as ContentfulStatusCode, { 'Content-Type': 'application/json' });
@@ -39,11 +41,13 @@ const REASON: Partial<Record<ContentfulStatusCode, string>> = {
  * The app's onError: an error that escapes a handler answers in JSON, as the
  * deliberate errors do. An HTTPException (the guards throw these) carries its
  * own status; anything else is a fault — 500, and a line in the log, since the
- * caller must not be shown what broke.
+ * caller must not be shown what broke. A fault is reported to the tracker too
+ * (errors.ts, when a DSN is configured); a refusal is not news.
  */
 export function handleError(err: Error, c: Context): Response {
   if (err instanceof HTTPException) return json(c, err.status, { error: err.message || REASON[err.status] || `HTTP ${err.status}` });
   console.error(`Unhandled error (${c.req.method} ${c.req.path}):`, err);
+  void reportError(err, { request: c }, c.env, executionCtxOf(c));
   return json(c, 500, { error: 'Internal Server Error' });
 }
 
@@ -57,26 +61,92 @@ export function slugify(text: unknown): string {
   return base || 'store';
 }
 
+/** The origin of a URL — null when it is not one. A browser sends
+ *  `Origin: null` when it will not say where a request is from. */
+function originOf(url: string): string | null {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Best-effort fixed-window rate limiter, per isolate (Workers keep one isolate
- * warm per POP, so this throttles bursts; it is not a global quota).
+ * CSRF guard for the mutating /api routes — the ones a session cookie can
+ * open. Such a request must prove it comes from the site itself, and the
+ * proof is in two headers a browser sets and page script cannot forge:
+ * `Sec-Fetch-Site` and `Origin`.
+ *  - Carrying neither header is not a browser (curl, a script) and passes.
+ *    That is the residual risk, in one sentence: a browser sets `Origin` on
+ *    every such request and `Sec-Fetch-Site` on every secure one, and the
+ *    SameSite=Lax cookie is not sent cross-site anyway.
+ *  - `Sec-Fetch-Site: cross-site` is refused whatever else the request says.
+ *  - An `Origin` must be the request's own origin or the configured
+ *    PUBLIC_BASE_URL. This is what stops a sibling subdomain: its page is
+ *    same-site, so the Lax cookie does go with the request.
+ *  - A mismatching `Origin` still passes when the browser says `same-origin`:
+ *    a reverse proxy or dev server in front can make the request URL's origin
+ *    differ from the browser's, and the browser's own assertion is the
+ *    stronger evidence (Vite's dev proxy forwards it untouched).
+ *  - /api/webhooks/* is server-to-server, verified by signature, and /api/v1/*
+ *    opens with an API key, not a cookie: the gate is not for them.
  */
-export function rateLimit({ windowMs = 60_000, max = 100 }: { windowMs?: number; max?: number } = {}) {
+export async function csrfGuard(c: Context<AppEnv>, next: Next): Promise<Response | void> {
+  const method = c.req.method;
+  if (method !== 'POST' && method !== 'PUT' && method !== 'PATCH' && method !== 'DELETE') return next();
+  const path = c.req.path;
+  if (path.startsWith('/api/webhooks/') || path.startsWith('/api/v1/')) return next();
+
+  // what the browser says of the request, and where it says the request is from
+  const fetchSite = c.req.header('sec-fetch-site');
+  const origin = c.req.header('origin');
+  if (fetchSite === 'cross-site') return json(c, 403, { error: 'Cross-site request refused' });
+  if (origin !== undefined) {
+    const from = originOf(origin);
+    const own = new URL(c.req.url).origin;
+    const site = originOf(c.get('config').publicBaseUrl);
+    const allowed = from !== null && (from === own || from === site);
+    if (!allowed && fetchSite !== 'same-origin') return json(c, 403, { error: 'Cross-site request refused' });
+  }
+  await next();
+}
+
+/**
+ * Rate limiter for a route, by the caller's address. With its binding — a
+ * Rate Limiting binding of wrangler.jsonc, taken from the env by name — the
+ * count is Cloudflare's, kept per location, so the limit holds across the
+ * isolates serving that location (and is approximate: each location counts
+ * for itself). Without one (the unit tests, an older config) it counts in a
+ * fixed window in memory, per isolate: that throttles a burst, and is no
+ * global quota.
+ * `max` and `windowMs` are what that fallback counts by, so they must be the
+ * binding's own limit and period (test/rate-limit.test.ts checks they agree).
+ */
+export function rateLimit({ binding, max, windowMs = 60_000 }: { binding: string; max: number; windowMs?: number }) {
   const hits = new Map<string, { count: number; reset: number }>();
+  const tooMany = (c: Context, retryAfter: number) => {
+    c.header('Retry-After', String(retryAfter));
+    return json(c, 429, { error: 'Too many requests' });
+  };
   return async (c: Context, next: () => Promise<void>) => {
-    const ip =
+    const key =
       c.req.header('cf-connecting-ip') || c.req.header('x-forwarded-for')?.split(',')[0].trim() || 'unknown';
+    const limiter = (c.env as Record<string, unknown>)[binding] as RateLimit | undefined;
+    if (limiter) {
+      const { success } = await limiter.limit({ key });
+      // the binding says nothing of when its window ends: ask for the whole of it
+      if (!success) return tooMany(c, Math.ceil(windowMs / 1000));
+      await next();
+      return;
+    }
     const now = Date.now();
-    let win = hits.get(ip);
+    let win = hits.get(key);
     if (!win || win.reset < now) {
       win = { count: 0, reset: now + windowMs };
-      hits.set(ip, win);
+      hits.set(key, win);
     }
     win.count += 1;
-    if (win.count > max) {
-      c.header('Retry-After', String(Math.ceil((win.reset - now) / 1000)));
-      return json(c, 429, { error: 'Too many requests' });
-    }
+    if (win.count > max) return tooMany(c, Math.ceil((win.reset - now) / 1000));
     await next();
   };
 }

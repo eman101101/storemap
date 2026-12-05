@@ -38,7 +38,7 @@ export default function PricingModal({
 }) {
   const { user, providers, refresh } = useAuth();
   const { openLogin } = useLoginModal();
-  const [busy, setBusy] = useState<'' | 'subscribe' | 'cancel' | 'resume'>('');
+  const [busy, setBusy] = useState<'' | 'subscribe' | 'cancel' | 'resume' | 'manage'>('');
   const [notice, setNotice] = useState(initialNotice || '');
   const [error, setError] = useState(initialError || '');
 
@@ -89,6 +89,21 @@ export default function PricingModal({
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not resume the plan');
     } finally {
+      setBusy('');
+    }
+  };
+
+  const manage = async () => {
+    setBusy('manage');
+    setError('');
+    setNotice('');
+    try {
+      // Stripe's own pages take it from here — the card, the invoices — and
+      // send the browser straight back to where it was
+      const { url } = await api.planPortal(window.location.pathname);
+      window.location.assign(url);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not open the payment pages');
       setBusy('');
     }
   };
@@ -166,6 +181,18 @@ export default function PricingModal({
                 {plan.cancel_at && forSale && (
                   <button type="button" className="btn sm" disabled={busy !== ''} onClick={resume}>
                     {busy === 'resume' ? 'Resuming…' : 'Resume the plan'}
+                  </button>
+                )}
+                {forSale && (
+                  <button
+                    type="button"
+                    className="btn sm"
+                    style={{ marginLeft: 'auto' }}
+                    disabled={busy !== ''}
+                    onClick={manage}
+                    title="Change card or see invoices — opens Stripe's payment pages"
+                  >
+                    {busy === 'manage' ? 'Opening Stripe…' : 'Manage payment'}
                   </button>
                 )}
               </div>

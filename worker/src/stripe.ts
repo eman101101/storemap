@@ -268,6 +268,41 @@ export async function setPlanCancellation(env: Env, user: UserRow, cancel: boole
   return planStatus((await first(env, 'SELECT * FROM users WHERE id = ?', user.id)) as UserRow);
 }
 
+/** A link to Stripe's Customer Portal — the card, the invoices. It opens for a
+ *  Stripe customer, so only an account that has been through Checkout has one. */
+export async function createPortalSession(
+  env: Env,
+  publicBaseUrl: string,
+  {
+    user,
+    returnPath,
+    fetchImpl = fetch,
+  }: { user: { id: string; stripe_customer_id?: string }; returnPath?: unknown; fetchImpl?: Fetch },
+): Promise<{ url: string }> {
+  if (!env.STRIPE_SECRET_KEY) throw new Error('Stripe is not configured');
+  if (!user.stripe_customer_id) throw new Error('This account has no billing history');
+  const params = new URLSearchParams();
+  params.set('customer', user.stripe_customer_id);
+  // where Stripe sends the browser back from its portal, as from Checkout
+  params.set('return_url', publicBaseUrl + safeReturnPath(returnPath));
+
+  const session = await stripeCall<Record<string, unknown>>(
+    env,
+    '/billing_portal/sessions',
+    { method: 'POST', body: params.toString() },
+    fetchImpl,
+  );
+  // the browser is sent to this as it is: it has to be a link to Stripe's pages, over https
+  let usable = false;
+  try {
+    usable = new URL(String(session?.url || '')).protocol === 'https:';
+  } catch {
+    /* not a URL at all */
+  }
+  if (!usable) throw new Error('Stripe returned no portal URL');
+  return { url: String(session.url) };
+}
+
 /* ---- webhooks ---- */
 
 export async function handleStripeWebhookEvent(env: Env, event: Record<string, any>): Promise<Record<string, unknown>> {

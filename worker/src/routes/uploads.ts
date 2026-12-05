@@ -18,7 +18,7 @@ const ALLOWED: Record<string, { ext: string; magic: (b: Uint8Array) => boolean }
   },
 };
 
-const limiter = rateLimit({ windowMs: 60_000, max: 20 });
+const limiter = rateLimit({ binding: 'RL_STRICT', windowMs: 60_000, max: 20 });
 
 app.post('/', requireAuth, limiter, async (c) => {
   const env = c.env;

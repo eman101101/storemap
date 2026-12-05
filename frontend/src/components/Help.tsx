@@ -5,11 +5,12 @@
  * in — neither needs an account) and, once signed in, every session of the
  * account at once.
  */
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Modal } from './ui';
 import { useTheme } from '../theme';
-import { getViewPref, setViewPref, getEnginePref, setEnginePref, type MapView, type EnginePref } from '../lib/prefs';
+import { getViewPref, setViewPref, getEnginePref, setEnginePref, getEngineGuard, type MapView, type EnginePref, type EngineGuard } from '../lib/prefs';
+import { getFrameStats, subscribeFrameStats, type FrameStats } from '../lib/frameGuard';
 import { MOON_ICON, SUN_ICON } from './ThemeSettings';
 import { useAuth } from '../contexts';
 import { api } from '../api';
@@ -157,12 +158,27 @@ function Segmented<T extends string>({
   );
 }
 
+/** The line under the renderer switch: this device's engine, and what its WebGL has shown of itself. */
+function engineReadout(engine: EnginePref, stats: FrameStats, guard: EngineGuard): string {
+  const ms = stats.avgMs === null ? null : Math.round(stats.avgMs);
+  if (engine === 'webgl') return ms === null ? 'WebGL · not measured yet' : `WebGL · ${ms} ms per frame`;
+  // the figure is this visit's only; why this device is on Classic is written down for good
+  if (stats.tripped && ms !== null) return `Classic · WebGL averaged ${ms} ms per frame on this device, so the map switched to Classic`;
+  if (guard === 'auto') return 'Classic · WebGL ran slowly on this device, so the map switched to Classic';
+  return 'Classic · WebGL not measured on this device';
+}
+
 export function SettingsModal({ onClose }: { onClose: () => void }) {
   const { mode, setMode } = useTheme();
   const { user, refresh } = useAuth();
   const navigate = useNavigate();
   const [view, setView] = useState<MapView>(getViewPref);
   const [engine, setEngine] = useState<EnginePref>(getEnginePref);
+  // the frame guard's figure for this device's WebGL, kept current as it is
+  // measured — read from the guard itself, not passed down from the map:
+  // Settings opens from the site's own menu, where no map is in sight
+  const [frameStats, setFrameStats] = useState(getFrameStats);
+  useEffect(() => subscribeFrameStats(() => setFrameStats(getFrameStats())), []);
   const [signingOut, setSigningOut] = useState(false);
 
   /** End this account's sessions on every device, and leave as signed out. */
@@ -219,9 +235,11 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
             { value: 'classic', label: 'Classic' },
           ]}
         />
+        <p className="muted">{engineReadout(engine, frameStats, getEngineGuard())}</p>
         <p className="muted">
           How the 3D map is drawn. WebGL (three.js) hands the drawing to the GPU; Classic is the original canvas
-          renderer. A device without WebGL2 uses Classic.
+          renderer. A device without WebGL2 uses Classic — and so does one where WebGL draws too slowly: the map
+          switches by itself, once. The figure above is the average time between frames while you drag the map.
         </p>
       </section>
       {user && (

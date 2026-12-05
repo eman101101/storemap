@@ -1,6 +1,6 @@
 import type { StoreMember, MemberRole,
   AuthInfo, Category, Floor, MapElementRow, Product, ProductFacings, ProductLocation, PhotoPlan, PublicStorePayload, SearchResult, ShelfWindow,
-  Store, StoreFull, StoreSummary, StockRow, StockMovement, ApiKeyRow, SearchAnalytics, ItemReport, DirectoryStore,
+  Store, StoreFull, StoreSummary, StockRow, StockMovement, ApiKeyRow, SearchAnalytics, ItemReport, DirectoryStore, AuditEntry, ProductsPage,
 } from './types';
 import { compressImage } from './lib/image';
 
@@ -41,6 +41,27 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 const json = (body: unknown) => JSON.stringify(body);
 
+/** A row of a CSV import the owner has to look at. `row` is numbered the way a
+ *  spreadsheet numbers them: the header is row 1, the first row of data is 2. */
+export interface CsvRowError {
+  row: number;
+  name: string;
+  sku: string;
+  error: string;
+  /** false: the row was not saved. true: it was saved, with a value left out of the save. */
+  imported: boolean;
+}
+
+/** What one CSV import request answers. */
+export interface CsvImportResult {
+  imported: number;
+  total: number;
+  /** At most 500 rows, in file order — see `errors_more`. */
+  errors: CsvRowError[];
+  /** How many more rows need attention than `errors` can list. */
+  errors_more: number;
+}
+
 export const api = {
   me: () => request<AuthInfo>('/api/auth/me'),
   /** Start the Photo plan: a subscription, sold through Stripe Checkout.
@@ -59,6 +80,13 @@ export const api = {
   /** End the plan when the month paid for runs out — and undo that. */
   planCancel: () => request<{ ok: boolean; photo_plan: PhotoPlan }>('/api/auth/plan/cancel', { method: 'POST' }),
   planResume: () => request<{ ok: boolean; photo_plan: PhotoPlan }>('/api/auth/plan/resume', { method: 'POST' }),
+  /** Open Stripe's Customer Portal (change card, see invoices) — a link the
+   *  browser is sent to. `returnPath` is where Stripe sends it back from. */
+  planPortal: (returnPath?: string) =>
+    request<{ url: string }>('/api/auth/plan/portal', {
+      method: 'POST',
+      body: json({ returnPath }),
+    }),
   /** End every session of this account, on every device (see `logout`). */
   logoutEverywhere: () => request<{ ok: true }>('/api/auth/logout', { method: 'POST', body: json({ everywhere: true }) }),
   /** Exchange the Hanko session (the widget's `hanko` cookie rides along
@@ -131,6 +159,15 @@ export const api = {
     request<{ invitation: { storeName: string; role: string; email: string } }>(`/api/invitations/${token}`),
   acceptInvitation: (token: string) =>
     request<{ storeId: string; role: string }>(`/api/invitations/${token}/accept`, { method: 'POST' }),
+  /** The store's activity log (managers and owners), newest first.
+   *  `before` is the id of the last entry already listed; `limit` caps the page. */
+  storeAudit: (storeId: string, { limit, before }: { limit?: number; before?: string } = {}) => {
+    const qs = new URLSearchParams();
+    if (limit !== undefined) qs.set('limit', String(limit));
+    if (before) qs.set('before', before);
+    const query = qs.toString();
+    return request<{ entries: AuditEntry[]; more: boolean }>(`/api/stores/${storeId}/audit${query ? `?${query}` : ''}`);
+  },
   myStores: () => request<{ stores: StoreSummary[] }>('/api/stores/mine'),
   createStore: (body: Partial<Store>) =>
     request<{ store: Store }>('/api/stores', { method: 'POST', body: json(body) }),
@@ -277,6 +314,13 @@ export const api = {
     request<ShelfWindow>(`/api/public/stores/${slug}/shelves/${shelfId}/window?u=${u.toFixed(5)}&each=${each}`),
   /** a product with everywhere it faces — for an item the map payload did not carry */
   publicProduct: (slug: string, id: string): Promise<ProductFacings> => request<ProductFacings>(`/api/public/stores/${slug}/products/${id}`),
+  /** the items after the map payload's (a store too big for the map: its
+   *  `products_page`), a page at a time. No offline fallback, as the map has:
+   *  the service worker keeps public store maps only, never a page — and a
+   *  saved map's cursor would be out of date long before it was used. A 409
+   *  says the store has changed since its map was loaded: load the map again. */
+  publicProductsPage: (slug: string, cursor: string): Promise<ProductsPage> =>
+    request<ProductsPage>(`/api/public/stores/${slug}/products?cursor=${encodeURIComponent(cursor)}`),
   /** Report a search to the store's analytics — fire-and-forget. sendBeacon
    *  survives the page unloading, and a failing call never delays a search. */
   searchEvent: (slug: string, body: { q: string; hits?: number; clicked?: string }): void => {
@@ -311,8 +355,11 @@ export const api = {
   revokeApiKey: (keyId: string) =>
     request<{ ok: true }>(`/api/stores/keys/${keyId}`, { method: 'DELETE' }),
 
+  /** Import products (and stock counts) from CSV text: a header row and at
+   *  most 4,999 rows of data — a bigger file is cut into such requests before
+   *  it is sent (lib/csvPreview.ts, chunkCsv). */
   importCsv: (storeId: string, csv: string) =>
-    request<{ imported: number; total: number }>(`/api/stores/${storeId}/integrations/csv`, {
+    request<CsvImportResult>(`/api/stores/${storeId}/integrations/csv`, {
       method: 'POST',
       body: json({ csv }),
     }),

@@ -71,32 +71,37 @@ export function storesForUser(env: Env, userId: string) {
   );
 }
 
-/** Members list: the implicit owner + explicit rows, with user info. */
+/** Members list: the implicit owner + explicit rows, with user info — and, for
+ *  a member, who invited them (by display name; the owner was never invited). */
 export async function listMembers(env: Env, storeId: string) {
   const owner = await first(
     env,
-    `SELECT u.id AS user_id, u.email, u.name, 'owner' AS role, u.created_at AS joined_at
+    `SELECT u.id AS user_id, u.email, u.name, 'owner' AS role, u.created_at AS joined_at,
+            '' AS invited_by, NULL AS invited_by_name
      FROM stores s JOIN users u ON u.id = s.owner_id WHERE s.id = ?`,
     String(storeId)
   );
   const members = await all(
     env,
-    `SELECT m.user_id, u.email, u.name, m.role, m.created_at AS joined_at
+    `SELECT m.user_id, u.email, u.name, m.role, m.created_at AS joined_at,
+            m.invited_by, COALESCE(NULLIF(inv.name, ''), inv.email) AS invited_by_name
      FROM store_members m JOIN users u ON u.id = m.user_id
+     LEFT JOIN users inv ON inv.id = m.invited_by
      WHERE m.store_id = ? ORDER BY m.created_at`,
     String(storeId)
   );
   return owner ? [owner, ...members] : members;
 }
 
-/** Create an invitation; returns the raw token (only its hash is stored). */
-export async function createInvitation(env: Env, storeId: string, email: string, role: string, ttlHours = 48): Promise<string> {
+/** Create an invitation; returns the raw token (only its hash is stored).
+ *  `invitedBy` is the user id of who sent it. */
+export async function createInvitation(env: Env, storeId: string, email: string, role: string, invitedBy = '', ttlHours = 48): Promise<string> {
   const token = randomToken(24);
   const expires = new Date(Date.now() + ttlHours * 3600_000).toISOString();
   await run(
     env,
-    `INSERT INTO invitations (id, store_id, email, role, token_hash, expires_at) VALUES (?, ?, ?, ?, ?, ?)`,
-    newId(), String(storeId), email.toLowerCase().slice(0, 200), role, await sha256Hex(token), expires
+    `INSERT INTO invitations (id, store_id, email, role, token_hash, expires_at, invited_by) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    newId(), String(storeId), email.toLowerCase().slice(0, 200), role, await sha256Hex(token), expires, String(invitedBy)
   );
   return token;
 }
@@ -133,11 +138,15 @@ export async function acceptInvitation(env: Env, token: string, user: Pick<UserR
   if (owner && String(owner.email).toLowerCase() === String(inv.email)) {
     return { error: 'This email owns the store and cannot join it as a member.', status: 403 };
   }
+  // The invitation's sender is kept on the member. A member who takes a second
+  // invitation keeps the inviter they already have when this one names none (it
+  // was sent before senders were recorded) — an empty value never replaces one.
   await run(
     env,
-    `INSERT INTO store_members (id, store_id, user_id, role) VALUES (?, ?, ?, ?)
-     ON CONFLICT(store_id, user_id) DO UPDATE SET role = excluded.role`,
-    newId(), inv.store_id, user.id, inv.role
+    `INSERT INTO store_members (id, store_id, user_id, role, invited_by) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(store_id, user_id) DO UPDATE SET role = excluded.role,
+       invited_by = CASE WHEN excluded.invited_by = '' THEN store_members.invited_by ELSE excluded.invited_by END`,
+    newId(), inv.store_id, user.id, inv.role, String(inv.invited_by ?? '')
   );
   await run(env, `UPDATE invitations SET accepted_at = datetime('now') WHERE id = ?`, inv.id);
   return { storeId: String(inv.store_id), role: String(inv.role) };

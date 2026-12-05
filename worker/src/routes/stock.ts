@@ -8,6 +8,7 @@ import { ownedStore, catalogCap } from '../ownership';
 import { sentText } from '../validate';
 import { adjustStock, setStock, stockForStore, movementsForStore, generateApiKey, hashKey } from '../stock';
 import { requireAuth } from '../session';
+import { recordAudit } from '../audit';
 
 const app = new Hono<StoreEnv>();
 // Every route here needs a signed-in member of the store: 401 for anybody else.
@@ -77,19 +78,27 @@ app.post('/:storeId/keys', storeOf, async (c) => {
   const { key, prefix } = await generateApiKey();
   const id = newId();
   await run(env, 'INSERT INTO store_api_keys (id, store_id, name, key_hash, key_prefix) VALUES (?, ?, ?, ?, ?)', id, String(store.id), name, await hashKey(key), prefix);
+  // The log says which key by label and prefix — the key itself, which is
+  // shown exactly once below and then never again, never reaches it.
+  await recordAudit(env, { storeId: String(store.id), actorId: c.get('user').id, action: 'apikey.create', target: id, detail: `${name} (${prefix})` });
   // The full key is shown exactly once — only its hash is stored.
   return json(c, 201, { key: { id, name, key_prefix: prefix, created_at: new Date().toISOString() }, api_key: key });
 });
 
 app.delete('/keys/:keyId', async (c) => {
   const env = c.env;
+  // the key's store, label and state ride along for the log
   const row = await first(
     env,
-    'SELECT k.id, s.owner_id FROM store_api_keys k JOIN stores s ON s.id = k.store_id WHERE k.id = ?',
+    'SELECT k.id, k.name, k.key_prefix, k.revoked, k.store_id, s.owner_id FROM store_api_keys k JOIN stores s ON s.id = k.store_id WHERE k.id = ?',
     String(c.req.param('keyId'))
   );
   if (!row || row.owner_id !== c.get('user').id) return notFound(c, 'Key not found');
   await run(env, 'UPDATE store_api_keys SET revoked = 1 WHERE id = ?', row.id);
+  // a key revoked already is not revoked again: the route still says ok, and there is nothing new to record
+  if (!row.revoked) {
+    await recordAudit(env, { storeId: String(row.store_id), actorId: c.get('user').id, action: 'apikey.revoke', target: String(row.id), detail: `${row.name} (${row.key_prefix})` });
+  }
   return json(c, 200, { ok: true });
 });
 

@@ -80,6 +80,10 @@ export default function SearchBox({
   onPickSection,
   /** key of the section the map is on — its row reads selected */
   activeSectionKey = null,
+  /** what stands under the rows at the end of the list (a store too big for
+   *  its map offers more items there) — apart from the rows: the keys never
+   *  step to it */
+  footer,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -94,6 +98,7 @@ export default function SearchBox({
   placeholder: string;
   label?: string;
   focusedId?: string | null;
+  footer?: ReactNode;
 }) {
   const [activeIdx, setActiveIdx] = useState(-1);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -239,6 +244,7 @@ export default function SearchBox({
               );
             })
           )}
+          {footer}
         </div>
       )}
     </div>

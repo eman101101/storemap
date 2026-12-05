@@ -188,13 +188,13 @@ describe('stock, API keys and CSV', () => {
 
     // The CSV routes are gated by rank, not by the catalogue capability: Layout
     // outranks Stock and may use them (as it always could).
-    expect(await outcome(layout, 'POST', `/api/stores/${store.id}/integrations/csv`, { csv: 'name,sku\nPeas,PEA' })).toEqual({ status: 200, body: { imported: 1, total: 1 } });
+    expect(await outcome(layout, 'POST', `/api/stores/${store.id}/integrations/csv`, { csv: 'name,sku\nPeas,PEA' })).toEqual({ status: 200, body: { imported: 1, total: 1, errors: [], errors_more: 0 } });
     const anonymous = { status: 401, body: { error: 'Authentication required' } };
     expect(await outcome(api.anon, 'POST', `/api/stores/${store.id}/integrations/csv`, { csv: 'name,sku' })).toEqual(anonymous);
     expect(await outcome(api.anon, 'GET', `/api/stores/${store.id}/catalog.csv`)).toEqual(anonymous);
     expect(await outcome(stock, 'POST', `/api/stores/${store.id}/integrations/csv`, { csv: 'name,sku,quantity\nBeans,ABC,10\nBread,BRD' })).toEqual({
       status: 200,
-      body: { imported: 2, total: 2 },
+      body: { imported: 2, total: 2, errors: [], errors_more: 0 },
     });
     expect(await outcome(stock, 'POST', `/api/stores/${store.id}/integrations/csv`, { csv: 'name,sku' })).toEqual({
       status: 400,

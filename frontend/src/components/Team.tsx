@@ -3,12 +3,59 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../contexts';
 import { Modal, copyToClipboard } from './ui';
+import type { AuditEntry, StoreMember } from '../types';
 
-/** Team management modal — roster, invite with copyable link, role changes. */
+/** Who may read the activity log: the API answers 403 to anyone else. */
+const canSeeActivity = (role: string) => role === 'owner' || role === 'manager';
+
+/** Who invited a member, as the roster says it — '' when there is nobody to name. */
+const inviterOf = (m: StoreMember) => m.invited_by_name || (m.invited_by ? 'a removed account' : '');
+
+/** The name in a "Name (slug)" or "label (prefix)" detail: all before its last bracketed part. */
+const named = (detail: string) => detail.replace(/ \([^()]*\)$/, '');
+
+/** One entry of the log as a sentence: who did what. `detail` is read in the
+ *  shape its action keeps it (the Worker's AUDIT_ACTIONS, in types.ts, says which). */
+function auditLine(e: AuditEntry): string {
+  const who = e.actor_name;
+  const member = e.target_name || 'a removed account';
+  switch (e.action) {
+    case 'member.invite': return `${who} invited ${e.target} as ${e.detail}`;
+    case 'member.role': {
+      const [from, to] = e.detail.split(' → ');
+      return `${who} changed ${member}'s role from ${from} to ${to}`;
+    }
+    case 'member.remove': return `${who} removed ${member} (${e.detail})`;
+    case 'member.join': return `${who} joined the team as ${e.detail}`;
+    case 'store.delete': return `${who} deleted the store ${named(e.detail)}`;
+    case 'store.duplicate': return `${who} duplicated this store as ${named(e.detail)}`;
+    case 'store.import': return `${who} imported this store from a file`;
+    case 'shopify.connect': return `${who} connected Shopify (${e.detail})`;
+    case 'shopify.disconnect': return `${who} disconnected Shopify${e.detail ? ` (${e.detail})` : ''}`;
+    case 'shopify.sync': return `${who} synced Shopify (${e.detail})`;
+    case 'apikey.create': return `${who} created API key ${named(e.detail)}`;
+    case 'apikey.revoke': return `${who} revoked API key ${named(e.detail)}`;
+  }
+}
+
+/** How long ago, in the words the editor's history panel uses (relTime in editor/HistoryPanel.tsx). */
+function relTime(ms: number): string {
+  const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+  if (s < 45) return 'just now';
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h} h ago`;
+  return `${Math.round(h / 24)} d ago`;
+}
+
+/** Team management modal — roster, invite with copyable link, role changes, and the log of what was done. */
 export function TeamModal({ storeId, onClose }: { storeId: string; onClose: () => void }) {
   const { user } = useAuth();
-  const [members, setMembers] = useState<{ user_id: string; email: string; name: string; role: string }[] | null>(null);
+  const [members, setMembers] = useState<StoreMember[] | null>(null);
   const [myRole, setMyRole] = useState('viewer');
+  // the latest entries of the log — null until they are read (and for everyone the API would refuse)
+  const [activity, setActivity] = useState<AuditEntry[] | null>(null);
   const [email, setEmail] = useState('');
   const [role, setRole] = useState('stock');
   const [inviteUrl, setInviteUrl] = useState('');
@@ -16,7 +63,14 @@ export function TeamModal({ storeId, onClose }: { storeId: string; onClose: () =
   const [copied, setCopied] = useState(false);
   const [removing, setRemoving] = useState<{ user_id: string; email: string; name: string } | null>(null);
 
-  const load = useCallback(() => { api.members(storeId).then((r) => { setMembers(r.members); setMyRole(r.role); }).catch((e) => setError(e.message)); }, [storeId]);
+  const load = useCallback(() => {
+    api.members(storeId).then((r) => {
+      setMembers(r.members);
+      setMyRole(r.role);
+      // read only where the API would answer: a viewer's log is not theirs to see
+      if (canSeeActivity(r.role)) api.storeAudit(storeId, { limit: 30 }).then((a) => setActivity(a.entries)).catch(() => setError('Could not load the activity log'));
+    }).catch((e) => setError(e.message));
+  }, [storeId]);
   useEffect(() => { load(); }, [load]);
 
   const invite = async (e: React.FormEvent) => {
@@ -26,6 +80,7 @@ export function TeamModal({ storeId, onClose }: { storeId: string; onClose: () =
       const r = await api.inviteMember(storeId, email, role);
       setInviteUrl(r.inviteUrl);
       setEmail('');
+      load(); // the log shows the invite among the latest
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Invite failed');
     }
@@ -69,6 +124,7 @@ export function TeamModal({ storeId, onClose }: { storeId: string; onClose: () =
                 <div className="member-info">
                   <b>{m.name || m.email}</b>
                   <span className="muted">{m.email}</span>
+                  {inviterOf(m) && <span className="muted">invited by {inviterOf(m)}</span>}
                 </div>
                 <span className={`badge ${m.role === 'owner' ? '' : 'gray'}`}>{m.role}</span>
                 {canManage && m.role !== 'owner' && (
@@ -125,6 +181,23 @@ export function TeamModal({ storeId, onClose }: { storeId: string; onClose: () =
           </>
         )}
         {!canInvite && <p className="muted" style={{ marginTop: 12 }}>Only owners and managers can invite.</p>}
+        {canSeeActivity(myRole) && activity !== null && (
+          <>
+            <div className="divider">recent activity</div>
+            <ul className="activity-list" aria-label="Recent activity">
+              {activity.length === 0 ? (
+                <li className="muted">No activity yet.</li>
+              ) : (
+                activity.map((e) => (
+                  <li key={e.id}>
+                    <span>{auditLine(e)}</span>
+                    <span className="muted">{relTime(e.created_at * 1000)}</span>
+                  </li>
+                ))
+              )}
+            </ul>
+          </>
+        )}
         <div className="modal-actions">
           <span className="muted" style={{ marginRight: 'auto', fontSize: 12 }}>You are: {myRole}{user ? ` · ${user.email}` : ''}</span>
           <button className="btn" onClick={onClose}>Close</button>

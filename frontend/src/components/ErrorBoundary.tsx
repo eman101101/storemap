@@ -5,6 +5,7 @@
  */
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
+import { reportClientError } from '../lib/reporter';
 
 interface State {
   error: Error | null;
@@ -19,6 +20,11 @@ export default class ErrorBoundary extends Component<{ children: ReactNode }, St
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('The page failed to render', error, info.componentStack);
+    // React has caught it, so the window's own listeners (installGlobalReporter)
+    // never see it: this is its one report. The first name on React's stack is
+    // the component that was rendering when it broke.
+    const component = info.componentStack?.match(/^\s*at\s+([^\s(]+)/m)?.[1];
+    void reportClientError(error, { component, componentStack: info.componentStack ?? undefined, tags: { source: 'error-boundary' } });
   }
 
   render() {

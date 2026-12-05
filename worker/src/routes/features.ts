@@ -11,6 +11,7 @@ import { verifyWebsite, verifyDns, newVerifyToken, normalizeWebsite } from '../v
 import { run } from '../db';
 import * as shopify from '../shopify';
 import { requireAuth } from '../session';
+import { recordAudit } from '../audit';
 
 /** Every feature route is about one store — `/api/stores/:storeId/…` — that
  *  the caller manages. `featureStore` loads it (access-checked) onto the
@@ -57,6 +58,8 @@ features.post('/:storeId/integrations/shopify', featureStore, async (c) => {
   try {
     const probed = await shopify.probeShopify(shop, token);
     await shopify.saveIntegration(c.env, String(store.id), { shop, token, secret });
+    // the domain only: the token itself never reaches the log
+    await recordAudit(c.env, { storeId: String(store.id), actorId: c.get('user').id, action: 'shopify.connect', detail: shop });
     return json(c, 200, { connected: true, shop, shopName: probed?.name ?? null });
   } catch (err) {
     return badRequest(c, `Shopify did not accept these credentials: ${(err as Error).message}`);
@@ -71,6 +74,8 @@ features.post('/:storeId/integrations/shopify/sync', featureStore, async (c) => 
     const summary = await shopify.syncStore(env, sid);
     const cfg = JSON.parse((await shopify.integrationFor(env, sid))?.config ?? '{}');
     await run(env, "UPDATE integrations SET config = ? WHERE store_id = ? AND provider = 'shopify'", JSON.stringify({ ...cfg, lastSummary: { ...summary, at: new Date().toISOString() } }), sid);
+    // A sync by hand is somebody's act; the hourly job's is not, and it never comes through here.
+    await recordAudit(env, { storeId: sid, actorId: c.get('user').id, action: 'shopify.sync', detail: `${summary.created} created, ${summary.updated} updated` });
     return json(c, 200, summary);
   } catch (err) {
     await run(env, "UPDATE integrations SET last_error = ? WHERE store_id = ? AND provider = 'shopify'", String((err as Error).message).slice(0, 500), sid);
@@ -78,8 +83,23 @@ features.post('/:storeId/integrations/shopify/sync', featureStore, async (c) => 
   }
 });
 
+/** The shop domain an integration row was connected to — '' for a config that no longer parses. */
+function shopDomainOf(row: { config?: unknown }): string {
+  try {
+    return String((JSON.parse(String(row.config ?? '{}')) as { shop?: unknown }).shop ?? '');
+  } catch {
+    return '';
+  }
+}
+
 features.delete('/:storeId/integrations/shopify', featureStore, async (c) => {
-  await shopify.removeIntegration(c.env, String(c.get('store').id));
+  const env = c.env;
+  const sid = String(c.get('store').id);
+  // which shop it was has to be read before the row goes
+  const connected = await shopify.integrationFor(env, sid);
+  await shopify.removeIntegration(env, sid);
+  // nothing was connected: nothing was disconnected, and there is nothing to record
+  if (connected) await recordAudit(env, { storeId: sid, actorId: c.get('user').id, action: 'shopify.disconnect', detail: shopDomainOf(connected) });
   return json(c, 200, { ok: true });
 });
 

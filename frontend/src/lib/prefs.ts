@@ -25,6 +25,8 @@ export function setViewPref(view: MapView): void {
 }
 
 const ENGINE_KEY = 'storemap.engine';
+/** Why this device is on the engine it is — see EngineGuard. */
+const ENGINE_GUARD_KEY = 'storemap.engine.guard';
 
 /**
  * How the 3D map is drawn. 'webgl' is three.js on the GPU (threeScene.ts);
@@ -46,11 +48,60 @@ export function getEnginePref(): EnginePref {
   }
 }
 
+/** Choosing an engine is a person's say, and it retires the frame guard: see setEnginePref. */
 export function setEnginePref(engine: EnginePref): void {
   try {
     localStorage.setItem(ENGINE_KEY, engine);
+    localStorage.setItem(ENGINE_GUARD_KEY, 'off');
   } catch {
     /* private mode */
   }
   window.dispatchEvent(new Event(ENGINE_EVENT));
+}
+
+/**
+ * Whether the frame guard (frameGuard.ts) may switch this device from WebGL
+ * to the classic engine when WebGL draws too slowly here.
+ *
+ *   'on'    a first visit — nothing stored, or anything but the two below
+ *   'auto'  the guard switched this device
+ *   'off'   a person chose an engine on it; the guard never overrides a person
+ *
+ * A test suite that must never be switched opts out by writing 'off' there
+ * before the page loads.
+ */
+export type EngineGuard = 'on' | 'off' | 'auto';
+
+export function getEngineGuard(): EngineGuard {
+  try {
+    const stored = localStorage.getItem(ENGINE_GUARD_KEY);
+    return stored === 'off' || stored === 'auto' ? stored : 'on';
+  } catch {
+    return 'on'; // private mode
+  }
+}
+
+export function engineGuardEnabled(): boolean {
+  return getEngineGuard() === 'on';
+}
+
+/**
+ * The frame guard found WebGL too slow on this device: switch to the classic
+ * engine, and mark it the guard's doing so no one is left wondering why.
+ * Announced like a choice is, so every open map switches at once — with
+ * `detail.auto` on the event, so a map can tell its shopper the reason.
+ */
+export function autoDowngradeEngine(): void {
+  try {
+    localStorage.setItem(ENGINE_KEY, 'classic');
+    localStorage.setItem(ENGINE_GUARD_KEY, 'auto');
+  } catch {
+    /* private mode: this page still hears the event below */
+  }
+  window.dispatchEvent(new CustomEvent(ENGINE_EVENT, { detail: { auto: true } }));
+}
+
+/** Whether an ENGINE_EVENT is the guard switching the engine, not a person choosing one. */
+export function isAutoEngineEvent(e: Event): boolean {
+  return e instanceof CustomEvent && (e.detail as { auto?: boolean } | null)?.auto === true;
 }

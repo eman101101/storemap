@@ -4,6 +4,7 @@
 import { Hono } from 'hono';
 import type { AppEnv, Env } from '../config';
 import { json } from '../http';
+import { executionCtxOf, reportError } from '../errors';
 import { webhookHmacValid, handleWebhook, storeIdForShop, credentialsFor } from '../shopify';
 import { verifyStripeSignature, handleStripeWebhookEvent } from '../stripe';
 
@@ -37,6 +38,8 @@ webhooks.post('/shopify', async (c) => {
     return json(c, 200, { ok: true, result });
   } catch (err) {
     console.error('Shopify webhook failed:', (err as Error).message);
+    // the most valuable failure to hear about: a shop whose events are dropped, and retried, and given up on
+    void reportError(err, { request: c, tags: { webhook: 'shopify', topic, store: storeId } }, env, executionCtxOf(c));
     return json(c, 200, { ok: false, error: 'Webhook could not be processed' });
   }
 });
@@ -63,6 +66,7 @@ webhooks.post('/stripe', async (c) => {
     return json(c, 200, { ok: true, result });
   } catch (err) {
     console.error('Stripe webhook failed:', (err as Error).message);
+    void reportError(err, { request: c, tags: { webhook: 'stripe', event_type: event?.type, event: event?.id } }, env, executionCtxOf(c));
     return json(c, 500, { ok: false, error: 'Webhook could not be processed' });
   }
 });

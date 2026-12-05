@@ -13,6 +13,10 @@ type Params = unknown[];
 // SQLite binds numbers, strings and blobs; D1 also takes booleans
 const bindable = (v: unknown) => (typeof v === 'boolean' ? (v ? 1 : 0) : v === undefined ? null : v);
 
+/** A statement that answers rows — a SELECT, a PRAGMA. */
+const answersRows = (s: { sql?: string; all?: unknown }) =>
+  !!s.sql && typeof s.all === 'function' && /^\s*(?:SELECT|PRAGMA)\b/i.test(s.sql);
+
 export function sqliteEnv(vars: Record<string, string | undefined> = {}): { env: Env; db: InstanceType<typeof DatabaseSync>; close(): void } {
   const db = new DatabaseSync(':memory:');
   db.exec('PRAGMA foreign_keys = ON');
@@ -21,6 +25,7 @@ export function sqliteEnv(vars: Record<string, string | undefined> = {}): { env:
     prepare(sql: string) {
       let params: Params = [];
       const statement = {
+        sql, // so batch() can tell a statement that answers rows from one that changes them
         bind(...p: unknown[]) {
           params = p.map(bindable);
           return statement;
@@ -38,11 +43,13 @@ export function sqliteEnv(vars: Record<string, string | undefined> = {}): { env:
       };
       return statement;
     },
-    async batch(statements: { run: () => Promise<unknown> }[]) {
+    async batch(statements: { sql?: string; run: () => Promise<unknown>; all?: () => Promise<unknown> }[]) {
       db.exec('BEGIN');
       try {
         const out = [];
-        for (const s of statements) out.push(await s.run());
+        // D1 answers a batch's SELECTs (and PRAGMAs) with their rows, as it does
+        // outside one: run() would give them none
+        for (const s of statements) out.push(await (answersRows(s) ? s.all!() : s.run()));
         db.exec('COMMIT');
         return out;
       } catch (err) {

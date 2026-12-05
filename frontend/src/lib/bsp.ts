@@ -1,6 +1,11 @@
 /**
  * Depth ordering for the classic renderer: a BSP tree over the faces, so a
  * frame is one back-to-front traversal whatever the camera does.
+ *
+ * A tree is built by a generator that pauses as it goes. Drained without
+ * stopping it is the plain build; a big floor is built instead a slice at a
+ * time in idle time (idleWork.ts), so the map never stalls on it. Either way
+ * it is the same tree: there is the one algorithm.
  */
 import { type V3 } from './camera3d';
 import { type Face, lerp3 } from './faces';
@@ -49,8 +54,9 @@ function splitFaceByPlane(f: Face, n: V3, d: number): [Face[], Face[]] {
 /**
  * BSP over the scene's faces. Traversed back-to-front from the eye it yields
  * an EXACT draw order for any camera position — the correct-occlusion guarantee
- * a centroid sort can only approximate. Built once per data change and cached
- * with the scene; per-frame cost is a linear traversal.
+ * a centroid sort can only approximate. Built once per data change (one tree
+ * per draw layer, kept for as long as that layer's faces are: see sceneLayers)
+ * and cached with the scene; per-frame cost is a linear traversal.
  *
  * Each node's plane is its splitter face's own, whatever the face's angle.
  * A rotated shelf used to be split on its thinnest bounding-box axis, which is
@@ -66,21 +72,53 @@ function splitFaceByPlane(f: Face, n: V3, d: number): [Face[], Face[]] {
  */
 export const MAX_BSP_DEPTH = 64;
 
-export function buildFaceBSP(faces: Face[], depth = 0): FaceBSP | null {
-  if (faces.length === 0) return null;
-  if (faces.length <= 1 || depth > MAX_BSP_DEPTH) {
-    // a single face (or a rare unresolvably deep leaf): nothing left to order
-    return { n: { x: 1, y: 0, z: 0 }, d: 0, below: null, above: null, faces };
-  }
+/**
+ * Faces of work between one pause of buildFaceBSPSteps and the next — through
+ * the splitter search and the partition alike, so no step runs longer than
+ * this many faces whichever pass it falls in. A pause is placed by the work
+ * done since the last one, not at every node: a pause at every node (each one
+ * relayed up through every `yield*` above it) would still leave the pass of a
+ * node with thousands of faces unbroken, where a tally bounds a slice
+ * whatever sizes the nodes are.
+ */
+export const PAUSE_EVERY_FACES = 2000;
 
-  // splitter: the largest-area face — its own plane becomes the split plane.
-  // Every other face is partitioned/split against it, so the node always
-  // consumes one face and the recursion terminates. Its Newell vector is kept:
-  // twice its area and, normalised, the normal of its plane.
-  let best = 0;
-  let bestArea = -1;
-  let nx = 0, ny = 0, nz = 0;
-  faces.forEach((f, i) => {
+/** Work done since the last pause — shared by every level of one build. */
+interface WorkTally {
+  faces: number;
+}
+
+/** A leaf: faces with nothing left to order, on a placeholder plane. */
+const leafNode = (faces: Face[]): FaceBSP => ({ n: { x: 1, y: 0, z: 0 }, d: 0, below: null, above: null, faces });
+
+/** The largest-area face found so far in a node, and its Newell vector. */
+interface Splitter {
+  index: number;
+  /** twice the face's area */
+  x: number;
+  y: number;
+  z: number;
+  area: number;
+}
+
+/**
+ * The largest-area face from `from` up to `to`, folded into `best`. Its Newell
+ * vector is kept: twice its area and, normalised, the normal of its plane.
+ *
+ * The two passes over a node's faces are where the whole build's time goes,
+ * and they live in plain functions on purpose. Taken a block at a time like
+ * this, the generator that pauses between its blocks built every scene it was
+ * measured on 5–8 % faster than the old recursive build; the same loops
+ * written inside the generator body built them 3–8 % slower.
+ */
+function findSplitter(faces: Face[], from: number, to: number, best: Splitter): void {
+  let index = best.index;
+  let area = best.area;
+  let x = best.x;
+  let y = best.y;
+  let z = best.z;
+  for (let i = from; i < to; i++) {
+    const f = faces[i];
     let cx = 0, cy = 0, cz = 0;
     for (let k = 0; k < f.pts.length; k++) {
       const a = f.pts[k];
@@ -89,42 +127,32 @@ export function buildFaceBSP(faces: Face[], depth = 0): FaceBSP | null {
       cy += a.z * b.x - a.x * b.z;
       cz += a.x * b.y - a.y * b.x;
     }
-    const area = 0.5 * Math.hypot(cx, cy, cz);
-    if (area > bestArea) {
-      bestArea = area;
-      best = i;
-      nx = cx; ny = cy; nz = cz;
+    const faceArea = 0.5 * Math.hypot(cx, cy, cz);
+    if (faceArea > area) {
+      area = faceArea;
+      index = i;
+      x = cx;
+      y = cy;
+      z = cz;
     }
-  });
-  const splitter = faces[best];
-  let n: V3;
-  let d = 0;
-  const normalLen = Math.hypot(nx, ny, nz);
-  if (splitter.line || normalLen < 1e-12) {
-    // a line has no plane of its own (nor has a face without area): take the
-    // axis it has no extent along — the plane that holds it
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
-    for (const p of splitter.pts) {
-      minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
-      minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
-      minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z);
-    }
-    const spans: [number, number, number] = [maxX - minX, maxY - minY, maxZ - minZ];
-    const axis: 0 | 1 | 2 = spans[0] <= spans[1] && spans[0] <= spans[2] ? 0 : spans[1] <= spans[2] ? 1 : 2;
-    n = axis === 0 ? { x: 1, y: 0, z: 0 } : axis === 1 ? { x: 0, y: 1, z: 0 } : { x: 0, y: 0, z: 1 };
-  } else {
-    n = { x: nx / normalLen, y: ny / normalLen, z: nz / normalLen };
   }
-  for (const p of splitter.pts) d += n.x * p.x + n.y * p.y + n.z * p.z;
-  d /= splitter.pts.length;
+  best.index = index;
+  best.area = area;
+  best.x = x;
+  best.y = y;
+  best.z = z;
+}
 
-  const below: Face[] = [];
-  const above: Face[] = [];
-  const onPlane: Face[] = [];
-  faces.forEach((f, i) => {
-    if (i === best) {
+/**
+ * Faces from `from` up to `to`, sorted against the plane n·p = d: behind it,
+ * in front of it, or lying on it. The splitter itself is one of the latter.
+ */
+function partitionFaces(faces: Face[], from: number, to: number, splitter: number, n: V3, d: number, below: Face[], above: Face[], onPlane: Face[]): void {
+  for (let i = from; i < to; i++) {
+    const f = faces[i];
+    if (i === splitter) {
       onPlane.push(f);
-      return;
+      continue;
     }
     let flo = Infinity;
     let fhi = -Infinity;
@@ -148,15 +176,102 @@ export function buildFaceBSP(faces: Face[], depth = 0): FaceBSP | null {
       if (hiFaces.length) above.push(...hiFaces);
       if (!loFaces.length && !hiFaces.length) onPlane.push(f);
     }
-  });
+  }
+}
 
-  return {
-    n,
-    d,
-    below: buildFaceBSP(below, depth + 1),
-    above: buildFaceBSP(above, depth + 1),
-    faces: onPlane,
-  };
+/**
+ * buildFaceBSP as a generator: the same tree, built the same way, pausing
+ * every PAUSE_EVERY_FACES faces. `tally` is how the levels agree on where
+ * the pauses fall: each takes up the count the last left off, so no stretch
+ * of work between two pauses is longer than one node's pass over them — not
+ * one big node's, and not a run of small ones either.
+ */
+function* faceBSPSteps(faces: Face[], depth: number, tally: WorkTally): Generator<void, FaceBSP | null> {
+  if (faces.length === 0) return null;
+  if (faces.length <= 1 || depth > MAX_BSP_DEPTH) {
+    // a single face (or a rare unresolvably deep leaf): nothing left to order
+    return leafNode(faces);
+  }
+  let work = tally.faces;
+
+  // splitter: the largest-area face — its own plane becomes the split plane.
+  // Every other face is partitioned/split against it, so the node always
+  // consumes one face and the recursion terminates.
+  const pick: Splitter = { index: 0, area: -1, x: 0, y: 0, z: 0 };
+  for (let from = 0; from < faces.length; ) {
+    const to = Math.min(faces.length, from + PAUSE_EVERY_FACES - work);
+    findSplitter(faces, from, to, pick);
+    work += to - from;
+    from = to;
+    if (work >= PAUSE_EVERY_FACES) {
+      work = 0;
+      tally.faces = 0;
+      yield;
+    }
+  }
+  const splitter = faces[pick.index];
+  let n: V3;
+  let d = 0;
+  const normalLen = Math.hypot(pick.x, pick.y, pick.z);
+  if (splitter.line || normalLen < 1e-12) {
+    // a line has no plane of its own (nor has a face without area): take the
+    // axis it has no extent along — the plane that holds it
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const p of splitter.pts) {
+      minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+      minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
+      minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z);
+    }
+    const spans: [number, number, number] = [maxX - minX, maxY - minY, maxZ - minZ];
+    const axis: 0 | 1 | 2 = spans[0] <= spans[1] && spans[0] <= spans[2] ? 0 : spans[1] <= spans[2] ? 1 : 2;
+    n = axis === 0 ? { x: 1, y: 0, z: 0 } : axis === 1 ? { x: 0, y: 1, z: 0 } : { x: 0, y: 0, z: 1 };
+  } else {
+    n = { x: pick.x / normalLen, y: pick.y / normalLen, z: pick.z / normalLen };
+  }
+  for (const p of splitter.pts) d += n.x * p.x + n.y * p.y + n.z * p.z;
+  d /= splitter.pts.length;
+
+  const below: Face[] = [];
+  const above: Face[] = [];
+  const onPlane: Face[] = [];
+  for (let from = 0; from < faces.length; ) {
+    const to = Math.min(faces.length, from + PAUSE_EVERY_FACES - work);
+    partitionFaces(faces, from, to, pick.index, n, d, below, above, onPlane);
+    work += to - from;
+    from = to;
+    if (work >= PAUSE_EVERY_FACES) {
+      work = 0;
+      tally.faces = 0;
+      yield;
+    }
+  }
+
+  // the subtrees count on from here
+  tally.faces = work;
+  // an empty list is no subtree and a lone face is a leaf: neither needs a generator of its own
+  const belowTree = below.length === 0 ? null : below.length === 1 ? leafNode(below) : yield* faceBSPSteps(below, depth + 1, tally);
+  const aboveTree = above.length === 0 ? null : above.length === 1 ? leafNode(above) : yield* faceBSPSteps(above, depth + 1, tally);
+  return { n, d, below: belowTree, above: aboveTree, faces: onPlane };
+}
+
+/**
+ * buildFaceBSP step by step. Drained without stopping it IS buildFaceBSP —
+ * the same code, so a tree built that way and one built in idle slices are
+ * alike in every node.
+ */
+export function buildFaceBSPSteps(faces: Face[], depth = 0): Generator<void, FaceBSP | null> {
+  return faceBSPSteps(faces, depth, { faces: 0 });
+}
+
+/** Run a steps generator to its end without stopping, and take its result. */
+function drain<T>(steps: Generator<void, T>): T {
+  let r = steps.next();
+  while (!r.done) r = steps.next();
+  return r.value;
+}
+
+export function buildFaceBSP(faces: Face[], depth = 0): FaceBSP | null {
+  return drain(buildFaceBSPSteps(faces, depth));
 }
 
 /** Emit a node's faces; a multi-face leaf (depth-capped) sorts back-to-front
@@ -190,16 +305,145 @@ export interface LayeredBSP {
   node: FaceBSP | null;
 }
 
-/** One BSP per draw layer (floor → grid → decals → route → solids), sorted. */
-export function buildSceneBSP(faces: Face[]): LayeredBSP[] {
+/** One draw layer's faces, apart from every other layer's. */
+export interface LayerFaces {
+  layer: number;
+  faces: Face[];
+}
+
+const layerOf = (f: Face) => f.layer ?? 2;
+
+/** `faces` by draw layer, each list in the order the faces came. */
+function groupsOf(faces: Face[]): Map<number, Face[]> {
   const groups = new Map<number, Face[]>();
   for (const f of faces) {
-    const layer = f.layer ?? 2;
-    let g = groups.get(layer);
-    if (!g) groups.set(layer, (g = []));
-    g.push(f);
+    const layer = layerOf(f);
+    const g = groups.get(layer);
+    if (g) g.push(f);
+    else groups.set(layer, [f]);
   }
-  return [...groups.entries()]
-    .sort((a, b) => a[0] - b[0])
-    .map(([layer, fs]) => ({ layer, node: buildFaceBSP(fs) }));
+  return groups;
+}
+
+const byLayer = (groups: Map<number, Face[]>) => [...groups.entries()].sort((a, b) => a[0] - b[0]);
+
+/** One BSP per draw layer (floor → grid → decals → route → solids), sorted —
+ *  step by step: the same scene buildSceneBSP gives. */
+export function* buildSceneBSPSteps(faces: Face[]): Generator<void, LayeredBSP[]> {
+  const out: LayeredBSP[] = [];
+  for (const [layer, fs] of byLayer(groupsOf(faces))) {
+    out.push({ layer, node: yield* buildFaceBSPSteps(fs) });
+  }
+  return out;
+}
+
+export function buildSceneBSP(faces: Face[]): LayeredBSP[] {
+  return drain(buildSceneBSPSteps(faces));
+}
+
+// ---- the same scene, layer by layer: only what changed is ever rebuilt ----
+//
+// A flat list is built whole every time it changes, and for the map it changes
+// often — a hover lifts one facing. Split into one list per layer, a list
+// keeps its identity for as long as its faces do, and that identity says
+// whether its tree is still good.
+
+const groupsCache = new WeakMap<Face[], Map<number, Face[]>>();
+const layersCache = new WeakMap<Face[], WeakMap<Face[], LayerFaces[]>>(); // base → over → layers
+
+/** `faces` by draw layer — worked out once per list, remembered while it lives. */
+function groupsHeld(faces: Face[]): Map<number, Face[]> {
+  let groups = groupsCache.get(faces);
+  if (!groups) {
+    groups = groupsOf(faces);
+    groupsCache.set(faces, groups);
+  }
+  return groups;
+}
+
+/** No stocking. A constant, so that asking for a scene without one twice is
+ *  asking for the same layers twice. */
+const NO_FACES: Face[] = [];
+
+/**
+ * The scene's faces as one list per draw layer, in draw order — what the
+ * per-layer cache keys on. `over` (the stocking) follows `base` (the
+ * fixtures) inside its layer: the order the flat [...base, ...over] list
+ * always gave the builder. The same two lists give the very same layer lists
+ * back, and a layer `over` never touches IS `base`'s own list, not a copy —
+ * so a change to the stocking leaves every other layer's list, and tree, as
+ * they were.
+ */
+export function sceneLayers(base: Face[], over: Face[] = NO_FACES): LayerFaces[] {
+  let byOver = layersCache.get(base);
+  const cached = byOver?.get(over);
+  if (cached) return cached;
+  const baseGroups = groupsHeld(base);
+  const overGroups = groupsHeld(over);
+  const layers: LayerFaces[] = [];
+  for (const layer of [...new Set([...baseGroups.keys(), ...overGroups.keys()])].sort((a, b) => a - b)) {
+    const baseFaces = baseGroups.get(layer);
+    const overFaces = overGroups.get(layer);
+    layers.push({ layer, faces: baseFaces ? (overFaces ? baseFaces.concat(overFaces) : baseFaces) : overFaces! });
+  }
+  if (!byOver) {
+    byOver = new WeakMap();
+    layersCache.set(base, byOver);
+  }
+  byOver.set(over, layers);
+  return layers;
+}
+
+/** Finished trees by the list of faces they were built from: a list is built
+ *  once while it lives. */
+const treeCache = new WeakMap<Face[], FaceBSP | null>();
+/** Finished scenes by their layer lists. */
+const sceneCache = new WeakMap<LayerFaces[], LayeredBSP[]>();
+
+/**
+ * Past this many faces in the layers still to build, the classic engine
+ * builds them a slice at a time in idle time instead of in one go (see
+ * Map3D); at or under it, all at once. Where the line falls: on the one
+ * desktop this was measured on, the corner-store example (1,900 faces) put
+ * itself in order in 4–10 ms and the Walmart example at rest (2,645 faces) in
+ * 9–25 ms — the spread is how busy the machine was — which is the size of
+ * task a shopper starts waiting on. Only that one desktop was measured:
+ * slower devices will want the line lower, and nothing here knows by how much.
+ */
+export const IDLE_BSP_FACES = 3000;
+
+/** How many faces of these layers have no tree yet — what building them costs. */
+export function unbuiltFaces(layers: LayerFaces[]): number {
+  let n = 0;
+  for (const { faces } of layers) if (!treeCache.has(faces)) n += faces.length;
+  return n;
+}
+
+/** One layer's tree — straight from the cache where it is already built. */
+function* layerTreeSteps(faces: Face[]): Generator<void, FaceBSP | null> {
+  if (treeCache.has(faces)) return treeCache.get(faces) ?? null;
+  const tree = yield* buildFaceBSPSteps(faces);
+  treeCache.set(faces, tree);
+  return tree;
+}
+
+/**
+ * The scene's trees, layer by layer — step by step, and only for the layers
+ * still to build. Each layer's tree is built once per face list and kept for
+ * as long as that list: hand back the same layer lists (sceneLayers does, for
+ * faces that have not changed) and the same trees come back; a change to one
+ * layer rebuilds that layer alone. What comes out is what buildSceneBSP makes
+ * of the same faces.
+ */
+export function* buildLayeredBSPSteps(layers: LayerFaces[]): Generator<void, LayeredBSP[]> {
+  const finished = sceneCache.get(layers);
+  if (finished) return finished;
+  const out: LayeredBSP[] = [];
+  for (const { layer, faces } of layers) out.push({ layer, node: yield* layerTreeSteps(faces) });
+  sceneCache.set(layers, out);
+  return out;
+}
+
+export function buildLayeredBSP(layers: LayerFaces[]): LayeredBSP[] {
+  return drain(buildLayeredBSPSteps(layers));
 }

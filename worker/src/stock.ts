@@ -52,13 +52,18 @@ export async function setStock(
   // reading the current level beforehand lets two concurrent sets derive
   // from the same stale baseline. Batch statements run sequentially, so the
   // movement's `? - quantity` sees the pre-update value.
+  // A movement is written only when the count moves (`quantity <> ?`). The
+  // hourly Shopify sync and a re-imported CSV set counts that are already
+  // right, and each would otherwise log a row of delta 0 — at catalogue scale,
+  // millions of rows. A first count is still a movement: the level row is 0
+  // until the statement after this one, so a non-zero count shows as its own delta.
   const results = await env.DB.batch([
     stmt(env, 'INSERT OR IGNORE INTO stock_levels (product_id, quantity) VALUES (?, 0)', product.id),
     stmt(
       env,
       `INSERT INTO stock_movements (id, product_id, delta, resulting_quantity, reason, source)
-       SELECT ?, ?, ? - quantity, ?, ?, ? FROM stock_levels WHERE product_id = ?`,
-      newId(), product.id, q, q, String(opts.reason ?? '').slice(0, 200), String(opts.source ?? '').slice(0, 40), product.id
+       SELECT ?, ?, ? - quantity, ?, ?, ? FROM stock_levels WHERE product_id = ? AND quantity <> ?`,
+      newId(), product.id, q, q, String(opts.reason ?? '').slice(0, 200), String(opts.source ?? '').slice(0, 40), product.id, q
     ),
     stmt(env, `UPDATE stock_levels SET quantity = ?, updated_at = datetime('now') WHERE product_id = ?`, q, product.id),
     stmt(env, 'SELECT * FROM stock_levels WHERE product_id = ?', product.id),
@@ -177,6 +182,217 @@ export async function upsertProduct(
         : await setStock(env, storeId, String(product.id), q, { reason: 'import', source });
   }
   return { product, created, level };
+}
+
+/* ---------------- bulk import ---------------- */
+
+/** Statements per `batch()` on the bulk path. D1 counts a batch as ONE query
+ *  against the 50 (Free) or 1,000 (Paid) an invocation may make, and gives a
+ *  whole batch its 30 s. A row is at most four statements here (its product and
+ *  its count), so the largest request the cap allows is 36 calls — where
+ *  upsertProduct alone is six round trips a row that carries a count, three without one. */
+const IMPORT_BATCH_STATEMENTS = 560;
+
+/** What a later row of an import can match a product on — all upsertProduct matches on, plus the price it keeps when a row brings none. */
+interface Matchable { id: string; sku: string; barcode: string; name: string; price: number | null }
+
+/** D1 takes 2 MB to one bound string. The rows keyed by barcode or by name, in
+ *  groups whose keys each come to well under that: a name is up to 200
+ *  characters, several bytes each, and a file may be nothing but names. */
+function bindableGroups(rows: { barcode: string; name: string }[]): { barcode: string; name: string }[][] {
+  const encoder = new TextEncoder();
+  const bytes = (key: string) => encoder.encode(JSON.stringify(key)).length + 1; // its quotes, and its comma
+  const groups: { barcode: string; name: string }[][] = [];
+  let group: { barcode: string; name: string }[] = [];
+  let barcodes = 2;
+  let names = 2; // each array's brackets
+  for (const row of rows) {
+    if (group.length && (barcodes + bytes(row.barcode) > 1_000_000 || names + bytes(row.name) > 1_000_000)) {
+      groups.push(group);
+      group = [];
+      barcodes = 2;
+      names = 2;
+    }
+    group.push(row);
+    barcodes += bytes(row.barcode);
+    names += bytes(row.name);
+  }
+  if (group.length) groups.push(group);
+  return groups;
+}
+
+/**
+ * Import many rows the way upsertProduct would, one after another — but in a
+ * handful of D1 round trips instead of six a row.
+ *
+ * The products the file could match are read first — one indexed lookup for its
+ * SKUs, one pass over the store for its barcodes and names — so every write is
+ * a statement on a row already known, and nothing scans the catalogue. The rows
+ * are then played out in file order exactly as upsertProduct plays them (a SKU
+ * updates the product that has it; a barcode, then a name among the products
+ * without a SKU; a row with no name can only update), which lets a row match a
+ * product an earlier row of the same file made.
+ *
+ * Returns, per row, whether it was written — upsertProduct's non-null answer.
+ * test/csv-import.test.ts imports one file both ways and compares every row.
+ */
+export async function importCsvRows(
+  env: Env,
+  storeId: string,
+  rows: Record<string, unknown>[],
+  { source = 'api' }: { source?: string } = {},
+): Promise<boolean[]> {
+  // read as upsertProduct reads a row
+  const s = (v: unknown, max = 200): string => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+  const read = rows.map((input) => {
+    const sku = s(input.sku, 60);
+    const barcode = s(input.barcode, 60);
+    const name = s(input.name);
+    return {
+      sku, barcode, name,
+      brand: s(input.brand, 100),
+      price: Number.isFinite(Number(input.price)) && input.price !== null && input.price !== '' ? Number(input.price) : null,
+      count: input.quantity !== undefined && input.quantity !== null && Number.isFinite(Number(input.quantity)) ? Number(input.quantity) : null,
+    };
+  });
+  const skus = [...new Set(read.filter((r) => r.sku).map((r) => r.sku))];
+  const loose = read.filter((r) => !r.sku && (r.barcode || r.name));
+
+  // json_each names every key in one bound parameter: a query may bind only 100
+  const bySku = new Map<string, Matchable>();
+  if (skus.length) {
+    const found = (await all(
+      env,
+      'SELECT id, sku, barcode, name, price FROM products WHERE store_id = ? AND sku IN (SELECT value FROM json_each(?))',
+      storeId, JSON.stringify(skus),
+    )) as { id: string; sku: string; barcode: string; name: string; price: number | null }[];
+    for (const p of found) bySku.set(p.sku, p);
+  }
+  const byBarcode = new Map<string, Matchable>();
+  const byName = new Map<string, Matchable>();
+  if (loose.length) {
+    // …and D1 takes 2 MB to one string: a file of long names is looked up a
+    // group at a time, each key in one group only
+    const lookedUp = new Set<string>();
+    for (const group of bindableGroups(loose)) {
+      const barcodes: string[] = [];
+      const names: string[] = [];
+      for (const r of group) {
+        for (const [key, into] of [[r.barcode, barcodes], [r.name, names]] as [string, string[]][]) {
+          if (key && !lookedUp.has(key)) {
+            lookedUp.add(key);
+            into.push(key);
+          }
+        }
+      }
+      const found = (await all(
+        env,
+        `SELECT id, sku, barcode, name, price FROM products
+         WHERE store_id = ? AND (barcode IN (SELECT value FROM json_each(?)) OR (sku = '' AND name IN (SELECT value FROM json_each(?))))
+         ORDER BY rowid`,
+        storeId, JSON.stringify(barcodes), JSON.stringify(names),
+      )) as { id: string; sku: string; barcode: string; name: string; price: number | null }[];
+      // several products can share a barcode or a name: a lookup finds the lowest rowid first
+      for (const p of found) {
+        if (p.barcode && !byBarcode.has(p.barcode)) byBarcode.set(p.barcode, p);
+        if (!p.sku && p.name && !byName.has(p.name)) byName.set(p.name, p);
+      }
+    }
+  }
+
+  const written = new Array<boolean>(rows.length).fill(false);
+  let statements: D1PreparedStatement[] = [];
+  // where each queued row's product statement sits in the batch (its count's follow it)
+  let queued: { row: number; at: number }[] = [];
+  const flush = async () => {
+    if (!statements.length) return;
+    const out = await env.DB.batch(statements);
+    // the row wrote iff its product statement changed a row (one deleted meanwhile: reported, not assumed)
+    for (const q of queued) written[q.row] = Number(out[q.at]?.meta?.changes) > 0;
+    statements = [];
+    queued = [];
+  };
+
+  for (let i = 0; i < read.length; i++) {
+    const r = read[i];
+    let stmts: D1PreparedStatement[];
+    let product: Matchable;
+    if (r.sku) {
+      const before = bySku.get(r.sku);
+      if (!before && !r.name) continue; // a new product needs a name
+      const id = before?.id ?? newId();
+      // upsertProduct's own statement: atomic on the UNIQUE(store_id, sku) partial index
+      stmts = [stmt(
+        env,
+        `INSERT INTO products (id, store_id, name, brand, sku, barcode, price) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (store_id, sku) WHERE sku IS NOT NULL AND sku != ''
+         DO UPDATE SET
+           name = COALESCE(NULLIF(?, ''), name),
+           brand = COALESCE(NULLIF(?, ''), brand),
+           price = COALESCE(?, price),
+           updated_at = datetime('now')`,
+        id, storeId, r.name, r.brand, r.sku, r.barcode, r.price,
+        r.name, r.brand, r.price,
+      )];
+      if (before) {
+        // brought up to date in place: every map that holds this product sees it
+        before.name = r.name || before.name; // the barcode is only written when the product is made
+        before.price = r.price ?? before.price;
+        product = before;
+      } else {
+        product = { id, sku: r.sku, barcode: r.barcode, name: r.name, price: r.price };
+        bySku.set(r.sku, product);
+        if (r.barcode && !byBarcode.has(r.barcode)) byBarcode.set(r.barcode, product);
+      }
+    } else {
+      const existing = (r.barcode ? byBarcode.get(r.barcode) : undefined) ?? (r.name ? byName.get(r.name) : undefined) ?? null;
+      if (existing) {
+        stmts = [stmt(
+          env,
+          `UPDATE products SET
+             name = COALESCE(NULLIF(?, ''), name),
+             brand = COALESCE(NULLIF(?, ''), brand),
+             price = ?, updated_at = datetime('now')
+           WHERE id = ?`,
+          r.name, r.brand, r.price ?? existing.price, existing.id,
+        )];
+        if (!existing.sku && r.name && r.name !== existing.name) {
+          // findable by its new name from here on, and no longer by its old one
+          if (byName.get(existing.name) === existing) byName.delete(existing.name);
+          existing.name = r.name;
+          if (!byName.has(r.name)) byName.set(r.name, existing);
+        }
+        existing.price = r.price ?? existing.price;
+        product = existing;
+      } else {
+        if (!r.name) continue; // a new product needs a name
+        const id = newId();
+        stmts = [stmt(env, `INSERT INTO products (id, store_id, name, brand, sku, barcode, price) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          id, storeId, r.name, r.brand, '', r.barcode, r.price)];
+        product = { id, sku: '', barcode: r.barcode, name: r.name, price: r.price };
+        byName.set(r.name, product);
+        if (r.barcode) byBarcode.set(r.barcode, product);
+      }
+    }
+    if (r.count !== null) {
+      // setStock's own three writes, on the product this row just wrote
+      stmts.push(
+        stmt(env, 'INSERT OR IGNORE INTO stock_levels (product_id, quantity) VALUES (?, 0)', product.id),
+        stmt(
+          env,
+          `INSERT INTO stock_movements (id, product_id, delta, resulting_quantity, reason, source)
+           SELECT ?, ?, ? - quantity, ?, ?, ? FROM stock_levels WHERE product_id = ? AND quantity <> ?`,
+          newId(), product.id, r.count, r.count, 'import', source, product.id, r.count,
+        ),
+        stmt(env, `UPDATE stock_levels SET quantity = ?, updated_at = datetime('now') WHERE product_id = ?`, r.count, product.id),
+      );
+    }
+    if (statements.length + stmts.length > IMPORT_BATCH_STATEMENTS) await flush();
+    queued.push({ row: i, at: statements.length });
+    statements.push(...stmts);
+  }
+  await flush();
+  return written;
 }
 
 /* ---------------- API keys ---------------- */

@@ -11,6 +11,7 @@ import { releaseStorePhotos } from '../photos';
 import { buildExportBundle, importBundle, TransferError } from '../transfer';
 import { storesForUser, roleForStore } from '../members';
 import { requireAuth } from '../session';
+import { recordAudit, storeLabel } from '../audit';
 import { locationJson } from './catalog';
 import { purgeStoreSlug } from '../cache';
 import { deleteImage } from '../storage';
@@ -90,6 +91,8 @@ app.post('/import', async (c) => {
   try {
     const { storeId } = await importBundle(env, c.get('user').id, bundle, (name) => uniqueSlug(env, name));
     const created = await first(env, 'SELECT * FROM stores WHERE id = ?', storeId);
+    // the new store's first entry: where it came from
+    await recordAudit(env, { storeId, actorId: c.get('user').id, action: 'store.import', detail: storeLabel(created ?? {}) });
     return json(c, 201, { store: storeJson(c, created ?? {}) });
   } catch (err) {
     if (err instanceof TransferError) {
@@ -220,6 +223,11 @@ app.delete('/:id', async (c) => {
   // the photos of its products free the space they used on their owners' accounts
   await releaseStorePhotos(env, String(store.id));
   await run(env, 'DELETE FROM stores WHERE id = ?', store.id);
+  // Recorded once the row is gone — not before, so a delete that fails here
+  // leaves no entry. The entry outlives the store: audit_log has no foreign
+  // key to it, on purpose. It is written before the cleanup below, which is
+  // best-effort and can still fail the request.
+  await recordAudit(env, { storeId: String(store.id), actorId: c.get('user').id, action: 'store.delete', detail: storeLabel(store) });
   // Purge the (now-gone) store's cached public payload — by slug, since the
   // row lookup inside purgeStoreCache would find nothing after the delete.
   await purgeStoreSlug(c, slug);
@@ -352,6 +360,8 @@ app.post('/:id/duplicate', async (c) => {
     await env.DB.batch(statements.slice(i, i + 50));
   }
   const clone = await first(env, 'SELECT * FROM stores WHERE id = ?', cloneId);
+  // The entry is the original's — "who copied this store" — and names the copy.
+  await recordAudit(env, { storeId: String(store.id), actorId: c.get('user').id, action: 'store.duplicate', target: cloneId, detail: storeLabel(clone!) });
   return json(c, 201, { store: storeJson(c, clone!) });
 });
 

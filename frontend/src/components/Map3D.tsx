@@ -2,11 +2,15 @@ import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import type { Floor, MapElement } from '../types';
 import { groupDisplayName, locationFlags, metaOf, withGeom } from '../types';
 import {
-  buildSceneBSP, buildSceneFaces, fitCamera,
+  buildSceneFaces, fitCamera,
   renderScene, drawOverlay, screenToWorldFloor, pickFixture, scaleColor, routeFaces, stockFaces as buildStockFaces, MODERN_THEME,
   DIST_MIN, distMaxFor, shelfDetailForDist, pinchCameraDistance,
   type Camera3D, type Face, type MapTheme, type Pin3D, type PinHit, type AisleHit, type StockItem, type ShelfDetail,
 } from '../lib/render3d';
+import { sceneLayers, buildLayeredBSP, buildLayeredBSPSteps, unbuiltFaces, IDLE_BSP_FACES, type LayeredBSP } from '../lib/bsp';
+import { runWhenIdle } from '../lib/idleWork';
+import { noteWebGLFrame, onFrameGuardTrip, INTERACTION_MS } from '../lib/frameGuard';
+import { autoDowngradeEngine } from '../lib/prefs';
 import type { GlScene } from '../lib/threeScene'; // loaded on demand — see the engine effect
 import { snap, elementPoints, shelfAnchor, translateElement, type WorldPt } from '../lib/geometry';
 import { productPhoto } from '../lib/productPhoto';
@@ -179,11 +183,46 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
   const onUnavailableRef = useRef(onEngineUnavailable);
   onUnavailableRef.current = onEngineUnavailable;
 
+  // ---- the frame guard ----
+  // WebGL's pace is measured only while the map is in someone's hands: every
+  // pointer or wheel event on the canvas opens a window (frameGuard's
+  // INTERACTION_MS) in which the frames drawn are this device's experience
+  // of the engine. One listener, not a note in each handler — a hover waiting
+  // on a redraw counts to its shopper as much as a drag does. The classic
+  // engine is never measured: it is the fallback, whatever its pace.
+  const interactedAt = useRef(Number.NEGATIVE_INFINITY);
+  const lastGlFrame = useRef<number | null>(null);
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el) return;
+    const interacted = () => {
+      interactedAt.current = performance.now();
+    };
+    el.addEventListener('pointerdown', interacted);
+    el.addEventListener('pointermove', interacted);
+    el.addEventListener('wheel', interacted, { passive: true });
+    return () => {
+      el.removeEventListener('pointerdown', interacted);
+      el.removeEventListener('pointermove', interacted);
+      el.removeEventListener('wheel', interacted);
+    };
+  }, []);
+  // the verdict is the guard's to make; what it decides is carried out here
+  useEffect(() => onFrameGuardTrip(autoDowngradeEngine), []);
+
   /** Coalesce: at most one WebGL frame per display refresh, however many asks arrive. */
   const requestDraw = useCallback(() => {
     if (frameReq.current) return;
-    frameReq.current = requestAnimationFrame(() => {
+    frameReq.current = requestAnimationFrame((now) => {
       frameReq.current = 0;
+      // one frame for the guard: the interval since the last one it saw
+      if (glRef.current) {
+        const last = lastGlFrame.current;
+        lastGlFrame.current = now;
+        if (last !== null) {
+          noteWebGLFrame(now - last, now, document.visibilityState === 'visible', now - interactedAt.current < INTERACTION_MS);
+        }
+      }
       drawRef.current();
     });
   }, []);
@@ -333,19 +372,39 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
     [floor, elements, theme, shelfDetail]
   );
 
-  // one BSP per draw layer over the whole scene: exact back-to-front order for
-  // any camera angle. Rebuilt only when the data changes, never per frame.
-  // the stocking is a layer of its own: both engines rebuild only it when
-  // the facings change (a hover lifts one), never the fixtures around them
+  // the stocking is NOT its own draw layer: its squares carry no layer, so they
+  // are ordered together with the fixtures' solids (and the floor, grid and
+  // decals apart from both)
   const stockFacesList = useMemo(() => buildStockFaces(stocking), [stocking]);
-  const bspInput = useMemo(() => [...sceneFaces, ...stockFacesList], [sceneFaces, stockFacesList]);
   // the route is NOT in the BSP — shelves would occlude the very line the
   // shopper is following. It renders as a translucent overlay pass on top.
   const routeFacesMemo = useMemo(() => (route && route.length > 1 ? routeFaces(route) : []), [route]);
-  // the classic engine's depth ordering. WebGL needs none of it — the depth
-  // buffer does that job — so it is not built while WebGL is drawing, and is
-  // rebuilt on a switch back.
-  const sceneBSP = useMemo(() => (glReady ? null : buildSceneBSP(bspInput)), [bspInput, glReady]);
+  // the classic engine's depth ordering: one tree per draw layer, kept for as
+  // long as that layer's faces are. A change to the stocking (a hover lifts one
+  // facing) re-orders the solids alone — never the floor, the grid or the
+  // decals, which on a big-box floor cost more than the fixtures do. WebGL
+  // needs none of it — the depth buffer does that job — so nothing is built
+  // while WebGL is drawing, and a switch back builds what is missing.
+  const bspLayers = useMemo(() => sceneLayers(sceneFaces, stockFacesList), [sceneFaces, stockFacesList]);
+  // Up to IDLE_BSP_FACES faces still to order are ordered now, in one go.
+  // Past that the work runs a slice at a time in idle time (idleWork.ts), and
+  // until it finishes the map goes on drawing the last trees that did: stale
+  // beats blank, and only a floor's very first frame has nothing to show. The
+  // editor is never made to wait — a dragged fixture must follow the pointer,
+  // and a build begun again on every pointer event would never finish.
+  const bspNow = useMemo<LayeredBSP[] | null>(
+    () => (glReady ? null : edit || unbuiltFaces(bspLayers) < IDLE_BSP_FACES ? buildLayeredBSP(bspLayers) : null),
+    [bspLayers, glReady, edit]
+  );
+  const [bspIdled, setBspIdled] = useState<LayeredBSP[] | null>(null);
+  // withdrawn on unmount and whenever the faces change: the next effect run asks for the work that is wanted now
+  useEffect(() => {
+    if (glReady || bspNow) return;
+    return runWhenIdle(buildLayeredBSPSteps(bspLayers), setBspIdled);
+  }, [bspLayers, glReady, bspNow]);
+  const sceneBSP = bspNow ?? bspIdled;
+  // WebGL on its way draws the map itself in a moment: then there is nothing to explain
+  const preparing = !glReady && !wantGl && sceneBSP === null;
 
   // observe container size
   useEffect(() => {
@@ -940,6 +999,17 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
         }}
         aria-label="3D store map"
       />
+      {preparing && (
+        // a big floor is still being put in draw order for its very first
+        // frame — the one moment the classic engine has nothing to show
+        <div
+          className="map-hint"
+          role="status"
+          style={{ left: '50%', top: '50%', bottom: 'auto', transform: 'translate(-50%, -50%)' }}
+        >
+          Preparing the 3D view…
+        </div>
+      )}
       {hoverPick && edit && (() => {
         const el = elements.find((x) => x.id === hoverPick);
         if (!el || el.id === selectedId) return null;

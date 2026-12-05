@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api';
 import CropModal from '../CropModal';
+import CsvImportModal from '../CsvImportModal';
 import type { Category, Product, ProductLocation } from '../../types';
 import { locationFlags, metaOf } from '../../types';
 import { CameraCaptureModal, Field, Modal } from '../ui';
@@ -38,6 +39,7 @@ export function ProductsPanel({
   const api = useEditorApi();
   const [q, setQ] = useState('');
   const [editing, setEditing] = useState<Product | 'new' | null>(null);
+  const [importing, setImporting] = useState(false);
   // a name handed over from "Add as item" opens the form once, pre-filled
   const initialNameRef = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -122,6 +124,14 @@ export function ProductsPanel({
     onData({ locations: locations.filter((l) => l.id !== loc.id) });
   };
 
+  /** An import has written products. Its report does not carry them — hundreds
+   *  at a time — so the list is read back as the editor loaded it. */
+  const imported = () => {
+    api.storeFull(storeId)
+      .then((data) => onData({ products: data.products }))
+      .catch(() => { /* the list is read again when the store is next opened */ });
+  };
+
   return (
     <div>
       {groupFilter && (
@@ -140,6 +150,7 @@ export function ProductsPanel({
         <div className="row-between">
           <h4 style={{ margin: 0 }}>Products</h4>
           <div style={{ display: 'flex', gap: 6 }}>
+            <button className="btn sm" onClick={() => setImporting(true)} title="Import products from a CSV file">⇪ Import CSV</button>
             <a className="btn sm" href={`/api/stores/${storeId}/catalog.csv`} download title="Download products as CSV">⬇ CSV</a>
             <button className="btn primary sm" onClick={() => setEditing('new')}>+ Add</button>
           </div>
@@ -290,6 +301,15 @@ export function ProductsPanel({
             });
             setEditing(null);
           }}
+        />
+      )}
+
+      {importing && (
+        <CsvImportModal
+          storeId={storeId}
+          importer={(csv) => api.importCsv(storeId, csv)}
+          onClose={() => setImporting(false)}
+          onDone={imported}
         />
       )}
     </div>

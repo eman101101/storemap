@@ -9,7 +9,11 @@ import 'allo-font';
 import '@fontsource-variable/inter';
 import './styles.css';
 import { initScreenRotation } from './lib/screenRotation';
+import { installGlobalReporter } from './lib/reporter';
 
+// Errors nobody catches are reported to the tracker when a DSN is configured
+// (lib/reporter.ts); before anything runs, so a fault at start-up is heard of.
+installGlobalReporter();
 initScreenRotation();
 
 // PWA (INFRASTRUCTURE §11.1): offline shell + cached map payloads

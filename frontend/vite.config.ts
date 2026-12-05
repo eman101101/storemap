@@ -1,23 +1,45 @@
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 
-// Stamped into every build. A public store map is asked for under it (see
-// api.publicStore): the offline service worker keeps maps for 30 days and
-// shows the saved one first, so without the stamp the first visit after a
-// deploy would get the previous build's map — another layout, other shelf ids.
-const BUILD_ID = String(Date.now());
+export default defineConfig(({ mode }) => {
+  // VITE_RELEASE, VITE_BUILD_ID, VITE_SOURCEMAPS and VITE_SENTRY_DSN: from
+  // the shell or a .env file, alike
+  const env = loadEnv(mode, process.cwd(), 'VITE_');
 
-export default defineConfig({
-  plugins: [react()],
-  define: { __BUILD_ID__: JSON.stringify(BUILD_ID) },
-  server: {
-    port: 5173,
-    proxy: {
-      '/api': 'http://localhost:8787',
-      '/uploads': 'http://localhost:8787',
-      // demo product photos, served from the database
-      '/media': 'http://localhost:8787',
+  // Stamped into every build. A public store map is asked for under it (see
+  // api.publicStore): the offline service worker keeps maps for 30 days and
+  // shows the saved one first, so without the stamp the first visit after a
+  // deploy would get the previous build's map — another layout, other shelf ids.
+  //
+  // A build that names its stamp (npm run deploy in worker/, and CI, pass the
+  // commit as VITE_BUILD_ID) makes the very same files as any other build of
+  // that commit. Identical code means identical layouts, which is all the
+  // stamp protects — so this is what lets the source maps CI uploaded for the
+  // commit fit the deploy. Without a name it is the build time, as it always was.
+  const BUILD_ID = env.VITE_BUILD_ID || String(Date.now());
+
+  return defineConfig({
+    plugins: [react()],
+    define: {
+      __BUILD_ID__: JSON.stringify(BUILD_ID),
+      // the commit this build came from: the error tracker's "release" (lib/reporter.ts)
+      __RELEASE__: JSON.stringify(env.VITE_RELEASE || 'dev'),
     },
-  },
-  build: { sourcemap: false, chunkSizeWarningLimit: 900 },
+    server: {
+      port: 5173,
+      proxy: {
+        '/api': 'http://localhost:8787',
+        '/uploads': 'http://localhost:8787',
+        // demo product photos, served from the database
+        '/media': 'http://localhost:8787',
+      },
+    },
+    // Source maps only for a build that asks (VITE_SOURCEMAPS: npm run deploy
+    // in worker/, and CI's "Source maps" step), which uploads them. They carry
+    // the source, so every other build — a plain `npm run build`, the Worker's
+    // test harness, a direct `wrangler deploy` — emits none: there is no map
+    // to forget to delete. "hidden": written beside the scripts, with no
+    // script pointing at them.
+    build: { sourcemap: env.VITE_SOURCEMAPS ? 'hidden' : false, chunkSizeWarningLimit: 900 },
+  });
 });

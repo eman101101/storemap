@@ -143,7 +143,7 @@ app.post('/stores/:storeId/products', requireAuth, async (c) => {
   return json(c, 201, { product });
 });
 
-const imageLimiter = rateLimit({ windowMs: 60_000, max: 30 });
+const imageLimiter = rateLimit({ binding: 'RL_IMAGE', windowMs: 60_000, max: 30 });
 
 /** The raw bytes of an image upload. Anything else is a 400: the type, size
  *  and magic-byte checks each answer with the reason, as `{ error }`. */

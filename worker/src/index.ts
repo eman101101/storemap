@@ -7,7 +7,8 @@ import { Hono, type Context } from 'hono';
 import { makeConfig, type AppEnv, type Env } from './config';
 import { bootstrap } from './migrate';
 import { attachUser, pruneSessions } from './session';
-import { json, handleError } from './http';
+import { json, handleError, csrfGuard } from './http';
+import { reportError } from './errors';
 import { serveImage } from './storage';
 import { serveMedia } from './media';
 import authRoutes from './routes/auth';
@@ -24,6 +25,7 @@ import { connectedStoreIds, syncStore } from './shopify';
 import { run } from './db';
 import memberRoutes from './routes/members';
 import { sitemap, robots, serveSpa } from './seo';
+import { BACKUP_EVERY_MS, newestBackup, writeBackup } from './backup';
 
 const app = new Hono<AppEnv>();
 // An error that escapes a handler answers in JSON, like every deliberate
@@ -76,6 +78,11 @@ app.use('*', async (c, next) => {
   }
 });
 
+/* ---- CSRF: a mutating /api request that can carry the session cookie must
+ * come from the site itself (the decision is written in http.ts). Ahead of
+ * attachUser, so a refused request costs no database round trip. ---- */
+app.use('/api/*', csrfGuard);
+
 app.use('/api/*', attachUser);
 
 app.get('/api/health', (c) => {
@@ -123,8 +130,10 @@ app.get('/robots.txt', (c) => robots(c));
 app.get('/s/*', (c) => serveSpa(c));
 
 /** Hourly: re-sync every store connected to Shopify (one store failing must
- *  not stop the others — each failure lands on that store's row), and drop
- *  sign-in sessions that have expired. */
+ *  not stop the others — each failure lands on that store's row), drop
+ *  sign-in sessions that have expired, and take a backup when the newest one
+ *  is over 20 hours old (src/backup.ts). Checked hourly, so a run that was
+ *  missed or failed is caught up by the next hour on its own. */
 async function hourlyJobs(env: Env): Promise<void> {
   const ids = await connectedStoreIds(env);
   for (const id of ids) {
@@ -135,15 +144,41 @@ async function hourlyJobs(env: Env): Promise<void> {
     }
   }
   await pruneSessions(env);
+  // Last: it is the longest job, and everything before it has now changed the
+  // database for the last time this hour. A failure is logged and reported,
+  // never thrown — and never silent: a backup that quietly stopped writing is
+  // the one thing this must not do. The next hour's run simply tries again.
+  try {
+    const last = await newestBackup(env);
+    if (!last || Date.now() - last.takenAt.getTime() > BACKUP_EVERY_MS) {
+      const done = await writeBackup(env);
+      const missing = Object.entries(done.manifest.skipped).filter(([table]) => table !== 'media');
+      console.log(`[backup] ${done.key} — ${(done.bytes / 1048576).toFixed(2)} MiB compressed, ${done.parts} part(s), ${(done.ms / 1000).toFixed(1)} s${done.pruned.length ? `, ${done.pruned.length} older removed` : ''}`);
+      if (missing.length) {
+        // stored all the same — and named in its manifest, so a restore never mistakes it for whole
+        console.warn(`[backup] ${done.key} is incomplete: ${missing.map(([table, { rows }]) => `${rows} rows of ${table}`).join(', ')}`);
+      }
+    }
+  } catch (err) {
+    console.error(`[backup] not written: ${(err as Error).message}`);
+    await reportError(err, { transaction: 'backup', tags: { job: 'cron' } }, env);
+  }
 }
 
 export default {
-  async scheduled(controller: ScheduledController, env: Env): Promise<void> {
-    // the same first-boot bootstrap a request gets (migrations, secret)
-    const origin = env.PUBLIC_BASE_URL || 'https://cron.internal';
-    const cfg = makeConfig(env, origin);
-    cfg.sessionSecret = await bootstrap(env, false, () => {});
-    if (controller.cron === '0 * * * *' || controller.cron === '* * * * *') await hourlyJobs(env);
+  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    try {
+      // the same first-boot bootstrap a request gets (migrations, secret)
+      const origin = env.PUBLIC_BASE_URL || 'https://cron.internal';
+      const cfg = makeConfig(env, origin);
+      cfg.sessionSecret = await bootstrap(env, false, () => {});
+      if (controller.cron === '0 * * * *' || controller.cron === '* * * * *') await hourlyJobs(env);
+    } catch (err) {
+      // a cron has no caller to see it fail: hear about it, then let the
+      // platform see the failure as it always did
+      void reportError(err, { transaction: 'cron', tags: { job: 'cron', cron: controller.cron } }, env, ctx);
+      throw err;
+    }
   },
 
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {

@@ -532,30 +532,88 @@ const MIGRATIONS: { name: string; sql: string; batch?: boolean }[] = [
       CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires_at);
     `,
   },
+  {
+    // The audit log: one row per recorded action, saying who did what to
+    // which store. It has no foreign key to stores on purpose — a deleted
+    // store's history must outlive it. created_at is whole seconds from the
+    // database's own clock; entries written in the same second are ordered by
+    // when they were written (listAudit, audit.ts).
+    // invited_by: who sent the invitation that brought a member in — on the
+    // invitation, and copied onto the member when it is accepted.
+    name: '027-audit',
+    sql: `
+      CREATE TABLE IF NOT EXISTS audit_log (
+        id TEXT PRIMARY KEY,
+        store_id TEXT NOT NULL,
+        actor_user_id TEXT NOT NULL,
+        action TEXT NOT NULL,
+        target TEXT NOT NULL DEFAULT '',
+        detail TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL DEFAULT (unixepoch())
+      );
+      CREATE INDEX IF NOT EXISTS idx_audit_store_time ON audit_log(store_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_audit_actor_time ON audit_log(actor_user_id, created_at);
+      ALTER TABLE store_members ADD COLUMN invited_by TEXT NOT NULL DEFAULT '';
+      ALTER TABLE invitations ADD COLUMN invited_by TEXT NOT NULL DEFAULT '';
+    `,
+  },
+  {
+    // Every page, export and owner search lists a store's items by name,
+    // ignoring case, then by id (src/routes/public.ts, stores.ts). At 120,000
+    // items that was a sort of the whole store per request; with this index
+    // the order comes out of the index, a page at a time.
+    name: '028-catalog-order',
+    sql: `
+      CREATE INDEX IF NOT EXISTS idx_products_store_name ON products(store_id, name COLLATE NOCASE, id);
+    `,
+  },
+  {
+    // Shopify's inventory webhooks name an inventory ITEM, which is not the
+    // variant: a synced variant carries its id, and the index finds the one
+    // product of a store by it (src/shopify.ts).
+    name: '029-shopify-inventory-item',
+    sql: `
+      ALTER TABLE products ADD COLUMN inventory_item_id TEXT NOT NULL DEFAULT '';
+      CREATE INDEX IF NOT EXISTS idx_products_store_inventory_item ON products(store_id, inventory_item_id);
+    `,
+  },
 ];
 
 /**
- * Split a migration's SQL into statements. Triggers (BEGIN…END blocks) contain
- * semicolons internally, so a naive ';' split truncates them — accumulate
- * until BEGIN/END keywords balance instead.
+ * Split SQL into statements. Triggers (BEGIN…END blocks) contain semicolons
+ * internally, so a naive ';' split truncates them — accumulate until BEGIN/END
+ * keywords balance instead.
+ *
+ * Those decisions are read off a copy with string literals and comments
+ * blanked out: a backup dump (backup.ts) carries user text, and a ';', a quote
+ * or the word BEGIN inside a value is data, not syntax. A piece that holds
+ * nothing but comments is not a statement (D1 refuses to run one).
  */
-function splitStatements(sql: string): string[] {
-  const parts = sql.split(';');
+export function splitStatements(sql: string): string[] {
+  const code = sql.replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"|--[^\n]*|\/\*[\s\S]*?\*\//g, (m) => ' '.repeat(m.length));
   const out: string[] = [];
+  // the statement being assembled, and its syntax-only twin
   let cur = '';
-  for (let i = 0; i < parts.length; i++) {
-    const cand = cur ? `${cur};${parts[i]}` : parts[i];
-    const begins = (cand.match(/\bBEGIN\b/g) || []).length;
-    const ends = (cand.match(/\bEND\b/g) || []).length;
-    if (begins > 0 ? ends >= begins : true) {
-      out.push(cand);
+  let curCode = '';
+  let from = 0;
+  const take = (upto: number) => {
+    cur = cur ? `${cur};${sql.slice(from, upto)}` : sql.slice(from, upto);
+    curCode = curCode ? `${curCode};${code.slice(from, upto)}` : code.slice(from, upto);
+    from = upto + 1;
+  };
+  for (let i = code.indexOf(';'); i !== -1; i = code.indexOf(';', i + 1)) {
+    take(i);
+    const begins = (curCode.match(/\bBEGIN\b/g) || []).length;
+    const ends = (curCode.match(/\bEND\b/g) || []).length;
+    if (begins === 0 || ends >= begins) {
+      if (curCode.trim()) out.push(cur.trim());
       cur = '';
-    } else {
-      cur = cand;
+      curCode = '';
     }
   }
-  if (cur.trim()) out.push(cur);
-  return out.map((s) => s.trim()).filter(Boolean);
+  take(code.length);
+  if (curCode.trim()) out.push(cur.trim());
+  return out;
 }
 
 /**

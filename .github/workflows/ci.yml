@@ -24,6 +24,10 @@ jobs:
   worker:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: worker } }
+    # Mapped here, at the job, so the Source maps step can test it in its
+    # `if`: a step cannot read its own `env` there.
+    env:
+      SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -41,6 +45,41 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm audit --audit-level=high --omit=dev || true
+
+      # Source maps for this commit's release. An error reported from a build
+      # deployed later from this commit then shows its frames in the original
+      # source: npm run deploy bakes the same sha in as the release (and, for
+      # a clean tree, as the build's stamp), so it builds the very files whose
+      # maps are uploaded here — which is why the SPA is built again, the way
+      # the deploy builds it. VITE_SOURCEMAPS is what asks for maps at all:
+      # every other build (the jobs above, a plain npm run build) writes none.
+      # CI never deploys: the Worker bundle below is a local dry run.
+      # Without the token secret the step is skipped — it shows as skipped
+      # under its name. It needs SENTRY_ORG, SENTRY_PROJECT and SENTRY_DSN too
+      # (repository Variables, or Secrets); a missing one fails the step
+      # rather than leaving a release without its maps, unnoticed.
+      # VITE_SENTRY_DSN (Variables, or Secrets) is the DSN the SPA reports to.
+      # The bundle embeds it, so a deploy of this commit must be given the
+      # very same value, or the maps uploaded here do not fit it.
+      - name: Source maps (skipped unless the SENTRY_AUTH_TOKEN secret is set)
+        if: ${{ env.SENTRY_AUTH_TOKEN != '' }}
+        env:
+          SENTRY_ORG: ${{ vars.SENTRY_ORG || secrets.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT || secrets.SENTRY_PROJECT }}
+          SENTRY_DSN: ${{ vars.SENTRY_DSN || secrets.SENTRY_DSN }}
+          VITE_SENTRY_DSN: ${{ vars.VITE_SENTRY_DSN || secrets.VITE_SENTRY_DSN }}
+        run: |
+          set -euo pipefail
+          sha="${{ github.sha }}"
+          # A variable that is not set arrives here as empty — and Vite builds
+          # an empty DSN into a different bundle than no DSN at all. Unset it,
+          # as a deploy machine that was given none has it.
+          if [ -z "${VITE_SENTRY_DSN:-}" ]; then unset VITE_SENTRY_DSN; fi
+          VITE_RELEASE="$sha" VITE_BUILD_ID="$sha" VITE_SOURCEMAPS=1 npm --prefix ../frontend run build
+          bundle="$(mktemp -d)"
+          npx wrangler deploy --config ../wrangler.jsonc --dry-run --outdir "$bundle" --define "__RELEASE__:\"$sha\""
+          node scripts/upload-sourcemaps.mjs --release "$sha" ../frontend/dist/assets "$bundle/index.js" "$bundle/index.js.map"
+          rm -rf "$bundle"
 
   e2e:
     runs-on: ubuntu-latest

@@ -1,12 +1,13 @@
-/** Store organization routes. */
+/** Store organization routes, and the log of what was done to the team. */
 import { Hono, type Context, type Next } from 'hono';
 import type { AuthedEnv } from '../config';
 import { first, run } from '../db';
 import { json, badRequest, notFound } from '../http';
 import { requireAuth } from '../session';
 import {
-  memberStore, listMembers, createInvitation, findInvitation, acceptInvitation, INVITE_ROLES, type MemberContext,
+  memberStore, listMembers, createInvitation, findInvitation, acceptInvitation, roleAtLeast, INVITE_ROLES, type MemberContext,
 } from '../members';
+import { recordAudit, listAudit } from '../audit';
 import { touchStore } from '../ownership';
 
 /** The member routes are about one store — `/stores/:id/members…` — with the caller's own role on it. */
@@ -55,7 +56,9 @@ app.post('/stores/:id/members/invite', requireAuth, memberOf('manager'), async (
   if (ownerEmail && String(ownerEmail.email).toLowerCase() === email) {
     return json(c, 403, { error: 'The store owner already has full access' });
   }
-  const token = await createInvitation(env, String(m.store.id), email, role);
+  const actorId = c.get('user').id;
+  const token = await createInvitation(env, String(m.store.id), email, role, actorId);
+  await recordAudit(env, { storeId: String(m.store.id), actorId, action: 'member.invite', target: email, detail: role });
   const cfg = c.get('config');
   return json(c, 201, { inviteUrl: `${cfg.publicBaseUrl}/invite/${token}`, role, email });
 });
@@ -69,6 +72,7 @@ app.patch('/stores/:id/members/:userId', requireAuth, memberOf('owner'), async (
   const row = await first(env, 'SELECT * FROM store_members WHERE store_id = ? AND user_id = ?', m.store.id, c.req.param('userId'));
   if (!row) return notFound(c, 'Member not found');
   await run(env, 'UPDATE store_members SET role = ? WHERE id = ?', role, row.id);
+  await recordAudit(env, { storeId: String(m.store.id), actorId: c.get('user').id, action: 'member.role', target: String(row.user_id), detail: `${row.role} → ${role}` });
   return json(c, 200, { ok: true });
 });
 
@@ -87,7 +91,20 @@ app.delete('/stores/:id/members/:userId', requireAuth, memberOf('manager'), asyn
     return json(c, 403, { error: 'Only the owner can remove managers' });
   }
   await run(env, 'DELETE FROM store_members WHERE id = ?', target.id);
+  await recordAudit(env, { storeId: String(m.store.id), actorId: c.get('user').id, action: 'member.remove', target: String(target.user_id), detail: String(target.role) });
   return json(c, 200, { ok: true });
+});
+
+/* ---------------- The log ---------------- */
+
+app.get('/stores/:id/audit', requireAuth, memberOf('viewer'), async (c) => {
+  const m = c.get('member');
+  // A member below manager gets a 403, not memberStore's 404: they already have
+  // the store, so "not for you" tells them nothing — and a stranger still gets
+  // the 404, from the guard, before reaching here.
+  if (!roleAtLeast(m.role, 'manager')) return json(c, 403, { error: 'Only managers and owners can see the activity log' });
+  const page = await listAudit(c.env, String(m.store.id), { limit: Number(c.req.query('limit')), before: c.req.query('before') || undefined });
+  return json(c, 200, page);
 });
 
 /* ---------------- Invitations ---------------- */
@@ -101,6 +118,8 @@ app.get('/invitations/:token', async (c) => {
 app.post('/invitations/:token/accept', requireAuth, async (c) => {
   const result = await acceptInvitation(c.env, String(c.req.param('token') || ''), c.get('user'));
   if ('error' in result) return json(c, result.status, { error: result.error });
+  const joiner = c.get('user').id;
+  await recordAudit(c.env, { storeId: result.storeId, actorId: joiner, action: 'member.join', target: joiner, detail: result.role });
   await touchStore(c, c.env, result.storeId);
   return json(c, 200, { storeId: result.storeId, role: result.role });
 });

@@ -204,4 +204,16 @@ describe('SearchBox', () => {
     expect(container.querySelector('.search-float')!.querySelectorAll(':scope > button')).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Clear search' })).toBeTruthy();
   });
+
+  it('shows a footer under its rows when given one — apart from them, not a row of them', () => {
+    const withFooter = setup({ footer: <button type="button">Show more products</button> });
+    const drop = screen.getByRole('listbox');
+    expect(drop.lastElementChild).toHaveTextContent('Show more products');
+    expect(drop.querySelectorAll('[role="option"]')).toHaveLength(2); // the footer is no option
+    expect(drop.lastElementChild!.previousElementSibling).toHaveAttribute('role', 'option');
+    // none given, none shown: the list ends with its rows
+    withFooter.unmount();
+    setup();
+    expect(screen.getByRole('listbox').lastElementChild).toHaveAttribute('role', 'option');
+  });
 });

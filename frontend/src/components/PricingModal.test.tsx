@@ -141,6 +141,41 @@ describe('PricingModal', () => {
     expect(screen.getByText(/^The Photo plan will renew on /)).toBeInTheDocument();
   });
 
+  it('on the plan: "Manage payment" opens Stripe’s portal, and comes back to this page', async () => {
+    const assign = stubNavigation('/dashboard/stores/abc');
+    const portal = vi.spyOn(api, 'planPortal').mockResolvedValue({ url: 'https://billing.stripe.com/p/session/ptest_12345678' });
+    renderModal({ plan: ACTIVE });
+    fireEvent.click(screen.getByRole('button', { name: 'Manage payment' }));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('https://billing.stripe.com/p/session/ptest_12345678'));
+    expect(portal).toHaveBeenCalledWith('/dashboard/stores/abc');
+  });
+
+  it('"Manage payment" is there while the plan is active — ending or not — and nowhere else', () => {
+    renderModal({ plan: ENDING });
+    expect(screen.getByRole('button', { name: 'Manage payment' })).toBeInTheDocument();
+    cleanup();
+    // no plan, no billing history to manage
+    renderModal();
+    expect(screen.queryByRole('button', { name: 'Manage payment' })).toBeNull();
+    cleanup();
+    renderModal({ user: null });
+    expect(screen.queryByRole('button', { name: 'Manage payment' })).toBeNull();
+    cleanup();
+    // billing off on this instance: there is no Stripe behind the portal (as with Cancel and Resume)
+    renderModal({ plan: ACTIVE, providers: { hanko: false } });
+    expect(screen.queryByRole('button', { name: 'Manage payment' })).toBeNull();
+  });
+
+  it('a portal that cannot be opened says why in the error line, and can be tried again', async () => {
+    vi.spyOn(api, 'planPortal').mockRejectedValue(new Error('Could not open the payment pages just now. Please try again in a moment.'));
+    renderModal({ plan: ACTIVE });
+    fireEvent.click(screen.getByRole('button', { name: 'Manage payment' }));
+    await waitFor(() =>
+      expect(screen.getByText('Could not open the payment pages just now. Please try again in a moment.')).toBeInTheDocument()
+    );
+    expect(screen.getByRole('button', { name: 'Manage payment' })).toBeEnabled();
+  });
+
   it('shows the notice or error it was opened with (a Checkout return)', () => {
     renderModal({ extra: { initialNotice: 'You are on the Photo plan.' } });
     expect(screen.getByText('You are on the Photo plan.')).toBeInTheDocument();

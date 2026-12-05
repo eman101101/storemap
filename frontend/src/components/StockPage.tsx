@@ -1,13 +1,15 @@
 /**
  * StockPage — per-store stock tracking:
  *  · stock levels with adjust/count actions and a movement log
- *  · CSV import/export for whatever stock software you use
+ *  · CSV import/export for whatever stock software you use (the import dialog
+ *    is the editor's too — see CsvImportModal)
  *  · API keys so independent systems can use the StockTrack v1 API
  */
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api';
-import { Modal, Field } from './ui';
+import { Modal } from './ui';
+import CsvImportModal from './CsvImportModal';
 import type { ApiKeyRow, StockMovement, StockRow } from '../types';
 
 export default function StockPage() {
@@ -91,7 +93,7 @@ export default function StockPage() {
             <button className="btn sm" onClick={() => setCsvOpen(true)}>Import CSV</button>
           </div>
           <p className="muted" style={{ fontSize: 13 }}>
-            Import products (and stock counts) by pasting CSV from any spreadsheet or system.
+            Import products (and stock counts) by dropping in a CSV file or pasting CSV from any spreadsheet or system.
             Export any time with{' '}
             <code style={{ cursor: 'pointer' }} onClick={() => window.open(`/api/stores/${storeId}/catalog.csv`, '_blank')}>catalog.csv</code>.
           </p>
@@ -143,7 +145,7 @@ export default function StockPage() {
         </Modal>
       )}
       {csvOpen && (
-        <CsvModal storeId={storeId!} onClose={() => setCsvOpen(false)} onDone={() => { setCsvOpen(false); load(); }} />
+        <CsvImportModal storeId={storeId!} onClose={() => setCsvOpen(false)} onDone={load} />
       )}
     </main>
   );
@@ -179,54 +181,6 @@ function StockRowEl({ row, storeId, onChanged, onError }: {
         </span>
       </td>
     </tr>
-  );
-}
-
-function CsvModal({ storeId, onClose, onDone }: { storeId: string; onClose: () => void; onDone: () => void }) {
-  const [csv, setCsv] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [result, setResult] = useState('');
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setError('');
-    try {
-      const r = await api.importCsv(storeId, csv);
-      setResult(`Imported ${r.imported} of ${r.total} rows`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Import failed');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Modal title="Import products from CSV" onClose={onClose}>
-      <p className="muted" style={{ fontSize: 13 }}>
-        Columns: <code>name</code>, <code>sku</code>, <code>barcode</code>, <code>brand</code>, <code>price</code>,{' '}
-        <code>quantity</code> (aliases like <code>Product Name</code>, <code>Stock</code>, <code>RRP</code> also work).
-        Rows with a matching SKU update the existing product.
-      </p>
-      {result ? (
-        <>
-          <p>{result}</p>
-          <div className="modal-actions"><button className="btn primary" onClick={onDone}>Done</button></div>
-        </>
-      ) : (
-        <form onSubmit={submit}>
-          <Field label="Paste CSV contents">
-            <textarea className="input" rows={8} value={csv} onChange={(e) => setCsv(e.target.value)} placeholder={'sku,name,quantity,price\nMILK-2,Oat Milk 1L,12,2.50'} />
-          </Field>
-          {error && <div className="error-note">{error}</div>}
-          <div className="modal-actions">
-            <button type="button" className="btn" onClick={onClose}>Cancel</button>
-            <button className="btn primary" disabled={busy || !csv.trim()}>{busy ? 'Importing…' : 'Import'}</button>
-          </div>
-        </form>
-      )}
-    </Modal>
   );
 }
 

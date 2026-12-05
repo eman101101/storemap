@@ -2,7 +2,7 @@
 import { Hono, type Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import type { AppEnv, Env } from '../config';
-import { all, first, run } from '../db';
+import { all, count, first, run, type D1Row } from '../db';
 import { json, badRequest, rateLimit } from '../http';
 import { recordSearch } from '../analytics';
 import { fileReport } from '../reports';
@@ -85,6 +85,84 @@ app.get('/stores', async (c) => {
   return json(c, 200, { stores: rows });
 });
 
+/**
+ * How many items the map payload carries when a store has no catalogue. The
+ * largest store has 1,100, so every one of them still ships whole and nothing
+ * changes for it; a bigger store sends its first 2,000 and `products_page`
+ * says so — the rest comes a page at a time (the route after the map's).
+ */
+export const INLINE_PRODUCT_CAP = 2000;
+/** An item page's size at most — and its size unless asked otherwise. */
+const PAGE_MAX = 200;
+/** An item page's edge TTL: a minute, against the map's five (src/cache.ts). */
+const PAGE_TTL_SECONDS = 60;
+
+/** The items' order: by name, ties on name by id — a total order, so a page can continue it exactly. */
+export const PRODUCT_ORDER = 'p.name COLLATE NOCASE, p.id';
+
+const PRODUCT_SELECT = `SELECT p.id, p.name, p.brand, p.sku, p.description, p.price, p.image_url, p.image_crop_url,
+            c.name AS category_name, c.color AS category_color
+     FROM products p LEFT JOIN categories c ON c.id = p.category_id`;
+const LOCATION_SELECT = `SELECT l.id, l.product_id, l.floor_id, l.x, l.y, l.meta
+     FROM product_locations l JOIN products p ON p.id = l.product_id`;
+
+/** What the payload says of a store too big for it: how many items the store has, and where to ask for more. */
+interface ProductsPage {
+  total: number;
+  page_size: number;
+  next: string | null;
+}
+
+/**
+ * Where a page ended, under the store's version — opaque to the client
+ * (base64url of `{ v, name, id }`). The version is the store's `updated_at`:
+ * an edit bumps it as it purges the map (touchStore), so a cursor is only
+ * good for the store as the map showed it.
+ */
+interface Cursor {
+  v: string;
+  name: string;
+  id: string;
+}
+
+const toBase64Url = (bytes: Uint8Array) => {
+  let binary = '';
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+};
+
+export const encodeCursor = (row: D1Row, v: string): string =>
+  toBase64Url(new TextEncoder().encode(JSON.stringify({ v, name: row.name, id: row.id })));
+
+/** The cursor a request sent, or null when it is not one. */
+export function decodeCursor(raw: string): Cursor | null {
+  try {
+    const binary = atob(raw.replace(/-/g, '+').replace(/_/g, '/'));
+    const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
+    const { v, name, id } = JSON.parse(new TextDecoder().decode(bytes)) as Partial<Cursor>;
+    return typeof v === 'string' && typeof name === 'string' && typeof id === 'string' ? { v, name, id } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The pins of the given items, in the items' order — the payload and each
+ * page carry their own items' pins only. json_each names the items: too many
+ * to bind one by one (D1 takes 100 values a statement).
+ */
+async function pinsOf(env: Env, storeId: unknown, productIds: string[]): Promise<D1Row[]> {
+  if (!productIds.length) return [];
+  return all(
+    env,
+    `SELECT l.id, l.product_id, l.floor_id, l.x, l.y, l.meta
+     FROM json_each(?) j CROSS JOIN products p ON p.id = j.value CROSS JOIN product_locations l ON l.product_id = p.id
+     WHERE p.store_id = ? ORDER BY ${PRODUCT_ORDER}, l.rowid`,
+    JSON.stringify(productIds),
+    storeId
+  );
+}
+
 /** Full public map payload for the shopper viewer. */
 async function publicStorePayload(env: Env, slug: string) {
   const store = await first(env, 'SELECT * FROM stores WHERE slug = ? AND is_public = 1', slug);
@@ -113,24 +191,41 @@ async function publicStorePayload(env: Env, slug: string) {
   const catalog = await catalogMarker(env, slug);
   const own = catalog ? ' AND p.sku < ?' : '';
   const ownFrom = catalog ? [catalog.fromSku] : [];
-  const products = await all(
-    env,
-    `SELECT p.id, p.name, p.brand, p.sku, p.description, p.price, p.image_url, p.image_crop_url,
-            c.name AS category_name, c.color AS category_color
-     FROM products p LEFT JOIN categories c ON c.id = p.category_id
-     WHERE p.store_id = ?${own} ORDER BY p.name COLLATE NOCASE`,
-    store.id,
-    ...ownFrom
-  );
-  const locations = await all(
-    env,
-    `SELECT l.id, l.product_id, l.floor_id, l.x, l.y, l.meta
-     FROM product_locations l JOIN products p ON p.id = l.product_id
-     WHERE p.store_id = ?${own}`,
-    store.id,
-    ...ownFrom
-  );
-  return { store: pub, floors, elements, categories, products, locations: locations.map(locationJson), catalog };
+  let products: D1Row[];
+  let products_page: ProductsPage | undefined;
+  if (catalog) {
+    products = await all(env, `${PRODUCT_SELECT} WHERE p.store_id = ?${own} ORDER BY p.name COLLATE NOCASE`, store.id, ...ownFrom);
+  } else {
+    // One more than the cap says whether a page follows.
+    const rows = await all(env, `${PRODUCT_SELECT} WHERE p.store_id = ? ORDER BY ${PRODUCT_ORDER} LIMIT ?`, store.id, INLINE_PRODUCT_CAP + 1);
+    products = rows.slice(0, INLINE_PRODUCT_CAP);
+    if (rows.length > INLINE_PRODUCT_CAP) {
+      const total = await count(env, 'SELECT COUNT(*) FROM products WHERE store_id = ?', store.id);
+      products_page = { total, page_size: INLINE_PRODUCT_CAP, next: encodeCursor(products.at(-1)!, String(store.updated_at)) };
+    } else if (products.some((p, i) => i > 0 && String(p.name).toLowerCase() === String(products[i - 1]!.name).toLowerCase())) {
+      // Items of one name are ordered by id where a page follows — but a store
+      // that fits has no page to continue, and keeps the order it always had:
+      // by name, ties in the order they were added. That order was the sort's
+      // own; the catalogue index (migration 028) would answer it by id, so it
+      // is said here.
+      products = await all(env, `${PRODUCT_SELECT} WHERE p.store_id = ? ORDER BY p.name COLLATE NOCASE, p.rowid`, store.id);
+    }
+  }
+  // …and the pins in the order they always came in: each item's in the order
+  // the items were added — the catalogue index would list them by item name.
+  const locations = products_page
+    ? await pinsOf(env, store.id, products.map((p) => String(p.id)))
+    : await all(env, `${LOCATION_SELECT} WHERE p.store_id = ?${own} ORDER BY p.rowid, l.rowid`, store.id, ...ownFrom);
+  return {
+    store: pub,
+    floors,
+    elements,
+    categories,
+    products,
+    locations: locations.map(locationJson),
+    catalog,
+    ...(products_page && { products_page }),
+  };
 }
 
 app.get('/stores/:slug', async (c) => {
@@ -156,6 +251,59 @@ app.get('/stores/:slug', async (c) => {
   });
 });
 
+/**
+ * The items after the map payload's, a page at a time — a store too big for
+ * the map (INLINE_PRODUCT_CAP) continues here in the payload's own order.
+ *
+ * A cursor is only good for the store as it was when it was made. The pages
+ * are cached at the edge and a Worker cannot purge them: the cache deletes by
+ * exact address, and there is one per cursor. The map is purged on every edit,
+ * so it always carries a fresh cursor. A cursor from before an edit is
+ * therefore answered 409 from the origin, as a status nothing caches — and the
+ * viewer starts again from the map.
+ */
+app.get('/stores/:slug/products', async (c) => {
+  const env = c.env;
+  const slug = String(c.req.param('slug')).slice(0, 120);
+  const raw = String(c.req.query('cursor') || '').slice(0, 1000);
+  // read before the cache is asked: a cursor that is not one is refused outright
+  const cursor = decodeCursor(raw);
+  if (!cursor) return badRequest(c, 'Bad cursor');
+  const limit = Math.min(PAGE_MAX, Math.max(1, Math.round(Number(c.req.query('limit') ?? PAGE_MAX)) || PAGE_MAX));
+  // cached apart from the map — the address is the page's own, cursor and all
+  return cachedJson(c, `/api/public/stores/${slug}/products?cursor=${encodeURIComponent(raw)}&limit=${limit}`, async () => {
+    const store = await first(env, 'SELECT id, updated_at FROM stores WHERE slug = ? AND is_public = 1', slug);
+    if (!store) return json(c, 404, { error: 'Store not found' });
+    if (String(store.updated_at) !== cursor.v) {
+      c.header('Cache-Control', 'no-store');
+      return json(c, 409, { error: 'This store just changed — reload its map', stale: true });
+    }
+    // a catalogue store's pages keep to its own items, as its map does
+    const catalog = await catalogMarker(env, slug);
+    // The cursor's place, as a range the catalogue index (migration 028) seeks
+    // to: the same rows as `(name, id) > (?, ?)`, which was read as a walk
+    // from the store's first item. One more than `limit` says whether a page follows.
+    const rows = await all(
+      env,
+      `${PRODUCT_SELECT} WHERE p.store_id = ?${catalog ? ' AND p.sku < ?' : ''} AND p.name COLLATE NOCASE >= ? AND (p.name COLLATE NOCASE > ? OR p.id > ?)
+       ORDER BY ${PRODUCT_ORDER} LIMIT ?`,
+      store.id,
+      ...(catalog ? [catalog.fromSku] : []),
+      cursor.name,
+      cursor.name,
+      cursor.id,
+      limit + 1
+    );
+    const products = rows.slice(0, limit);
+    const locations = await pinsOf(env, store.id, products.map((p) => String(p.id)));
+    return json(c, 200, {
+      products,
+      locations: locations.map(locationJson),
+      next: rows.length > limit ? encodeCursor(products.at(-1)!, cursor.v) : null,
+    });
+  }, PAGE_TTL_SECONDS);
+});
+
 const SEARCH_FIELDS = ['p.name', 'p.brand', 'p.sku', 'p.barcode'];
 // Each hit comes with where it faces — the location's meta (shelf, level and
 // place along the shelf for a generated item) and its shelf's title — so the
@@ -172,7 +320,7 @@ const SEARCH_SELECT = `SELECT p.id, p.name, p.brand, p.sku, p.price, p.image_url
 
 // A shopper on a loaded catalogue searches on every keystroke (the viewer
 // asks the server each time): 120 a minute from one address, like the beacon.
-const searchLimiter = rateLimit({ windowMs: 60_000, max: 120 });
+const searchLimiter = rateLimit({ binding: 'RL_SEARCH', windowMs: 60_000, max: 120 });
 app.get('/stores/:slug/search', searchLimiter, async (c) => {
   const env = c.env;
   const slug = String(c.req.param('slug')).slice(0, 120);
@@ -220,7 +368,7 @@ app.get('/stores/:slug/search', searchLimiter, async (c) => {
 // ---- search analytics beacon ----
 // Most stores search entirely in the browser, so the server never sees those
 // queries; the viewer reports each settled search and result click here.
-const beaconLimiter = rateLimit({ windowMs: 60_000, max: 120 });
+const beaconLimiter = rateLimit({ binding: 'RL_SEARCH', windowMs: 60_000, max: 120 });
 app.post('/stores/:slug/search/events', beaconLimiter, async (c) => {
   const env = c.env;
   const slug = String(c.req.param('slug')).slice(0, 120);
@@ -325,7 +473,7 @@ export default app;
 // A signed-in shopper says an item is not where the map says. attachUser
 // (mounted for all /api) has resolved the session; the abuse layers live in
 // fileReport (daily cap, one open report per item).
-const reportLimiter = rateLimit({ windowMs: 60_000, max: 20 });
+const reportLimiter = rateLimit({ binding: 'RL_STRICT', windowMs: 60_000, max: 20 });
 app.post('/stores/:slug/reports', reportLimiter, async (c) => {
   const env = c.env;
   const user = c.get('user');
@@ -342,7 +490,7 @@ app.post('/stores/:slug/reports', reportLimiter, async (c) => {
 });
 
 // ---- the directory's place lookup (the browser never calls the geocoder itself) ----
-const geocodeLimiter = rateLimit({ windowMs: 60_000, max: 30 });
+const geocodeLimiter = rateLimit({ binding: 'RL_IMAGE', windowMs: 60_000, max: 30 });
 app.get('/geocode', geocodeLimiter, async (c) => {
   const q = String(c.req.query('q') || '').trim().slice(0, 120);
   if (q.length < 2) return badRequest(c, 'Enter a place to search');

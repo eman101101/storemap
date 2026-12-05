@@ -284,6 +284,39 @@ export interface StoreMember {
   name: string;
   role: MemberRole;
   joined_at?: string;
+  /** Who invited this member (their user id) and their display name. Neither
+   *  is there for the owner, nor for a member from before senders were recorded;
+   *  the name is null once the inviter's account is gone. */
+  invited_by?: string;
+  invited_by_name?: string | null;
+}
+
+/** Every action the activity log records. The same names, in the same order,
+ *  as the Worker's AUDIT_ACTIONS (worker/src/audit.ts) — keep the two alike. */
+export const AUDIT_ACTIONS = [
+  'member.invite', 'member.role', 'member.remove', 'member.join',
+  'store.delete', 'store.duplicate', 'store.import',
+  'shopify.connect', 'shopify.disconnect', 'shopify.sync',
+  'apikey.create', 'apikey.revoke',
+] as const;
+export type AuditAction = (typeof AUDIT_ACTIONS)[number];
+
+/** One entry of a store's activity log (GET /api/stores/:id/audit). */
+export interface AuditEntry {
+  id: string;
+  action: AuditAction;
+  actor_id: string;
+  /** The actor's display name; "a removed account" once their account is gone. */
+  actor_name: string;
+  actor_email: string;
+  /** What the action was done to: a user id, an email, a key's id… ('' when nothing in particular). */
+  target: string;
+  /** The target's display name where the target is an account ('' otherwise). */
+  target_name: string;
+  /** A short summary, in the shape its action gives it (see auditLine in components/Team.tsx). */
+  detail: string;
+  /** Seconds since the epoch. */
+  created_at: number;
 }
 
 export interface StoreFull {
@@ -311,6 +344,21 @@ export interface CatalogInfo {
   version: number;
 }
 
+/**
+ * Set when the store has more items than the map payload carries (its first
+ * 2,000, by name): how many it has in all, and where to ask for the rest. The
+ * viewer then searches through the API, as for a catalogue, and asks for a
+ * page only when the shopper wants to see more.
+ */
+export interface ProductsPageInfo {
+  /** items in the store, the payload's included */
+  total: number;
+  /** how many items the payload carried */
+  page_size: number;
+  /** the cursor of the page to ask for next — null once the last one is in */
+  next: string | null;
+}
+
 export interface PublicStorePayload {
   store: Omit<Store, 'owner_id' | 'is_public'>;
   floors: Floor[];
@@ -320,6 +368,20 @@ export interface PublicStorePayload {
   locations: ProductLocation[];
   /** set when a generated catalogue is loaded behind this store */
   catalog?: CatalogInfo | null;
+  /** set when the store has more items than `products` carries (see ProductsPageInfo) */
+  products_page?: ProductsPageInfo;
+}
+
+/**
+ * One page of a big store's items, after the map payload's own (GET
+ * /api/public/stores/:slug/products?cursor=…): the same rows the payload's
+ * lists carry, and the pins of these items only.
+ */
+export interface ProductsPage {
+  products: Product[];
+  locations: ProductLocation[];
+  /** the cursor of the page after this one; null after the last */
+  next: string | null;
 }
 
 /** A facing with its product, as the shelf-window and product routes return them. */

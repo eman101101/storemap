@@ -7,8 +7,51 @@ import { json, badRequest, jsonBody, rateLimit } from '../http';
 import { ownedStore } from '../ownership';
 import { requireAuth } from '../session';
 import { sentText } from '../validate';
-import { rowsFromCsv, toCsv } from '../csv';
-import { upsertProduct, storeForApiKey, keyFromHeaders, adjustStock, setStock, stockForStore } from '../stock';
+import { rowsFromCsv, csvCell, csvRowProblem, MAX_CSV_ERRORS } from '../csv';
+import { upsertProduct, storeForApiKey, keyFromHeaders, adjustStock, setStock, importCsvRows } from '../stock';
+import { toB64Url, fromB64Url, utf8, fromUtf8 } from '../util';
+
+/* ---------------- keyset paging ---------------- */
+
+/** The catalogue's own order: by name ignoring case, then by id — two names
+ *  that differ only in case still have one order between them, so a page can
+ *  hand the next one the place it stopped at. */
+const CATALOG_ORDER = 'ORDER BY p.name COLLATE NOCASE, p.id';
+
+/** And the rows after the one a cursor names — its `?`s: the name, the name again, the id. */
+const AFTER = 'AND (p.name COLLATE NOCASE > ? OR (p.name COLLATE NOCASE = ? AND p.id > ?))';
+
+/** The values AFTER binds for a cursor — null is the first page, which binds none. */
+const afterParams = (after: [string, string] | null) => (after ? [after[0], after[0], after[1]] : []);
+
+/** A cursor: the name and the id of the last row of the page before, opaque to the caller. */
+const encodeCursor = ([name, id]: [string, string]) => toB64Url(utf8(JSON.stringify([name, id])));
+function decodeCursor(raw: string): [string, string] | null {
+  try {
+    const pair: unknown = JSON.parse(fromUtf8(fromB64Url(raw)));
+    if (Array.isArray(pair) && pair.length === 2 && pair.every((v) => typeof v === 'string')) return pair as [string, string];
+  } catch {
+    /* not one of ours */
+  }
+  return null;
+}
+
+/** A v1 list's page: `?limit=` is a whole number from 1 to 2,000 (more is 2,000), `?cursor=` one this API issued. */
+const V1_PAGE_MAX = 2000;
+function v1Page(c: Context): { limit: number; after: [string, string] | null } | { error: string } {
+  const raw = c.req.query('limit');
+  if (raw !== undefined && (!/^\d+$/.test(raw) || Number(raw) < 1)) {
+    return { error: `limit must be a whole number from 1 to ${V1_PAGE_MAX}` };
+  }
+  const cursor = c.req.query('cursor');
+  const after = cursor ? decodeCursor(cursor) : null;
+  if (cursor && !after) return { error: 'cursor is not valid' };
+  return { limit: Math.min(Number(raw ?? V1_PAGE_MAX), V1_PAGE_MAX), after };
+}
+
+/** `next` for a list that read one row more than its limit — which is how the last page is known. */
+const nextPage = <T>(read: T[], limit: number, keyOf: (last: T) => [string, string]) =>
+  read.length > limit ? encodeCursor(keyOf(read[limit - 1])) : null;
 
 /* ---------------- CSV interchange (owner) ---------------- */
 
@@ -19,36 +62,79 @@ csv.post('/:storeId/integrations/csv', async (c) => {
   const env = c.env;
   const store = await ownedStore(c, env, c.req.param('storeId'));
   const body = await jsonBody(c);
-  let rows;
+  let rows: Record<string, unknown>[];
   try {
     rows = rowsFromCsv(body?.csv);
   } catch (err) {
     return badRequest(c, (err as Error).message); // e.g. the 5000-row import cap
   }
   if (!rows.length) return badRequest(c, 'No rows found in CSV (need a header row with name/sku columns)');
-  let imported = 0;
-  for (const row of rows) {
-    const result = await upsertProduct(env, String(store.id), row, { source: 'sync:csv' });
-    if (result) imported += 1;
-  }
-  return json(c, 200, { imported, total: rows.length });
+  const written = await importCsvRows(env, String(store.id), rows, { source: 'sync:csv' });
+
+  // The rows the owner has to look at — those not saved, and those saved with a
+  // value left out — numbered the way a spreadsheet numbers them: the header is
+  // row 1, the first row of data 2. At most MAX_CSV_ERRORS are listed, in file
+  // order; errors_more counts the rest.
+  const errors: { row: number; name: string; sku: string; error: string; imported: boolean }[] = [];
+  let errorsMore = 0;
+  rows.forEach((row, i) => {
+    const error = csvRowProblem(row, written[i]);
+    if (!error) return;
+    if (errors.length >= MAX_CSV_ERRORS) errorsMore += 1;
+    else errors.push({ row: i + 2, name: String(row.name || ''), sku: String(row.sku || ''), error, imported: written[i] });
+  });
+  return json(c, 200, { imported: written.filter(Boolean).length, total: rows.length, errors, errors_more: errorsMore });
 });
+
+/** The export's columns, in its order — the keys of the one SELECT it was built from. */
+const EXPORT_COLUMNS = ['name', 'brand', 'sku', 'barcode', 'price', 'category', 'quantity'];
+
+/** Rows per page of the export: about a megabyte of D1 answer, and about 25 of
+ *  them for a 120,000-product catalogue — inside the Free plan's 50 queries an
+ *  invocation, where the download would otherwise die part-way. */
+const EXPORT_PAGE = 5000;
 
 csv.get('/:storeId/catalog.csv', async (c) => {
   const env = c.env;
   const store = await ownedStore(c, env, c.req.param('storeId'));
-  const rows = await all(
-    env,
-    `SELECT p.name, p.brand, p.sku, p.barcode, p.price, c.name AS category,
-            COALESCE(sl.quantity, '') AS quantity
-     FROM products p
-     LEFT JOIN categories c ON c.id = p.category_id
-     LEFT JOIN stock_levels sl ON sl.product_id = p.id
-     WHERE p.store_id = ? ORDER BY p.name COLLATE NOCASE`,
-    store.id
-  );
-  const csvBody = toCsv(rows);
-  return new Response(csvBody, {
+  const storeId = String(store.id);
+  const encoder = new TextEncoder();
+  const line = (r: D1Row) => EXPORT_COLUMNS.map((col) => csvCell(r[col])).join(',');
+
+  // Written page by page as the browser reads, so no one answer holds the whole
+  // catalogue: the header goes out at once, then a keyset page at a time, in the
+  // order there has always been, each cell as toCsv writes it.
+  let after: [string, string] | null = null;
+  const stream = new ReadableStream<Uint8Array>({
+    start: (controller) => controller.enqueue(encoder.encode(EXPORT_COLUMNS.join(','))),
+    async pull(controller) {
+      let page: D1Row[];
+      try {
+        page = await all(
+          env,
+          `SELECT p.id, p.name, p.brand, p.sku, p.barcode, p.price, c.name AS category,
+                  COALESCE(sl.quantity, '') AS quantity
+           FROM products p
+           LEFT JOIN categories c ON c.id = p.category_id
+           LEFT JOIN stock_levels sl ON sl.product_id = p.id
+           WHERE p.store_id = ? ${after ? AFTER : ''}
+           ${CATALOG_ORDER} LIMIT ?`,
+          storeId, ...afterParams(after), EXPORT_PAGE,
+        );
+      } catch (err) {
+        // the status line is long gone: the download ends short, and the log says why
+        console.error(`catalog.csv export failed (store ${storeId}):`, (err as Error).message);
+        controller.error(err);
+        return;
+      }
+      if (!page.length) return controller.close();
+      const last = page[page.length - 1];
+      after = [String(last.name), String(last.id)];
+      controller.enqueue(encoder.encode('\r\n' + page.map(line).join('\r\n')));
+      if (page.length < EXPORT_PAGE) controller.close();
+    },
+  });
+  return new Response(stream, {
     headers: {
       'Content-Type': 'text/csv; charset=utf-8',
       'Content-Disposition': `attachment; filename="${store.slug}-catalog.csv"`,
@@ -62,7 +148,7 @@ csv.get('/:storeId/catalog.csv', async (c) => {
 type V1Env = { Bindings: Env; Variables: { store: D1Row } };
 
 const v1 = new Hono<V1Env>();
-const v1Limiter = rateLimit({ windowMs: 60_000, max: 300 });
+const v1Limiter = rateLimit({ binding: 'RL_API', windowMs: 60_000, max: 300 });
 
 v1.use('*', v1Limiter);
 v1.use('*', async (c, next) => {
@@ -80,25 +166,45 @@ v1.get('/store', (c) => {
   return json(c, 200, { store: { id: String(store.id), name: store.name, slug: store.slug } });
 });
 
+// The two lists answer a page and a cursor (see v1Page): a whole store in one
+// body was tens of megabytes at catalogue size. One row more than the limit is
+// read, so `next` is null exactly on the last page.
 v1.get('/products', async (c) => {
-  const products = await all(
+  const page = v1Page(c);
+  if ('error' in page) return badRequest(c, page.error);
+  const read = await all(
     c.env,
     `SELECT p.id, p.name, p.brand, p.sku, p.barcode, p.price, c.name AS category_name
      FROM products p LEFT JOIN categories c ON c.id = p.category_id
-     WHERE p.store_id = ? ORDER BY p.name COLLATE NOCASE`,
-    c.get('store').id
+     WHERE p.store_id = ? ${page.after ? AFTER : ''}
+     ${CATALOG_ORDER} LIMIT ?`,
+    c.get('store').id, ...afterParams(page.after), page.limit + 1,
   );
-  return json(c, 200, { products });
+  const products = read.slice(0, page.limit);
+  return json(c, 200, { products, next: nextPage(read, page.limit, (r) => [String(r.name), String(r.id)]) });
 });
 
 v1.get('/stock', async (c) => {
-  const stock = await stockForStore(c.env, String(c.get('store').id));
-  const items = stock.map((s) =>
+  const page = v1Page(c);
+  if ('error' in page) return badRequest(c, page.error);
+  // stockForStore's columns (stock.ts), a page at a time
+  const read = await all(
+    c.env,
+    `SELECT p.id AS product_id, p.name, p.sku, p.barcode, c.name AS category_name,
+            sl.quantity, sl.reorder_point, sl.updated_at
+     FROM products p
+     LEFT JOIN stock_levels sl ON sl.product_id = p.id
+     LEFT JOIN categories c ON c.id = p.category_id
+     WHERE p.store_id = ? ${page.after ? AFTER : ''}
+     ${CATALOG_ORDER} LIMIT ?`,
+    c.get('store').id, ...afterParams(page.after), page.limit + 1,
+  );
+  const items = read.slice(0, page.limit).map((s) =>
     c.req.query('include_products')
       ? s
-      : { product_id: s.product_id, sku: s.sku, barcode: s.barcode, quantity: s.quantity ?? 0 }
+      : { product_id: s.product_id, sku: s.sku, barcode: s.barcode, quantity: s.quantity ?? 0 },
   );
-  return json(c, 200, { items });
+  return json(c, 200, { items, next: nextPage(read, page.limit, (s) => [String(s.name), String(s.product_id)]) });
 });
 
 v1.post('/products', async (c) => {

@@ -1658,3 +1658,9 @@ html.rotate-90 .editor-side { width: min(320px, calc(var(--app-w) * 0.45)); }
 html.rotate-90 .side-open .side-handle { right: min(320px, calc(var(--app-w) * 0.45)); }
 html.rotate-90 .side-open .pan-pad { right: calc(min(320px, calc(var(--app-w) * 0.45)) + 12px); }
 html.rotate-90 .side-open .zoom-column { right: calc(min(320px, calc(var(--app-w) * 0.45)) + 12px); }
+
+/* Team modal: the recent-activity list — one line per entry, its age at the right */
+.activity-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.activity-list li { display: flex; gap: 10px; align-items: baseline; }
+.activity-list li > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.activity-list .muted { flex-shrink: 0; font-size: 12px; }

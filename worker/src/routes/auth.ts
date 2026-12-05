@@ -6,12 +6,12 @@ import { verifyOidcToken } from '../crypto';
 import { json, rateLimit } from '../http';
 import { issueSession, clearSession, endSession, upsertUser, currentUser, requireAuth, type UserRow } from '../session';
 import { getCookie } from 'hono/cookie';
-import { createPlanCheckout, confirmPlanCheckout, setPlanCancellation, planStatus } from '../stripe';
+import { createPlanCheckout, confirmPlanCheckout, setPlanCancellation, createPortalSession, planStatus } from '../stripe';
 import { FREE_PHOTO_BYTES } from '../photos';
 
 const app = new Hono<AppEnv>();
 
-const hankoLimiter = rateLimit({ windowMs: 60_000, max: 60 });
+const hankoLimiter = rateLimit({ binding: 'RL_SIGNIN', windowMs: 60_000, max: 60 });
 
 /* ---------------- Hanko ---------------- */
 
@@ -84,7 +84,7 @@ app.get('/me', async (c) => {
 
 /* ---------------- The Photo plan ---------------- */
 
-const planLimiter = rateLimit({ windowMs: 60_000, max: 20 });
+const planLimiter = rateLimit({ binding: 'RL_STRICT', windowMs: 60_000, max: 20 });
 
 /** Start the subscription: the Stripe Checkout URL to send the browser to. */
 app.post('/plan/checkout', planLimiter, requireAuth, async (c) => {
@@ -142,6 +142,31 @@ app.post('/plan/resume', planLimiter, requireAuth, async (c) => {
   } catch (err) {
     console.error('Photo plan resume failed:', (err as Error).message);
     return json(c, 502, { error: 'Could not update just now. Please try again.' });
+  }
+});
+
+/** Stripe's Customer Portal — change card, see invoices — for an account on
+ *  the plan. The link is short-lived, so it is made afresh on every click. */
+app.post('/plan/portal', planLimiter, requireAuth, async (c) => {
+  const env = c.env as Env;
+  const cfg = c.get('config');
+  if (!cfg.stripe.enabled) return json(c, 400, { error: 'The Photo plan is not for sale on this instance' });
+  const u = c.get('user') as UserRow;
+  // never through Checkout: there is no Stripe customer for a portal to open on
+  if (!u.stripe_customer_id) return json(c, 409, { error: 'This account has no billing history' });
+  const body = await c.req.json().catch(() => ({}) as { returnPath?: unknown });
+  try {
+    const session = await createPortalSession(env, cfg.publicBaseUrl, { user: u, returnPath: body?.returnPath });
+    return json(c, 200, { url: session.url });
+  } catch (err) {
+    const detail = (err as Error).message;
+    // Stripe turns the portal down until it is activated and configured in its
+    // dashboard — a setting, not code, and separate for test mode and live mode
+    const fix = /portal/i.test(detail)
+      ? ' — activate and configure the Customer Portal at https://dashboard.stripe.com/settings/billing/portal (in the mode this key is for); no redeploy is needed'
+      : '';
+    console.error(`Photo plan portal failed: ${detail}${fix}`);
+    return json(c, 502, { error: 'Could not open the payment pages just now. Please try again in a moment.' });
   }
 });
 

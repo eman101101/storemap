@@ -16,6 +16,9 @@
  *   STRIPE_WEBHOOK_SECRET  for the webhook at POST /api/webhooks/stripe
  *   CREDENTIALS_KEY        seals Shopify tokens (unset → generated once in D1)
  *   ACCESS_TEAM_DOMAIN, ACCESS_AUD   optional Cloudflare Access sign-in
+ *   SENTRY_DSN            error tracking (worker/src/errors.ts): a Sentry or
+ *                         GlitchTip project's DSN. Unset until the project
+ *                         exists — with none, errors are only logged, as before.
  * SESSION_SECRET is not needed: the Worker generates one on first boot and
  * keeps it in D1.
  */
@@ -55,6 +58,25 @@
 			"bucket_name": "storemap-media"
 		}
 	],
+	// Rate limits, one binding per budget (rateLimit in worker/src/http.ts): a
+	// number of requests a minute from one address. Cloudflare keeps the count,
+	// so a limit holds across the isolates serving a location — but it is per
+	// location, and approximate: each location counts for itself, and a burst
+	// can get a little past the number. limit/period must equal the
+	// max/windowMs of the limiters using the binding (worker/test/rate-limit.test.ts
+	// checks that they agree).
+	"ratelimits": [
+		// the v1 API
+		{ "name": "RL_API", "namespace_id": "1001", "simple": { "limit": 300, "period": 60 } },
+		// Hanko sign-in
+		{ "name": "RL_SIGNIN", "namespace_id": "1002", "simple": { "limit": 60, "period": 60 } },
+		// the public search, and the beacon that reports a search
+		{ "name": "RL_SEARCH", "namespace_id": "1003", "simple": { "limit": 120, "period": 60 } },
+		// product images, and the geocoder
+		{ "name": "RL_IMAGE", "namespace_id": "1004", "simple": { "limit": 30, "period": 60 } },
+		// the Photo plan, uploads, misplaced-item reports
+		{ "name": "RL_STRICT", "namespace_id": "1005", "simple": { "limit": 20, "period": 60 } }
+	],
 	"vars": {
 		// Canonical public origin used in share links and printed QR codes.
 		// "" = whatever origin the request came in on (item.place or a workers.dev host).
@@ -66,8 +88,9 @@
 		// The example stores are seeded on every cold start (demo-owned stores
 		// only; a claimed store is never touched). "SEED_DEMO": "false" turns it off.
 	},
-	// Hourly: re-sync every store connected to Shopify and drop expired
-	// sign-in sessions (see scheduled() in worker/src/index.ts).
+	// Hourly: re-sync every store connected to Shopify, drop expired sign-in
+	// sessions, and take a backup when the newest is over 20 hours old (see
+	// scheduled() in worker/src/index.ts and worker/src/backup.ts).
 	"triggers": {
 		"crons": ["0 * * * *"]
 	}

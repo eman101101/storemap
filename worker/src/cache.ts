@@ -12,9 +12,16 @@ const TTL_SECONDS = 300;
 
 /**
  * Serve `path` (e.g. /api/public/stores/<slug>) through the edge cache.
- * `build` runs only on a miss. HIT/MISS is surfaced in X-Cache.
+ * `build` runs only on a miss. HIT/MISS is surfaced in X-Cache. `ttlSeconds`
+ * is how long the edge keeps a 200 (the default is the map's five minutes;
+ * a payload that cannot be purged — src/routes/public.ts — keeps less).
  */
-export async function cachedJson<E extends AppEnv>(c: Context<E>, path: string, build: () => Promise<Response>): Promise<Response> {
+export async function cachedJson<E extends AppEnv>(
+  c: Context<E>,
+  path: string,
+  build: () => Promise<Response>,
+  ttlSeconds: number = TTL_SECONDS
+): Promise<Response> {
   const cache = caches.default;
   const key = new Request(new URL(path, new URL(c.req.url).origin).toString());
   const hit = await cache.match(key);
@@ -26,7 +33,7 @@ export async function cachedJson<E extends AppEnv>(c: Context<E>, path: string, 
   const res = await build();
   if (res.status === 200) {
     const headers = new Headers(res.headers);
-    headers.set('Cache-Control', `public, max-age=0, s-maxage=${TTL_SECONDS}`);
+    headers.set('Cache-Control', `public, max-age=0, s-maxage=${ttlSeconds}`);
     headers.set('X-Cache', 'MISS');
     const toCache = new Response(res.clone().body, { status: 200, headers });
     c.executionCtx.waitUntil(cache.put(key, toCache));

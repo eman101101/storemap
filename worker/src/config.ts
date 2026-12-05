@@ -6,6 +6,15 @@ export interface Env {
   DB: D1Database;
   MEDIA: R2Bucket;
   ASSETS: Fetcher;
+  /**
+   * Rate limits (wrangler.jsonc `ratelimits`). Optional: the unit tests build
+   * an Env by hand, and rateLimit() counts in memory when a binding is missing.
+   */
+  RL_API?: RateLimit;
+  RL_SIGNIN?: RateLimit;
+  RL_SEARCH?: RateLimit;
+  RL_IMAGE?: RateLimit;
+  RL_STRICT?: RateLimit;
 
   PUBLIC_BASE_URL?: string;
   SESSION_SECRET?: string;
@@ -28,6 +37,12 @@ export interface Env {
   ACCESS_AUD?: string;
   R2_DAILY_BUDGET?: string;
   MAX_UPLOAD_BYTES?: string;
+  /**
+   * Error reporting (errors.ts): a Sentry-protocol DSN, for Sentry or a
+   * self-hosted GlitchTip. Unset in production until the tracker's project
+   * exists: with no DSN nothing is sent and errors are only logged, as before.
+   */
+  SENTRY_DSN?: string;
 }
 
 export interface Config {
