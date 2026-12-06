@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, ApiError } from '../api';
 import MapCanvas from './MapCanvas';
@@ -9,14 +9,17 @@ import SearchBox, { searchHits, type SearchHit } from './SearchBox';
 import { BlockText } from './GridHero';
 import { CameraPad, CameraToggle, ZoomPad, copyToClipboard } from './ui';
 import type {
-  Floor, MapElement, Product, ProductLocation, PublicStorePayload, SearchResult, ShelfWindow, ShelfWindowSlot,
+  Floor, MapElement, Product, ProductLocation, PublicStorePayload, SearchResult, ShelfWindowSlot,
 } from '../types';
 import { parseElement, locationFlags, groupDisplayName, metaOf, isShelfRect } from '../types';
 import type { Viewport, WorldPt } from '../lib/geometry';
 import { buildNavGrid, computeRoute, computeTrip, pickStartPoint, WALK_M_PER_MIN, type NavGrid, type TourStop } from '../lib/navgrid';
 import { buildSections, searchSections, type Box, type Section } from '../lib/sections';
 import { computeShelfLayout } from '../lib/shelfLayout';
-import { closestFacing, facingPlace, shelfFacings, whereOnShelf } from '../lib/shelfWindow';
+import {
+  addWindow, closestFacing, facingPlace, missingStretches, openStrip, shelfFacings, stripColumns, whereOnShelf, windowFor,
+  type ShelfStrip,
+} from '../lib/shelfWindow';
 import { buildGroupPins } from '../lib/itemGroups';
 import { BROWSE_ROWS, browseHits, mergePage, moreToSee, searchesOnServer } from '../lib/productPage';
 import { parseListParam, listUrl, linesToList, fuzzyMatch } from '../lib/shopList';
@@ -127,9 +130,18 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   // of it (the pin); the shopper asked for the group, not for an item.
   const [groupSheetId, setGroupSheetId] = useState<string | null>(null);
   // a store with a loaded catalogue keeps its generated SKUs on the server:
-  // the search goes there, and a shelf's planogram is a window fetched per shelf
-  const [shelfWin, setShelfWin] = useState<{ shelfId: string; u: number; win: ShelfWindow | null; loading: boolean } | null>(null);
-  const winSeq = useRef(0);
+  // the search goes there, and a shelf's planogram is fetched a stretch at a
+  // time, as the shopper scrolls the shelf (loadWindow / seeStretch below)
+  const [shelfWin, setShelfWin] = useState<{ shelfId: string; openAt: number | null; strip: ShelfStrip | null; loading: boolean } | null>(null);
+  /** what has been fetched of each shelf asked for, so one opened again starts where it was left */
+  const strips = useRef(new Map<string, ShelfStrip>());
+  /** the stretch of the open shelf on screen, margin and all: what is fetched around */
+  const winWant = useRef<{ shelfId: string; from: number; to: number } | null>(null);
+  /** one window at a time. A scroll asks for a new stretch every frame, and each answer says what is still missing. */
+  const winBusy = useRef(false);
+  /** after a window that could not be fetched, the moment asking may resume — a scroll must not hammer a server that is down */
+  const winRetryAt = useRef(0);
+  const WIN_RETRY_MS = 4000;
   /** where a catalogue item faces, as the server said it (an item picked twice is not asked twice) */
   const facingsOf = useRef(new Map<string, ShelfWindowSlot[]>());
   /** the catalogue items the shopper has been sent to — each one's pin on the map */
@@ -904,42 +916,89 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
     setRoute(best.route ? { floorId: floor.id, points: best.route.points, distanceM: best.route.distanceM } : null);
   };
 
-  /** Fetch the stretch of a shelf around a place (0..1 from its left end). */
-  const loadWindow = (shelfId: string, u: number | null | undefined) => {
-    if (!data) return;
-    const at = Math.min(1, Math.max(0, u ?? 0.5));
-    if (shelfWin?.shelfId === shelfId && Math.abs(shelfWin.u - at) < 1e-4 && (shelfWin.win || shelfWin.loading)) return;
-    const seq = ++winSeq.current;
-    setShelfWin((s) => (s?.shelfId === shelfId ? { ...s, u: at, loading: true } : { shelfId, u: at, win: null, loading: true }));
-    // a phone shows a tighter stretch: the board is narrow, and a window is
-    // scrolled sideways rather than squashed
-    api.shelfWindow(data.store.slug, shelfId, at, chrome && chrome.w <= 760 ? 3 : 6)
+  /**
+   * Fetch what is missing of the stretch of shelf on screen — one window at a
+   * time, and only what is missing: each answer is folded into the shelf's
+   * strip and this runs again, until the stretch is covered. A scroll asks
+   * for a new stretch every frame; the ask in hand is let finish first.
+   */
+  const pumpWindow = useCallback(() => {
+    const want = winWant.current;
+    if (winBusy.current || !data || !want) return;
+    const { shelfId } = want;
+    const strip = strips.current.get(shelfId);
+    const gap = (strip ? missingStretches(strip.loaded, want.from, want.to) : [[want.from, want.to] as [number, number]])[0];
+    if (!gap || Date.now() < winRetryAt.current) return;
+    // the widest window there is: it covers what is missing and what a scroll
+    // is about to reach, laid onward from what the shelf already has
+    const ask = windowFor(gap[0], gap[1], strip?.loaded, stripColumns(strip));
+    winBusy.current = true;
+    setShelfWin((s) => (s?.shelfId === shelfId ? { ...s, loading: true } : s));
+    api.shelfWindow(data.store.slug, shelfId, ask.u, ask.each)
       .then((win) => {
-        if (seq === winSeq.current) setShelfWin({ shelfId, u: at, win, loading: false });
+        // kept for its own shelf, whatever is open now: one switched away from mid-fetch has it when it comes back
+        strips.current.set(shelfId, addWindow(strips.current.get(shelfId) ?? openStrip(win), win));
+        setShelfWin((s) => (s?.shelfId === shelfId ? { ...s, strip: strips.current.get(shelfId) ?? null, loading: false } : s));
       })
       .catch(() => {
         // keep what the shelf already shows; a first window that cannot be
-        // loaded leaves the store's own facings, and the planogram says so
-        if (seq === winSeq.current) setShelfWin((s) => (s?.shelfId === shelfId ? { ...s, loading: false } : s));
+        // fetched leaves the store's own facings, and the planogram says so
+        winRetryAt.current = Date.now() + WIN_RETRY_MS;
+        setShelfWin((s) => (s?.shelfId === shelfId ? { ...s, loading: false } : s));
+      })
+      .finally(() => {
+        winBusy.current = false;
+        pumpWindow();
       });
+  }, [data]);
+
+  /**
+   * Have a shelf's planogram around a place (0..1 from its left end) — that
+   * of the item the shopper is being sent to, or the left end. Its first
+   * window is fetched there; from then on what is fetched is whatever of the
+   * shelf the planogram scrolls to (seeStretch).
+   */
+  const loadWindow = (shelfId: string, u: number | null | undefined) => {
+    if (!data) return;
+    const at = Math.min(1, Math.max(0, u ?? 0));
+    winRetryAt.current = 0; // a shelf asked for afresh is asked for now, whatever went before
+    winWant.current = { shelfId, from: at, to: at };
+    const openAt = u == null ? null : at;
+    setShelfWin((s) =>
+      s?.shelfId === shelfId ? { ...s, openAt } : { shelfId, openAt, strip: strips.current.get(shelfId) ?? null, loading: true }
+    );
+    pumpWindow();
   };
 
-  /** Open a shelf's planogram — for a catalogue store the window around `u`,
-   *  by default around the item the shopper is being sent to if it is on this shelf. */
+  /** The planogram has scrolled: fetch what is missing of the stretch now on
+   *  screen. The same function from render to render, so the planogram reports
+   *  a stretch only when it changes. */
+  const shelfAskedFor = shelfWin?.shelfId ?? null;
+  const seeStretch = useCallback(
+    (from: number, to: number) => {
+      if (!shelfAskedFor) return;
+      winWant.current = { shelfId: shelfAskedFor, from, to };
+      pumpWindow();
+    },
+    [shelfAskedFor, pumpWindow]
+  );
+
+  /** Close the planogram: nothing is on screen to fetch for. */
+  const closeShelf = () => {
+    setShelfPopupId(null);
+    winWant.current = null;
+  };
+
+  /** Open a shelf's planogram — for a catalogue store around `u`, by default
+   *  around the item the shopper is being sent to if it is on this shelf. */
   const openShelf = (shelfId: string, u?: number | null) => {
     setGroupSheetId(null);
     if (isCatalog) loadWindow(shelfId, u ?? (sentTo?.shelfId === shelfId ? sentTo.u : null));
     setShelfPopupId(shelfId);
   };
 
-  /** Look one stretch further along the shelf that is open. */
-  const shiftWindow = (dir: -1 | 1) => {
-    if (!shelfWin?.win) return;
-    loadWindow(shelfWin.shelfId, shelfWin.u + dir * (shelfWin.win.to - shelfWin.win.from) * 0.8);
-  };
-
   /** A tap on a shelf or on its group's pin: the group's card. The planogram
-   *  is the card's one button, so a catalogue store fetches its window now. */
+   *  is the card's one button, so a catalogue store fetches its start now. */
   const tapShelf = (shelfId: string) => {
     setSheetProduct(null);
     setGroupSheetId(shelfId);
@@ -1133,8 +1192,8 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   const groupNote = !groupSheet
     ? ''
     : isCatalog
-      ? shelfWin?.shelfId === groupSheet.id && shelfWin.win
-        ? `≈${shelfFacings(shelfWin.win).toLocaleString('en-US')} products`
+      ? shelfWin?.shelfId === groupSheet.id && shelfWin.strip
+        ? `≈${shelfFacings(shelfWin.strip).toLocaleString('en-US')} products`
         : ''
       : `${ownCount} product${ownCount === 1 ? '' : 's'}`;
   // the planogram's direction line, for an item that faces elsewhere too
@@ -1526,18 +1585,20 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
           <ShelfDetail
             shelf={selectedShelf}
             pins={ownPins}
-            // a catalogue store's planogram is the window fetched for this shelf
-            shelfWindow={isCatalog ? (shelfWin?.shelfId === selectedShelf.id ? shelfWin.win : null) : undefined}
+            // a catalogue store's planogram is its strip, fetched stretch by stretch
+            shelfStrip={isCatalog ? (shelfWin?.shelfId === selectedShelf.id ? shelfWin.strip : null) : undefined}
             windowLoading={isCatalog && shelfWin?.shelfId === selectedShelf.id && shelfWin.loading}
+            openAt={shelfWin?.shelfId === selectedShelf.id ? shelfWin.openAt : null}
+            // …which is asked for around whatever of the shelf is on screen
+            onVisibleStretch={isCatalog ? seeStretch : undefined}
             elsewhere={elsewhereNote}
-            onShiftWindow={isCatalog ? shiftWindow : undefined}
-            // the window rings the item sent to, and only that (the focused
-            // group's pin is no item of the planogram)
+            // a catalogue shelf's planogram rings the item sent to, and only
+            // that (the focused group's pin is no item of the planogram)
             highlightLocationId={isCatalog ? highlightFacingId : highlightFacingId ?? focusPinLocationId}
-            onClose={() => setShelfPopupId(null)}
+            onClose={closeShelf}
             onAddToList={addToTrip}
             onPickProduct={(p, facing) => {
-              setShelfPopupId(null);
+              closeShelf();
               focusResult(p, facing);
             }}
           />

@@ -16,7 +16,7 @@ export {
   type Camera3D, DIST_MIN, DIST_MAX, distMaxFor, fitCamera,
   screenToWorldFloor, pinchCameraDistance,
 } from './camera3d';
-export { buildSceneFaces, shelfDetailForDist, type ShelfDetail } from './sceneBuild';
+export { buildSceneFaces } from './sceneBuild';
 export { type Face, type StockItem, routeFaces, stockFaces } from './faces';
 export { buildSceneBSP } from './bsp';
 export { pickFixture } from './pickFixture';

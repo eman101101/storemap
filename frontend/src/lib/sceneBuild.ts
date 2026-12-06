@@ -1,6 +1,6 @@
 /**
  * Building the faces of a floor from its elements: how tall each kind of
- * element stands, and how much shelf detail a distance is worth.
+ * element stands, and the shelf boards painted on them.
  */
 import { type Face, boxFaces, shelfFaces, subdivideFaces } from './faces';
 import { MODERN_THEME, type MapTheme, TYPE_COLOR, scaleColor } from './mapColors';
@@ -43,36 +43,11 @@ function polyPrism(el: MapElement, pts: WorldPt[], height: number, theme: MapThe
 export const WALL_HALF_WIDTH = 0.11;
 
 /**
- * Shelf detail level: 'full' paints the board strips/plinth on shelf faces;
- * 'solid' draws plain boxes (silhouette LOD — at far zoom the strips are
- * sub-pixel noise and thousands of band faces cost fill rate for nothing).
+ * All drawable faces for a floor: slab + grid (layer 0), decals (layer 0.5)
+ * and extruded elements (layer 2). A shelf always carries its painted boards,
+ * however far away it is seen from.
  */
-export type ShelfDetail = 'full' | 'solid';
-
-/**
- * Camera-distance thresholds (m) for the shelf-detail LOD. The painted bands
- * are ~0.04–0.06 m tall, so past solidBeyond they cover well under a pixel;
- * the ~25% hysteresis band is far wider than one wheel-notch zoom (~8% of
- * dist) or pinch jitter, so a camera resting near the boundary can't flap the
- * scene geometry (each flip rebuilds the scene faces + BSP).
- */
-export const SHELF_LOD = { solidBeyond: 45, fullBelow: 34 } as const;
-
-/** Hysteresis switch: go 'solid' past solidBeyond, back to 'full' only below
- *  fullBelow; anywhere in between holds the current level. */
-export function shelfDetailForDist(dist: number, current: ShelfDetail): ShelfDetail {
-  if (current === 'full' && dist >= SHELF_LOD.solidBeyond) return 'solid';
-  if (current === 'solid' && dist <= SHELF_LOD.fullBelow) return 'full';
-  return current;
-}
-
-/** All drawable faces for a floor: slab + grid (layer 0), decals (layer 0.5) and extruded elements (layer 2). */
-export function buildSceneFaces(
-  floor: Floor,
-  elements: MapElement[],
-  theme: MapTheme = MODERN_THEME,
-  opts: { shelfDetail?: ShelfDetail } = {}
-): Face[] {
+export function buildSceneFaces(floor: Floor, elements: MapElement[], theme: MapTheme = MODERN_THEME): Face[] {
   const faces: Face[] = [];
   const w = floor.width_m;
   const h = floor.height_m;
@@ -122,7 +97,7 @@ export function buildSceneFaces(
           alpha: el.type === 'zone' ? 0.35 : 1,
           layer: 0.5,
         });
-      } else if (el.type === 'shelf' && opts.shelfDetail !== 'solid') {
+      } else if (el.type === 'shelf') {
         faces.push(...shelfFaces(rectCorners(r), height, color, shelfLevels(el), theme));
       } else {
         faces.push(...boxFaces(rectCorners(r), height, color, 1, theme));

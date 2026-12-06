@@ -3,11 +3,19 @@ import { useEffect, useRef, useState } from 'react';
 export function Modal({
   title, onClose, children, wide, xwide, style,
 }: { title: string; onClose: () => void; children: React.ReactNode; wide?: boolean; xwide?: boolean; style?: React.CSSProperties }) {
+  const close = useRef(onClose);
+  close.current = onClose;
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    // Registered once: it reads the latest onClose through a ref. Swapping the
+    // listener whenever onClose changes (a new function most renders) can land
+    // while an Escape is being dispatched — the page's own key handlers run
+    // first and commit a render before the next listener is called — and a
+    // listener swapped mid-event is never called for it. On the store page that
+    // left every dialog open: Escape cleared the route, and nothing else.
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close.current();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, []);
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div

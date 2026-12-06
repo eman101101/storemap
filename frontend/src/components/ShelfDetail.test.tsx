@@ -1,11 +1,12 @@
 /** Component tests: shelf detail modal, CSV-free unit paths of the types module. */
 import { useState } from 'react';
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import ShelfDetail from './ShelfDetail';
 import { LoadedImage } from '../test/loadedImage';
+import type { ShelfStrip } from '../lib/shelfWindow';
 import { parseElement, elementToRow, isRect, isPoint, isPoly } from '../types';
-import type { MapElementRow, Product, ProductLocation, ShelfWindow, ShelfWindowSlot } from '../types';
+import type { MapElementRow, Product, ProductLocation, ShelfWindowSlot } from '../types';
 
 const row: MapElementRow = {
   id: 'shelf-1', floor_id: 'f1', type: 'shelf', shape: 'rect',
@@ -62,6 +63,33 @@ describe('ShelfDetail', () => {
     render(<ShelfDetail shelf={shelf} pins={[]} onClose={() => (closed = true)} />);
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(closed).toBe(true);
+  });
+
+  it('…and keeps the one Escape listener it started with, however often the page re-renders it with a new onClose', () => {
+    // The store page has an Escape shortcut of its own: it runs first, and
+    // commits a render before the next listener is called. A listener swapped
+    // for a newer one in that commit is never called for the Escape in flight,
+    // so in a browser the planogram stayed open. (jsdom dispatches differently:
+    // this watches the swapping itself.)
+    const shelf = parseElement(row);
+    const added = vi.spyOn(window, 'addEventListener');
+    const removed = vi.spyOn(window, 'removeEventListener');
+    const keydowns = (spy: typeof added) => spy.mock.calls.filter(([type]) => type === 'keydown').length;
+    const first = vi.fn();
+    const latest = vi.fn();
+    const view = render(<ShelfDetail shelf={shelf} pins={[]} onClose={first} />);
+    expect(keydowns(added)).toBe(1);
+    view.rerender(<ShelfDetail shelf={shelf} pins={[]} onClose={latest} />);
+    view.rerender(<ShelfDetail shelf={shelf} pins={[]} onClose={() => latest()} />);
+    // the listener of the first render is still the one listening…
+    expect(keydowns(added)).toBe(1);
+    expect(keydowns(removed)).toBe(0);
+    // …and it closes with the latest onClose
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(first).not.toHaveBeenCalled();
+    expect(latest).toHaveBeenCalledTimes(1);
+    added.mockRestore();
+    removed.mockRestore();
   });
 
   it('clicking a facing selects it and the bottom panel shows its details; onPickProduct fires from "Show on map"', () => {
@@ -438,48 +466,70 @@ describe('ShelfDetail', () => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe('ShelfDetail: a window on a long shelf (a store with a loaded catalogue)', () => {
-  // three boards; the server sends a stretch of the shelf, not the whole of it
+describe('ShelfDetail: a shelf of a store with a loaded catalogue — one long planogram and a scroll bar', () => {
+  // three boards; the server sends the shelf a stretch at a time
   const shelf = parseElement({ ...row, meta: JSON.stringify({ bays: 2, levels: 3 }) });
-  const facing = (id: string, level: number, u: number): ShelfWindowSlot => ({
+  const facing = (id: string, level: number, u: number, photo = ''): ShelfWindowSlot => ({
     location: {
       ...pin(id, id, 2.5, 0.5),
       meta: JSON.stringify({ shelfId: 'shelf-1', shelf_level: level, w: 1, groupOnly: 1, u }),
     },
-    product: { ...product(id, `${id} Flakes`), brand: 'Kellogg\'s', category_name: 'Cereal' },
+    product: { ...product(id, `${id} Flakes`), brand: 'Kellogg\'s', category_name: 'Cereal', image_url: photo },
   });
-  const win = (from: number, to: number, slots: ShelfWindowSlot[]): ShelfWindow => ({
-    shelfId: 'shelf-1', u: (from + to) / 2, from, to,
-    levels: [{ level: 1, count: 220 }, { level: 2, count: 230 }, { level: 3, count: 226 }],
-    slots,
+  // the shelf's fullest level has 230 columns: its drawing is that wide, fetched or not
+  const LEVELS = [{ level: 1, count: 220 }, { level: 2, count: 230 }, { level: 3, count: 226 }];
+  /** what has been fetched of the shelf: its levels, and these facings */
+  const strip = (slots: ShelfWindowSlot[], levels = LEVELS): ShelfStrip => ({
+    shelfId: 'shelf-1', levels, loaded: [[0, 1]], slots: new Map(slots.map((s) => [s.location.id, s])),
   });
   /** every facing drawn, in order: its item's name and the group that draws it */
   const drawn = (container: HTMLElement) =>
     [...container.querySelectorAll('svg g[style*="cursor"]')].map((g) => [g.querySelector('title')!.textContent, g] as const);
+  const names = (container: HTMLElement) => drawn(container).map(([name]) => name);
   const clickFacing = (container: HTMLElement) => fireEvent.click(container.querySelector('svg g[style*="cursor"]')!);
+  /** the scroll box and its drawing */
+  const box = (container: HTMLElement) => {
+    const el = container.querySelector('.planogram-scroll') as HTMLElement;
+    return { el, svg: el.querySelector('svg') as SVGSVGElement };
+  };
+  /**
+   * Every scroll box now measures a drawing `full` px wide with `shown` of it
+   * on screen — from before it is drawn, the way a browser would (jsdom
+   * measures nothing). Returns what puts the page back.
+   */
+  function sized(full: number, shown: number) {
+    const rect = vi.spyOn(SVGSVGElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: full } as DOMRect);
+    const was = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { get: () => shown, configurable: true });
+    return () => {
+      rect.mockRestore();
+      if (was) Object.defineProperty(HTMLElement.prototype, 'clientWidth', was);
+    };
+  }
+  /** Let the frame that reads a scroll run. */
+  const nextFrame = () => act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
 
-  it('draws the stretch as the whole board, each facing on its own board, and says where the item is', () => {
+  it('draws the whole shelf, each fetched facing on its own board, and says where the item is', () => {
     const { container } = render(
       <ShelfDetail
         shelf={shelf}
         pins={[]}
         onClose={() => {}}
-        shelfWindow={win(0.2, 0.26, [facing('a', 3, 0.23), facing('b', 1, 0.23)])}
+        shelfStrip={strip([facing('a', 3, 0.23), facing('b', 1, 0.23)])}
         highlightLocationId="a"
-        onShiftWindow={() => {}}
         elsewhere="Also in 1 other place — this is the closest."
       />
     );
     const dialog = screen.getByRole('dialog');
-    // the shelf's name, the size of the whole shelf, and what part of it is on show
+    // the shelf's name, and the size of the whole shelf
     expect(dialog).toHaveTextContent('Aisle 1');
     expect(dialog).not.toHaveTextContent('— planogram');
-    expect(dialog).toHaveTextContent('676 products on this shelf · a stretch of it 20–26% of the way along');
+    expect(dialog).toHaveTextContent('676 products on this shelf · 3 rows');
     // 23% along the shelf is "toward the left end", on board 3 of 3 "the top shelf"
     expect(dialog).toHaveTextContent("a Flakes is on the top shelf, toward the left end. Also in 1 other place — this is the closest.");
     expect(dialog).not.toHaveTextContent('b Flakes is');
     // both facings are drawn, at their real boards: the bottom one sits lower than the top one
-    expect(drawn(container).map(([name]) => name)).toEqual(['a Flakes', 'b Flakes']);
+    expect(names(container)).toEqual(['a Flakes', 'b Flakes']);
     const [, top] = drawn(container)[0];
     const [, bottom] = drawn(container)[1];
     const y = (g: Element) => Number(g.querySelector('rect')!.getAttribute('y'));
@@ -489,22 +539,130 @@ describe('ShelfDetail: a window on a long shelf (a store with a loaded catalogue
     expect(bottom.querySelector('.facing-highlight')).toBeNull();
   });
 
-  it('pages along the shelf, and never past its ends', () => {
-    const shifts: number[] = [];
-    render(
-      <ShelfDetail shelf={shelf} pins={[]} onClose={() => {}} shelfWindow={win(0.8, 1, [])} onShiftWindow={(d) => shifts.push(d)} />
-    );
-    const left = screen.getByRole('button', { name: /Further left/ });
-    const right = screen.getByRole('button', { name: /Further right/ });
-    expect(right).toBeDisabled();
-    expect(left).not.toBeDisabled();
-    fireEvent.click(left);
-    expect(shifts).toEqual([-1]);
+  it('is one long drawing with a scroll bar: no pages, no note, and no "further" buttons', () => {
+    const { container } = render(<ShelfDetail shelf={shelf} pins={[]} onClose={() => {}} shelfStrip={strip([])} />);
+    expect(screen.queryByRole('button', { name: /Further/ })).toBeNull();
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('a stretch of a long shelf');
+    // as wide as the whole shelf, fetched stretches or not: 230 columns, never narrower than 56 px each
+    const width = Number(box(container).svg.getAttribute('viewBox')!.split(' ')[2]);
+    expect(width).toBeGreaterThanOrEqual(230 * 56);
+  });
+
+  it('is sized by height alone, so a facing is as large as on any other shelf however long this one is', () => {
+    const { container } = render(<ShelfDetail shelf={shelf} pins={[]} onClose={() => {}} shelfStrip={strip([facing('a', 1, 0.23)])} />);
+    const svg = box(container).svg;
+    // (jsdom lays nothing out: the drawing names itself for the style sheet — .planogram-strip — and says how tall it is)
+    expect(svg).toHaveClass('planogram-svg', 'planogram-strip');
+    const [, , width, height] = svg.getAttribute('viewBox')!.split(' ').map(Number);
+    expect(svg.style.getPropertyValue('--planogram-h')).toBe(`${height}px`);
+    expect(svg.style.getPropertyValue('--planogram-w')).toBe(`${width}px`);
+    // a shelf drawn the ordinary way is fitted to its box, as before
+    const plain = render(<ShelfDetail shelf={shelf} pins={[]} onClose={() => {}} />);
+    expect(box(plain.container).svg).toHaveClass('planogram-svg');
+    expect(box(plain.container).svg).not.toHaveClass('planogram-strip');
+  });
+
+  it('draws only the stretch on screen, and asks for no photo outside it', async () => {
+    /** An image that only notes its url: what the planogram asked for. */
+    const asked: string[] = [];
+    vi.stubGlobal('Image', class {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(url: string) { asked.push(url); }
+    });
+    // a photographed facing in every column of the bottom board
+    const facings = Array.from({ length: 230 }, (_, c) => facing(`f${c}`, 1, (c + 0.5) / 230, `/media/lazy-${c}.jpg`));
+    const restore = sized(23000, 2300); // a tenth of the drawing on screen
+    try {
+      const { container } = render(<ShelfDetail shelf={shelf} pins={[]} onClose={() => {}} shelfStrip={strip(facings)} />);
+      const { el } = box(container);
+      // at the left end: the first tenth of the shelf, and half a screen's worth more — columns 0 to 34
+      expect(names(container)).toHaveLength(35);
+      expect(names(container)[34]).toBe('f34 Flakes');
+      expect(asked).toHaveLength(35);
+      // …scrolled to 40% of the way along: columns 81 to 126, the same margin either side
+      el.scrollLeft = 23000 * 0.403;
+      fireEvent.scroll(el);
+      await nextFrame();
+      expect(names(container)).toHaveLength(46);
+      expect(names(container)[0]).toBe('f81 Flakes');
+      expect(names(container)[45]).toBe('f126 Flakes');
+      // the 46 that came into view were asked for; the other 184 columns' photos never were
+      expect(asked).toHaveLength(35 + 46);
+      expect(asked.every((url) => /^\/media\/lazy-\d+\.jpg$/.test(url))).toBe(true);
+    } finally {
+      restore();
+    }
+  });
+
+  it('tells the viewer what is on screen as the shelf scrolls — that is what gets fetched', async () => {
+    const restore = sized(10000, 1000); // a tenth of the drawing on screen
+    try {
+      const seen: [number, number][] = [];
+      const { container } = render(
+        <ShelfDetail shelf={shelf} pins={[]} onClose={() => {}} shelfStrip={strip([facing('a', 1, 0.23)])} onVisibleStretch={(from, to) => seen.push([from, to])} />
+      );
+      // at the left end: 0 to 15% — the tenth on screen and half a screen's worth more
+      expect(seen[seen.length - 1]).toEqual([0, expect.closeTo(0.15, 4)]);
+      const { el } = box(container);
+      el.scrollLeft = 10000 * 0.6;
+      fireEvent.scroll(el);
+      await nextFrame();
+      expect(seen[seen.length - 1]).toEqual([expect.closeTo(0.55, 4), expect.closeTo(0.75, 4)]);
+    } finally {
+      restore();
+    }
+  });
+
+  it('never reports, for the shelf\'s strip, a reading taken of the narrower drawing it replaces', () => {
+    let width = 1000; // the shelf's own facings, drawn while its strip is fetched: a short drawing, all of it on screen
+    const rect = vi.spyOn(SVGSVGElement.prototype, 'getBoundingClientRect').mockImplementation(() => ({ width }) as DOMRect);
+    const was = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { get: () => 1000, configurable: true });
+    try {
+      const seen: [number, number][] = [];
+      const report = (from: number, to: number) => seen.push([from, to]);
+      const { rerender } = render(<ShelfDetail shelf={shelf} pins={[]} onClose={() => {}} shelfStrip={null} windowLoading onVisibleStretch={report} />);
+      // nothing is reported for a drawing that is not the strip
+      expect(seen).toEqual([]);
+      // the strip arrives: ten times the drawing, a tenth of it on screen
+      width = 10000;
+      rerender(<ShelfDetail shelf={shelf} pins={[]} onClose={() => {}} shelfStrip={strip([facing('a', 1, 0.8)])} onVisibleStretch={report} />);
+      // its one reading is of where it opens — never "all of it", which would fetch a stretch far off screen for nothing
+      expect(seen).toEqual([[0, expect.closeTo(0.15, 4)]]);
+    } finally {
+      rect.mockRestore();
+      if (was) Object.defineProperty(HTMLElement.prototype, 'clientWidth', was);
+    }
+  });
+
+  it('opens on the item the shopper is being sent to', () => {
+    const restore = sized(10000, 1000);
+    try {
+      // 80% of the way along the shelf, centred in a box that shows a tenth of it
+      const { container } = render(<ShelfDetail shelf={shelf} pins={[]} onClose={() => {}} shelfStrip={strip([facing('a', 1, 0.8)])} openAt={0.8} />);
+      expect(box(container).el.scrollLeft).toBe(10000 * 0.8 - 500);
+    } finally {
+      restore();
+    }
+  });
+
+  it('…and with no place given, on the highlighted item if it is on this shelf — else at the left end', () => {
+    const restore = sized(10000, 1000);
+    try {
+      const sent = render(<ShelfDetail shelf={shelf} pins={[]} onClose={() => {}} shelfStrip={strip([facing('a', 1, 0.8)])} highlightLocationId="a" />).container;
+      expect(box(sent).el.scrollLeft).toBe(10000 * 0.8 - 500);
+      cleanup();
+      const plain = render(<ShelfDetail shelf={shelf} pins={[]} onClose={() => {}} shelfStrip={strip([facing('a', 1, 0.8)])} />).container;
+      expect(box(plain).el.scrollLeft).toBe(0);
+    } finally {
+      restore();
+    }
   });
 
   it('says where a picked item sits in the shelf, not where the drawing puts it', () => {
     const { container } = render(
-      <ShelfDetail shelf={shelf} pins={[]} onClose={() => {}} shelfWindow={win(0, 0.05, [facing('a', 2, 0.03)])} />
+      <ShelfDetail shelf={shelf} pins={[]} onClose={() => {}} shelfStrip={strip([facing('a', 2, 0.03)])} />
     );
     clickFacing(container);
     const dialog = screen.getByRole('dialog');
@@ -519,7 +677,7 @@ describe('ShelfDetail: a window on a long shelf (a store with a loaded catalogue
         shelf={shelf}
         pins={[]}
         onClose={() => {}}
-        shelfWindow={win(0, 0.05, [facing('a', 2, 0.03)])}
+        shelfStrip={strip([facing('a', 2, 0.03)])}
         onAddToList={(_p, f) => (placed = f)}
       />
     );
@@ -529,19 +687,34 @@ describe('ShelfDetail: a window on a long shelf (a store with a loaded catalogue
     expect(JSON.parse(placed!.meta)).toMatchObject({ shelfId: 'shelf-1', shelf_level: 2, u: 0.03 });
   });
 
-  it('a window that could not be loaded leaves the store\'s own items, says so, and offers no paging', () => {
+  it('a strip that could not be fetched leaves the store\'s own items and says so', () => {
     render(
       <ShelfDetail
         shelf={shelf}
         pins={[{ location: pin('l1', 'p1', 1, 0.5), product: product('p1', 'Oat Milk') }]}
         onClose={() => {}}
-        shelfWindow={null}
-        onShiftWindow={() => {}}
+        shelfStrip={null}
       />
     );
     const dialog = screen.getByRole('dialog');
     expect(dialog).toHaveTextContent('Oat Milk');
     expect(dialog).toHaveTextContent('could not be reached');
-    expect(screen.queryByRole('button', { name: /Further left/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Further/ })).toBeNull();
+  });
+
+  it('while the strip is still coming says that, and not that it failed', () => {
+    render(
+      <ShelfDetail
+        shelf={shelf}
+        pins={[{ location: pin('l1', 'p1', 1, 0.5), product: product('p1', 'Oat Milk') }]}
+        onClose={() => {}}
+        shelfStrip={null}
+        windowLoading
+      />
+    );
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('Oat Milk');
+    expect(dialog).toHaveTextContent('loading the rest');
+    expect(dialog).not.toHaveTextContent('could not be reached');
   });
 });

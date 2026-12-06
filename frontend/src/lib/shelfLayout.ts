@@ -46,6 +46,10 @@ export interface ShelfLayout {
   bays: ShelfBay[];
   /** pins belonging to this shelf's floor but geometrically outside the shelf */
   outside: ShelfPin[];
+  /** how many columns the shelf has, drawn or not. Only a shelf fetched a
+   *  stretch at a time sets it (shelfWindow.ts): its drawing is scaled by
+   *  every column, so it never changes size as stretches arrive. */
+  columns?: number;
   /** meta the layout was built from */
   meta: { bays: number; levels: number; planWidth: number; planDepth: number; rowH: number };
 }

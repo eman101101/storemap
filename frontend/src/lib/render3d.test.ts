@@ -9,7 +9,7 @@ import {
   type Camera3D, project, fitCamera, toCamera, clipPolygonNear, NEAR,
   screenToWorldFloor, DIST_MIN, DIST_MAX, distMaxFor,
 } from './camera3d';
-import { buildSceneFaces, elementHeight, shelfDetailForDist, SHELF_LOD } from './sceneBuild';
+import { buildSceneFaces, elementHeight } from './sceneBuild';
 import {
   type Face, type StockItem, boxFaces, shelfFaces, routeFaces, stockFaces, subdivideFaces, affineFor, quadSkew, ROUTE,
 } from './faces';
@@ -206,7 +206,7 @@ describe('scene construction', () => {
     // A rotated face has no axis it is flat against. Split on its thinnest
     // bounding-box axis instead, as this used to, and the plane cuts every
     // face that crosses it — a handful of angled fixtures shredded the scene.
-    const faces = buildSceneFaces(floor, [el('shelf', 'rect', { x: 1, y: 2, w: 8, h: 1.3, rot: 38 })], MODERN_THEME, { shelfDetail: 'full' });
+    const faces = buildSceneFaces(floor, [el('shelf', 'rect', { x: 1, y: 2, w: 8, h: 1.3, rot: 38 })]);
     const solids = faces.filter((f) => (f.layer ?? 2) >= 2);
     expect(solids.length).toBeGreaterThan(20); // top, sides, end caps and painted board strips
     const out: Face[] = [];
@@ -222,7 +222,7 @@ describe('scene construction', () => {
       el('shelf', 'rect', { x: 5, y: 9, w: 1.3, h: 8, rot: 90 }),
       el('wall', 'polyline', [[0, 0], [16, 0], [16, 12], [11, 12]]),
     ];
-    const faces = buildSceneFaces(floor, shelves, MODERN_THEME, { shelfDetail: 'full' });
+    const faces = buildSceneFaces(floor, shelves, MODERN_THEME);
     const out: Face[] = [];
     for (const { node } of buildSceneBSP(faces)) traverseFaceBSP(node, { x: 8, y: 6, z: 24 }, out);
     expect(out.length).toBeGreaterThanOrEqual(faces.length); // every face is still drawn
@@ -754,21 +754,8 @@ describe('shelfFaces — painted rows', () => {
   });
 });
 
-describe('shelf-detail LOD (camera distance + hysteresis)', () => {
-  it('flips to solid past the far threshold and back below the near one', () => {
-    expect(shelfDetailForDist(SHELF_LOD.solidBeyond + 1, 'full')).toBe('solid');
-    expect(shelfDetailForDist(SHELF_LOD.fullBelow - 1, 'solid')).toBe('full');
-  });
-  it('holds the current level anywhere in the band — no flapping', () => {
-    const mid = (SHELF_LOD.solidBeyond + SHELF_LOD.fullBelow) / 2;
-    expect(shelfDetailForDist(mid, 'full')).toBe('full');
-    expect(shelfDetailForDist(mid, 'solid')).toBe('solid');
-    // drifting back up near the far threshold, an already-solid camera stays solid
-    expect(shelfDetailForDist(SHELF_LOD.solidBeyond - 1, 'solid')).toBe('solid');
-    // and a full camera near the near threshold stays full
-    expect(shelfDetailForDist(SHELF_LOD.fullBelow + 1, 'full')).toBe('full');
-  });
-  it('buildSceneFaces with shelfDetail "solid" drops the bands; non-shelves are unchanged', () => {
+describe('the boards painted on a shelf', () => {
+  it('are on every shelf, with no far-out level that drops them — a store seen from a distance keeps its shelf lines', () => {
     const shelf = el('shelf', 'rect', { x: 4, y: 4, w: 3, h: 1, rot: 0 });
     const thinBands = (faces: Face[]) =>
       faces.filter((f) => {
@@ -777,15 +764,9 @@ describe('shelf-detail LOD (camera distance + hysteresis)', () => {
         const extent = Math.max(...zs) - Math.min(...zs);
         return extent > 0 && extent <= 0.15;
       });
-    const full = buildSceneFaces(floor, [shelf]);
-    const solid = buildSceneFaces(floor, [shelf], MODERN_THEME, { shelfDetail: 'solid' });
-    expect(solid.length).toBeLessThan(full.length);
-    // default 4 rows: plinth + one shadow strip per row, on all four sides
-    expect(thinBands(full)).toHaveLength(4 * (1 + 4));
-    expect(thinBands(solid)).toHaveLength(0);
-    const wall = el('wall', 'polyline', [[2, 2], [6, 2]]);
-    expect(buildSceneFaces(floor, [wall], MODERN_THEME, { shelfDetail: 'solid' }))
-      .toEqual(buildSceneFaces(floor, [wall]));
+    // the one scene there is — the map no longer rebuilds it plainer for a far camera:
+    // default 4 rows, plinth + one shadow strip per row, on all four sides
+    expect(thinBands(buildSceneFaces(floor, [shelf]))).toHaveLength(4 * (1 + 4));
   });
 });
 

@@ -10,7 +10,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import ViewerPage from './ViewerPage';
 import { api, ApiError } from '../api';
 import { AuthContext, type AuthCtx } from '../contexts';
-import type { Product, ProductLocation, ProductsPage, PublicStorePayload, SearchResult, ShelfWindowSlot, User } from '../types';
+import type { Product, ProductLocation, ProductsPage, PublicStorePayload, SearchResult, ShelfWindow, ShelfWindowSlot, User } from '../types';
 
 const N = 45; // more than the list shows at a time, so one "Show more" reveals the rest without a page
 
@@ -53,6 +53,7 @@ const publicProduct = vi.spyOn(api, 'publicProduct');
 const publicProductsPage = vi.spyOn(api, 'publicProductsPage');
 const searchEvent = vi.spyOn(api, 'searchEvent');
 const publicStore = vi.spyOn(api, 'publicStore');
+const shelfWindow = vi.spyOn(api, 'shelfWindow');
 
 const options = () => screen.getAllByRole('option');
 const search = () => screen.getByRole('combobox');
@@ -231,5 +232,137 @@ describe('a store too big for its map', () => {
     expect(publicProduct).toHaveBeenCalledTimes(1); // p3 was in the payload
     // both are on the trip
     expect(await screen.findByText(/Trip · 2 stops/)).toBeInTheDocument();
+  });
+});
+
+describe('a shelf of a store with a loaded catalogue: one planogram, scrolled along and fetched as it goes', () => {
+  // the shelf has 100 columns on each of its two boards: one facing in each
+  const COLUMNS = 100;
+  /** What the server answers a window asked for around `u`: the columns within `each` + ½ of it, cut as the Worker cuts them. */
+  const windowAround = (u: number, each: number): ShelfWindow => {
+    const span = (each + 0.5) / COLUMNS;
+    const from = Math.max(0, u - span);
+    const to = Math.min(1, u + span);
+    const slots: ShelfWindowSlot[] = [];
+    for (let c = 0; c < COLUMNS; c++) {
+      const at = (c + 0.5) / COLUMNS;
+      if (at < from || at > to) continue;
+      for (const level of [1, 2]) {
+        slots.push({
+          location: { ...pin(`l-${c}-${level}`, `c${c}`), meta: JSON.stringify({ shelfId: 'sh1', shelf_level: level, w: 1, groupOnly: 1, u: at }) },
+          product: product(`c${c}`, `Item ${c}`),
+        });
+      }
+    }
+    return { shelfId: 'sh1', u, from, to, levels: [{ level: 1, count: COLUMNS }, { level: 2, count: COLUMNS }], slots };
+  };
+  /** A store whose items live on the server: the shelf's one pin is its group's. */
+  const catalogStore = (): PublicStorePayload => ({
+    store: {
+      id: 's', name: 'Big Mart', slug: 'big-mart', address: '', description: '', phone: '', website: '', hours: '',
+      logo_url: '', plan: 'free', created_at: '', updated_at: '',
+    },
+    floors: [{ id: 'f1', store_id: 's', name: 'Ground floor', level: 1, width_m: 40, height_m: 30, background_url: '' }],
+    elements: [{
+      id: 'sh1', floor_id: 'f1', type: 'shelf', shape: 'rect', label: 'Aisle 1', color: '', meta: '{"levels":2}', z_index: 0,
+      geometry: JSON.stringify({ x: 0, y: 2, w: 10, h: 1, rot: 0 }),
+    }],
+    categories: [],
+    products: [product('g1', 'Aisle 1')],
+    locations: [{ ...pin('l-g1', 'g1'), x: 3, y: 4, meta: JSON.stringify({ shelfId: 'sh1', groupPin: 1, pinW: 6, pinH: 0.3 }) }],
+    catalog: { products: 120_000, fromSku: 'WMX-001101', locations: 138_764, version: 3 },
+  });
+  /**
+   * jsdom measures nothing. The 2D map is given a size — it draws only what
+   * fits on screen — and the planogram's scroll box measures a drawing
+   * 10,000 px wide with a tenth of it on screen. Returns what puts the page back.
+   */
+  function planogramBox() {
+    const original = SVGSVGElement.prototype.getBoundingClientRect;
+    const rect = vi.spyOn(SVGSVGElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: SVGSVGElement) {
+      const box = (width: number, height: number) => ({ width, height, top: 0, left: 0, right: width, bottom: height, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+      if (this.classList.contains('planogram-svg')) return box(10000, 300);
+      if (this.parentElement?.classList.contains('viewer-map')) return box(800, 600);
+      return original.call(this);
+    });
+    const was = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { get: () => 1000, configurable: true });
+    return () => {
+      rect.mockRestore();
+      if (was) Object.defineProperty(HTMLElement.prototype, 'clientWidth', was);
+    };
+  }
+  const nextFrame = () => act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+  /** A tap on the 2D map at a point of the floor — placed by the map's own transform. */
+  function tapMap(x: number, y: number) {
+    const svg = document.querySelector('.viewer-map svg')!;
+    const [, tx, ty, scale] = /translate\(([-\d.]+) ([-\d.]+)\) scale\(([-\d.]+)\)/.exec(svg.querySelector('g[transform]')!.getAttribute('transform')!)!.map(Number);
+    const at = { pointerId: 1, clientX: x * scale + tx, clientY: y * scale + ty };
+    fireEvent.pointerDown(svg, at);
+    fireEvent.pointerUp(svg, at);
+  }
+  /** The items drawn on the open planogram — the name on each facing, in order. */
+  const facings = () => [...document.querySelectorAll('.planogram-svg g > title')].map((t) => t.textContent);
+
+  beforeEach(() => {
+    shelfWindow.mockReset();
+    shelfWindow.mockImplementation(async (_slug, _id, u, each = 8) => windowAround(u, each));
+  });
+
+  it('is fetched where it opens, then as the planogram scrolls along it — and never twice for one stretch', async () => {
+    publicStore.mockResolvedValue(catalogStore());
+    const restore = planogramBox();
+    try {
+      await openView();
+      // a tap on the shelf opens its group's card…
+      tapMap(5, 2.5);
+      // …whose planogram's start is fetched at once: the shelf's left end, as the widest window there is
+      await waitFor(() => expect(shelfWindow).toHaveBeenCalledTimes(1));
+      expect(shelfWindow.mock.calls[0]).toEqual(['big-mart', 'sh1', 0, 30]);
+      fireEvent.click(await screen.findByRole('button', { name: /View shelf/ }));
+      const dialog = await screen.findByRole('dialog');
+      expect(dialog).toHaveTextContent('200 products on this shelf · 2 rows');
+      // open at the left end: its first 15 columns are drawn, twice each — one facing to a board
+      expect(facings()).toHaveLength(15 * 2);
+      expect(facings().filter((name) => name === 'Item 5')).toHaveLength(2);
+
+      // …scrolled to 60% of the way along: the tenth of the shelf on screen, and half a screen either side, is fetched…
+      const el = document.querySelector('.planogram-scroll') as HTMLElement;
+      el.scrollLeft = 10000 * 0.6;
+      fireEvent.scroll(el);
+      await nextFrame();
+      await waitFor(() => expect(shelfWindow).toHaveBeenCalledTimes(2));
+      // …by the widest window, centred on the stretch on screen that is not fetched
+      // yet (the first window reached 30.5%): 34.5% to 95.5% of the shelf is now in hand
+      expect(shelfWindow.mock.calls[1]!.slice(1)).toEqual(['sh1', expect.closeTo(0.65, 6), 30]);
+      // …and drawn — columns 55 to 74 — while the start's facings are gone from the drawing
+      await waitFor(() => expect(facings()).toHaveLength(20 * 2));
+      expect(facings()[0]).toBe('Item 55');
+      expect(facings()[39]).toBe('Item 74');
+      expect(facings().some((name) => name === 'Item 5')).toBe(false);
+
+      // …and back over the start, a little further in than it opened (columns 0 to 19 now): drawn
+      // from what was fetched before, and asked for again not
+      el.scrollLeft = 10000 * 0.05;
+      fireEvent.scroll(el);
+      await nextFrame();
+      await waitFor(() => expect(facings()).toHaveLength(20 * 2));
+      expect(facings()[0]).toBe('Item 0');
+      expect(facings()[39]).toBe('Item 19');
+      expect(shelfWindow).toHaveBeenCalledTimes(2);
+
+      // …and on past what the second window fetched, to 93%: the stretch on screen that is not fetched
+      // (95.5% to the end) is fetched by a window laid on from where the shelf is fetched to — clipped
+      // at the shelf's end
+      el.scrollLeft = 10000 * 0.93;
+      fireEvent.scroll(el);
+      await nextFrame();
+      await waitFor(() => expect(shelfWindow).toHaveBeenCalledTimes(3));
+      expect(shelfWindow.mock.calls[2]!.slice(1)).toEqual(['sh1', 1, 30]);
+      await waitFor(() => expect(facings()[0]).toBe('Item 88'));
+      expect(facings()[23]).toBe('Item 99');
+    } finally {
+      restore();
+    }
   });
 });

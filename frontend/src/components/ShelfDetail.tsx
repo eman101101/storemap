@@ -18,17 +18,24 @@
  * spot on the planogram. Row count and the shelf's length / depth are
  * editable too, so the drawing always matches the map.
  *
+ * A shelf of a store with a loaded catalogue is one long planogram with a
+ * scroll bar, not pages: the drawing is laid out over the whole shelf
+ * (shelfWindow.ts), the stretches the server has sent are drawn where they
+ * belong, and the viewer fetches more as they scroll into view. Only what is
+ * on screen (and half a screen's worth either side) is drawn, so a photo is asked
+ * for only once its facing comes into view.
+ *
  * PlanogramSvg is the drawing itself, exported so other surfaces (the
  * homepage planogram example) can render a planogram inline.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Modal } from './ui';
-import type { MapElement, Product, ProductLocation, ShelfWindow } from '../types';
+import type { MapElement, Product, ProductLocation } from '../types';
 import {
   compactFilledLayout, computeShelfLayout, fitFacingImage, photoTurn, shelfPlanogramView, worldToShelfLocal,
   type PlanogramView, type ShelfLayout, type ShelfPin, type ShelfSlot,
 } from '../lib/shelfLayout';
-import { facingPlace, shelfFacings, whereOnShelf, windowLayout } from '../lib/shelfWindow';
+import { facingPlace, shelfFacings, stripLayout, whereOnShelf, type ShelfStrip } from '../lib/shelfWindow';
 import { productPhoto } from '../lib/productPhoto';
 
 /** Base drawing scale: pixels per metre of shelf length. A row is always
@@ -39,6 +46,10 @@ const FRAME = 10; // frame thickness in px
 /** The narrowest a facing is drawn. A row stocked finer than this makes the
  *  whole planogram longer (it scrolls sideways) rather than squashed. */
 const MIN_TILE_W = 56;
+/** Drawn either side of what is on screen, as a multiple of the screen's own
+ *  stretch of the drawing: a scroll shows no blank edge, and no photo is
+ *  asked for that is not about to be seen. */
+const OVERSCAN = 0.5;
 
 type ViewMode = PlanogramView;
 
@@ -83,9 +94,11 @@ function facingsPerRow(layout: ShelfLayout): Map<number, number> {
 
 /** The planogram's own (unscaled) drawing size in px. Facings in the fullest
  *  row set the scale — every one of them must get MIN_TILE_W, so a densely
- *  stocked shelf is drawn longer, never squashed. */
+ *  stocked shelf is drawn longer, never squashed. A shelf fetched a stretch
+ *  at a time names its columns (layout.columns): the facings fetched so far
+ *  are only some of them, and the scale must not move as more arrive. */
 function planogramSize(layout: ShelfLayout): { svgW: number; svgH: number; widthPx: number; pxPerM: number } {
-  const fullest = Math.max(1, ...facingsPerRow(layout).values());
+  const fullest = layout.columns ?? Math.max(1, ...facingsPerRow(layout).values());
   const pxPerM = Math.max(M, (fullest * MIN_TILE_W) / layout.width);
   const widthPx = Math.round(pxPerM * layout.width);
   return { widthPx, pxPerM, svgW: widthPx + FRAME * 2, svgH: layout.levels * layout.meta.rowH + FRAME * 2 };
@@ -93,7 +106,7 @@ function planogramSize(layout: ShelfLayout): { svgW: number; svgH: number; width
 
 /** The planogram drawing for one shelf face (bays + levels from the layout). */
 export function PlanogramSvg({
-  layout, mode, editing, selectedId, onSelectFacing, onMoveFacing, highlightLocationId, priceTags,
+  layout, mode, editing, selectedId, onSelectFacing, onMoveFacing, highlightLocationId, priceTags, visible,
 }: {
   layout: ShelfLayout;
   mode: ViewMode;
@@ -107,6 +120,10 @@ export function PlanogramSvg({
   /** a price label on the shelf edge under each run of a product — the way a
    *  real shelf is ticketed (the homepage's example planograms) */
   priceTags?: boolean;
+  /** the stretch of the drawing to draw, 0..1 of its width: what is on
+   *  screen and a margin either side. Undefined: all of it. Null: not known
+   *  yet — nothing is drawn, so no photo is asked for on a guess. */
+  visible?: { from: number; to: number } | null;
 }) {
   // one row height for EVERY view mode, so the drawing never resizes when the
   // owner toggles between diagram / photos / image tiles (meta.rowH, px)
@@ -145,15 +162,22 @@ export function PlanogramSvg({
     [layout, pxPerM, widthPx, levelH]
   );
 
+  // only the stretch on screen is drawn (a facing being dragged goes wherever
+  // the pointer takes it) — so the photos below are only ever those of it
+  const nothingYet = visible === null;
+  const visibleFrom = visible ? visible.from : 0;
+  const visibleTo = visible ? visible.to : 1;
   const flatSlots: { slot: ShelfSlot; box: ReturnType<typeof slotBox>; lines: string[] }[] = useMemo(
     () =>
       layout.bays.flatMap((bay) =>
-        bay.slots.map((slot) => {
-          const box = slotBox(drag && drag.locationId === slot.locationId ? { ...slot, u: drag.u, level: drag.level } : slot);
-          return { slot, box, lines: tileLabel(slot.product.name, box.w) };
-        })
+        bay.slots
+          .filter((slot) => drag?.locationId === slot.locationId || (!nothingYet && slot.u >= visibleFrom && slot.u <= visibleTo))
+          .map((slot) => {
+            const box = slotBox(drag && drag.locationId === slot.locationId ? { ...slot, u: drag.u, level: drag.level } : slot);
+            return { slot, box, lines: tileLabel(slot.product.name, box.w) };
+          })
       ),
-    [layout, drag, slotBox]
+    [layout, drag, slotBox, nothingYet, visibleFrom, visibleTo]
   );
 
   // the photos this drawing shows, and each one's natural size once read
@@ -259,12 +283,16 @@ export function PlanogramSvg({
       // the drawing has its own size and scales as a whole to fit its box:
       // the same factor both ways, so a planogram is never squashed. Long
       // shelves keep a readable minimum and scroll sideways instead
-      // (.planogram-svg), tall ones are capped by height.
-      className="planogram-svg"
+      // (.planogram-svg), tall ones are capped by height. A catalogue shelf
+      // (layout.columns) is one drawing however long the shelf is, and takes
+      // the size any planogram has rather than shrinking to fit its length
+      // (.planogram-strip).
+      className={layout.columns ? 'planogram-svg planogram-strip' : 'planogram-svg'}
       viewBox={`0 0 ${svgW} ${heightPx}`}
       style={
         {
           '--planogram-w': `${svgW}px`,
+          '--planogram-h': `${heightPx}px`,
           background: '#f4f1e8',
           borderRadius: 10,
           border: '1px solid var(--line)',
@@ -427,21 +455,29 @@ export function PlanogramSvg({
 
 export default function ShelfDetail({
   shelf, pins, onClose, onPickProduct, editing, onEditFacing, onMoveFacing, onAddCopy, onRemoveFacing, onShelfResize, onRowHeightChange, onRowsChange, onAddItem, onEditItem, highlightLocationId, onViewModeChange, onAddToList,
-  shelfWindow, windowLoading, elsewhere, onShiftWindow,
+  shelfStrip, windowLoading, elsewhere, onVisibleStretch, openAt,
 }: {
   shelf: MapElement;
   pins: ShelfPin[];
   onClose: () => void;
   /**
-   * A stretch of a long shelf (a store with a loaded catalogue): drawn as the
-   * whole board in place of the store's own facings. Null while it loads.
+   * A shelf of a store with a loaded catalogue: the whole of its planogram,
+   * built from the stretches fetched so far. Null until the first one
+   * arrives — and for good if the server cannot be reached, when the store's
+   * own facings are all there is to show.
    */
-  shelfWindow?: ShelfWindow | null;
+  shelfStrip?: ShelfStrip | null;
   windowLoading?: boolean;
   /** for an item that faces elsewhere too: a sentence saying so ("Also on 2 other shelves — this is the closest") */
   elsewhere?: string | null;
-  /** look one stretch further left (−1) or right (+1) along the shelf */
-  onShiftWindow?: (dir: -1 | 1) => void;
+  /** the stretch of the shelf on screen, with a margin either side (0..1 from
+   *  the left end), as the planogram scrolls: the viewer fetches whatever of
+   *  it is missing */
+  onVisibleStretch?: (from: number, to: number) => void;
+  /** where the planogram opens along the shelf (0..1 from the left end): the
+   *  item the shopper is being sent to. Without one, that item's own place
+   *  if it is on this shelf — else the shelf's left end. */
+  openAt?: number | null;
   /** viewer: "Show on map" in the details panel — close + focus the product */
   onPickProduct?: (p: Product, facing?: ProductLocation) => void;
   /** viewer: "＋ Add to list" in the details panel */
@@ -474,9 +510,9 @@ export default function ShelfDetail({
   const layout = useMemo(() => computeShelfLayout(shelf, pins), [shelf, pins]);
   const [viewOverride, setViewOverride] = useState<ViewMode | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  // a shelfWindow with no facings is a shelf the catalogue does not stock: the
+  // a strip with no facings is a shelf the catalogue does not stock: the
   // store's own facings are all it has
-  const showingWindow = !!shelfWindow && shelfWindow.levels.length > 0;
+  const showingStrip = !!shelfStrip && shelfStrip.levels.length > 0;
 
   // switching shelves resets manual view + selection
   useEffect(() => {
@@ -485,22 +521,95 @@ export default function ShelfDetail({
   }, [shelf.id]);
 
   // editor sees the REAL placement (drags write true positions); the viewer
-  // gets the compact re-grid that always fits the items
+  // gets the compact re-grid that always fits the items — and a catalogue
+  // shelf the whole of its length, fetched stretches and all
   const displayLayout = useMemo(() => {
     if (!layout) return null;
-    if (showingWindow && shelfWindow) return windowLayout(shelf, shelfWindow, layout.bays.flatMap((b) => b.slots));
+    if (showingStrip && shelfStrip) return stripLayout(shelf, shelfStrip, layout.bays.flatMap((b) => b.slots));
     if (editing) return layout;
     const slots = layout.bays.flatMap((b) => b.slots);
     return slots.length ? compactFilledLayout(layout, slots) : layout;
-  }, [layout, editing, showingWindow, shelfWindow, shelf]);
+  }, [layout, editing, showingStrip, shelfStrip, shelf]);
+  const size = useMemo(() => (displayLayout ? planogramSize(displayLayout) : null), [displayLayout]);
   // where the highlighted item sits, in the words a shopper would look for it
   const highlighted = useMemo(() => {
-    if (!shelfWindow || !highlightLocationId) return null;
-    const slot = shelfWindow.slots.find((s) => s.location.id === highlightLocationId);
+    const slot = highlightLocationId ? shelfStrip?.slots.get(highlightLocationId) : undefined;
     if (!slot) return null;
     const place = facingPlace(slot.location);
-    return { name: slot.product.name, where: whereOnShelf(place.u ?? shelfWindow.u, place.level ?? 1, displayLayout?.levels ?? 1) };
-  }, [shelfWindow, highlightLocationId, displayLayout?.levels]);
+    return { name: slot.product.name, u: place.u, where: whereOnShelf(place.u ?? 0.5, place.level ?? 1, displayLayout?.levels ?? 1) };
+  }, [shelfStrip, highlightLocationId, displayLayout?.levels]);
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  // a catalogue shelf opens on the item the shopper is being sent to — with
+  // none, at its left end. Once per opening: a stretch arriving later must
+  // not pull the shelf out from under someone already reading it.
+  const openedFor = useRef<string | null>(null);
+  const openU = openAt ?? highlighted?.u ?? 0;
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    const svg = el?.querySelector('svg');
+    if (!showingStrip || !el || !svg || openedFor.current === shelf.id) return;
+    openedFor.current = shelf.id;
+    const full = svg.getBoundingClientRect().width;
+    if (full > 0) el.scrollLeft = Math.max(0, openU * full - el.clientWidth / 2);
+  }, [shelf.id, showingStrip, size?.svgW, openU]);
+
+  /**
+   * The stretch of the drawing on screen, with a margin either side — read
+   * before the first paint (after the opening scroll above, so that read is
+   * of where the shelf opens) and again whenever the planogram scrolls or
+   * resizes. Only it is drawn (PlanogramSvg takes it as `visible`), so only
+   * its photos are ever asked for; for a catalogue shelf it is what the
+   * viewer fetches around.
+   *
+   * A reading belongs to the drawing it was taken of (`readingKey`): a
+   * shelf's strip replaces a narrower drawing of its own facings, and the
+   * reading of that one — most of it on screen — must not be reported for
+   * the strip, or a stretch far off screen is fetched for nothing. So `seen`
+   * is undefined until the drawing at hand has been read; null when there
+   * is no box to measure, when everything is on screen.
+   */
+  const readingKey = `${shelf.id}|${size?.svgW ?? 0}|${showingStrip}`;
+  const [reading, setReading] = useState<{ key: string; stretch: { from: number; to: number } | null } | null>(null);
+  const seen = reading?.key === readingKey ? reading.stretch : undefined;
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    const svg = el?.querySelector('svg');
+    if (!el || !svg) return;
+    let frame = 0;
+    const read = () => {
+      frame = 0;
+      const full = svg.getBoundingClientRect().width;
+      const shown = el.clientWidth;
+      if (full <= 0 || shown <= 0) {
+        setReading({ key: readingKey, stretch: null });
+        return;
+      }
+      const margin = (shown / full) * OVERSCAN;
+      const from = Math.max(0, el.scrollLeft / full - margin);
+      const to = Math.min(1, (el.scrollLeft + shown) / full + margin);
+      setReading((v) => {
+        const s = v?.key === readingKey ? v.stretch : null;
+        return s && Math.abs(s.from - from) < 1e-4 && Math.abs(s.to - to) < 1e-4 ? v : { key: readingKey, stretch: { from, to } };
+      });
+    };
+    // a scroll fires an event a frame: read once per frame, not per event
+    const soon = () => {
+      if (!frame) frame = requestAnimationFrame(read);
+    };
+    read();
+    el.addEventListener('scroll', soon, { passive: true });
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(soon);
+    observer?.observe(el);
+    return () => {
+      el.removeEventListener('scroll', soon);
+      observer?.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, [readingKey]);
+  useEffect(() => {
+    if (showingStrip && seen) onVisibleStretch?.(seen.from, seen.to);
+  }, [seen, showingStrip, onVisibleStretch]);
 
   // `outside` is every other pin on the floor; only the ones within arm's
   // reach of the shelf are worth mentioning (the rest is simply the store).
@@ -536,8 +645,7 @@ export default function ShelfDetail({
   const totalSlots = displayLayout.bays.reduce((n, b) => n + b.slots.length, 0);
   // the dialog fits its drawing: a small shelf gets a snug dialog, a long
   // one the full width (the drawing grows up to 1.9× — see .planogram-svg)
-  const size = planogramSize(displayLayout);
-  const dialogWidth = Math.min(1240, Math.ceil(size.svgW * 1.9) + 68);
+  const dialogWidth = Math.min(1240, Math.ceil(size!.svgW * 1.9) + 68);
   // selected facing as DISPLAYED — the viewer's compact re-grid may place it
   // in a different bay/row than the raw layout — powers the bottom panel
   const selectedSlot = selectedId
@@ -545,60 +653,43 @@ export default function ShelfDetail({
         .flatMap((b) => b.slots.map((s) => ({ s, bay: b.index })))
         .find((x) => x.s.locationId === selectedId) ?? null
     : null;
-  // a window's facing, as the server placed it: its real shelf, level and
+  // a strip's facing, as the server placed it: its real shelf, level and
   // place along the shelf (the map pin and the trip stop at it)
-  const selectedFacing = showingWindow && shelfWindow
-    ? shelfWindow.slots.find((s) => s.location.id === selectedId)?.location ?? null
-    : null;
+  const selectedFacing = showingStrip && shelfStrip && selectedId ? shelfStrip.slots.get(selectedId)?.location ?? null : null;
   const selectedPlace = selectedFacing ? facingPlace(selectedFacing) : null;
-  // in a window the drawing's bays are not the shelf's: say where the item
+  // in a strip the drawing's bays are not the shelf's: say where the item
   // really sits, in the words of the direction line
-  const selectedWhere = showingWindow && selectedPlace
-    ? whereOnShelf(selectedPlace.u ?? shelfWindow?.u ?? 0.5, selectedPlace.level ?? 1, displayLayout.levels)
+  const selectedWhere = showingStrip && selectedPlace
+    ? whereOnShelf(selectedPlace.u ?? 0.5, selectedPlace.level ?? 1, displayLayout.levels)
     : null;
 
   return (
-    <Modal title={showingWindow ? layout.label : `${layout.label} — planogram`} onClose={onClose} xwide style={{ maxWidth: dialogWidth }}>
+    <Modal title={showingStrip ? layout.label : `${layout.label} — planogram`} onClose={onClose} xwide style={{ maxWidth: dialogWidth }}>
       <p className="muted" style={{ marginTop: -8, marginBottom: 10 }}>
-        {showingWindow && shelfWindow ? (
+        {showingStrip && shelfStrip ? (
           <>
-            {shelfFacings(shelfWindow).toLocaleString('en-US')} products on this shelf · a stretch of it{' '}
-            {Math.round(shelfWindow.from * 100)}
-            {Math.round(shelfWindow.to * 100) !== Math.round(shelfWindow.from * 100) ? `–${Math.round(shelfWindow.to * 100)}` : ''}%
-            of the way along
+            {shelfFacings(shelfStrip).toLocaleString('en-US')} product{shelfFacings(shelfStrip) === 1 ? '' : 's'} on this shelf ·{' '}
+            {displayLayout.levels} row{displayLayout.levels === 1 ? '' : 's'}
             {windowLoading ? ' · loading…' : ''}
           </>
         ) : (
           <>
             {layout.bays.length} bays × {layout.levels} rows · {totalSlots} product{totalSlots === 1 ? '' : 's'} on this
             shelf · {layout.width.toFixed(1)} m wide
-            {shelfWindow === null
-              ? ' · this store keeps the rest of the shelf on its server, which could not be reached — its own items are shown'
-              : windowLoading
-                ? ' · loading the rest…'
+            {windowLoading
+              ? ' · loading the rest…'
+              : shelfStrip === null
+                ? ' · this store keeps the rest of the shelf on its server, which could not be reached — its own items are shown'
                 : ''}
           </>
         )}
       </p>
 
-      {showingWindow && shelfWindow && onShiftWindow && (
-        <>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-            <button type="button" className="btn sm" disabled={shelfWindow.from <= 0 || windowLoading} onClick={() => onShiftWindow(-1)}>
-              ◀ Further left
-            </button>
-            <span className="muted planogram-window-note" style={{ fontSize: 12.5 }}>a stretch of a long shelf — look along it for more</span>
-            <button type="button" className="btn sm" disabled={shelfWindow.to >= 1 || windowLoading} onClick={() => onShiftWindow(1)}>
-              Further right ▶
-            </button>
-          </div>
-          {highlighted && (
-            <p className="planogram-direction" role="status">
-              <span aria-hidden>🔍</span> <b>{highlighted.name}</b> is {highlighted.where}.
-              {elsewhere && <span className="muted"> {elsewhere}</span>}
-            </p>
-          )}
-        </>
+      {showingStrip && highlighted && (
+        <p className="planogram-direction" role="status">
+          <span aria-hidden>🔍</span> <b>{highlighted.name}</b> is {highlighted.where}.
+          {elsewhere && <span className="muted"> {elsewhere}</span>}
+        </p>
       )}
 
       {editing && (
@@ -652,7 +743,7 @@ export default function ShelfDetail({
         ))}
       </div>
 
-      <div className="planogram-scroll">
+      <div className="planogram-scroll" ref={scrollRef}>
         <PlanogramSvg
           layout={displayLayout}
           mode={mode}
@@ -661,6 +752,8 @@ export default function ShelfDetail({
           onSelectFacing={setSelectedId}
           onMoveFacing={onMoveFacing}
           highlightLocationId={highlightLocationId}
+          // measured: that stretch; no box to measure (null): everything; not read yet: nothing
+          visible={seen === null ? undefined : seen ?? null}
         />
       </div>
 
@@ -761,7 +854,7 @@ export default function ShelfDetail({
         <p className="muted" style={{ fontSize: 12.5, marginTop: 12 }}>
           Select an item on the planogram to edit it, add copies, or drag it to another spot.
         </p>
-      ) : showingWindow ? null : (
+      ) : showingStrip ? null : (
         // (a window's bays are only the drawing's: its tiles carry the names)
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 12 }}>
           {displayLayout.bays.map((bay) => (

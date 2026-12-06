@@ -4,8 +4,8 @@ import { groupDisplayName, locationFlags, metaOf, withGeom } from '../types';
 import {
   buildSceneFaces, fitCamera,
   renderScene, drawOverlay, screenToWorldFloor, pickFixture, routeFaces, stockFaces as buildStockFaces, MODERN_THEME,
-  DIST_MIN, distMaxFor, shelfDetailForDist, pinchCameraDistance,
-  type Camera3D, type Face, type MapTheme, type Pin3D, type PinHit, type AisleHit, type StockItem, type ShelfDetail,
+  DIST_MIN, distMaxFor, pinchCameraDistance,
+  type Camera3D, type Face, type MapTheme, type Pin3D, type PinHit, type AisleHit, type StockItem,
 } from '../lib/render3d';
 import { sceneLayers, buildLayeredBSP, buildLayeredBSPSteps, unbuiltFaces, IDLE_BSP_FACES, type LayeredBSP } from '../lib/bsp';
 import { runWhenIdle } from '../lib/idleWork';
@@ -294,20 +294,8 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
     photos.current!.request(stocking.map((s) => s.photo ?? ''));
   }, [stocking]);
 
-  // zoom LOD for the shelf detailing (hysteresis): past solidBeyond the painted
-  // board strips are sub-pixel noise, so shelves draw as plain boxes; they earn
-  // the strips back only below fullBelow — the band is wider than wheel/pinch
-  // jitter, so a zoom resting on the boundary can't flap the geometry (each
-  // flip rebuilds the scene faces + the BSP).
-  const shelfDetailRef = useRef<ShelfDetail>('full');
-  const shelfDetail = shelfDetailForDist(cam.dist, shelfDetailRef.current);
-  shelfDetailRef.current = shelfDetail;
-
   // static geometry only depends on the floor + elements — build it once, not per frame
-  const sceneFaces = useMemo<Face[]>(
-    () => buildSceneFaces(floor, elements, theme, { shelfDetail }),
-    [floor, elements, theme, shelfDetail]
-  );
+  const sceneFaces = useMemo<Face[]>(() => buildSceneFaces(floor, elements, theme), [floor, elements, theme]);
 
   // the stocking is NOT its own draw layer: its squares carry no layer, so they
   // are ordered together with the fixtures' solids (and the floor, grid and

@@ -127,7 +127,9 @@ then open http://localhost:8787.
 - Pin products to shelves; move them anytime
 - **Shelf layout view** — tap a shelf on the public map (or “View shelf layout” in the
   editor) to see the actual front of the shelf: bays, levels, and each product's facing
-  exactly where its map pin places it
+  exactly where its map pin places it. On a store with a loaded catalogue the shelf is
+  one long planogram you scroll along: it is fetched section by section as it comes
+  into view, and only the photos in view are loaded.
 - Publish toggle, public link, printable QR code
 - Store profile: hours, address, phone, website, logo
 
@@ -193,7 +195,7 @@ bindings — so they need the SPA built first
 ```bash
 cd frontend
 npm run lint           # ESLint (flat config); react-hooks/exhaustive-deps is an error
-npm test               # 722 tests in 57 files: coordinate transforms, hit-testing, resize/translate,
+npm test               # 740 tests in 57 files: coordinate transforms, hit-testing, resize/translate,
                        # shelf planogram computation, element parse/serialise,
                        # ShelfDetail component (bays, levels, facings, interactions),
                        # wayfinding (nav grid, A* around shelves, unreachable goals,

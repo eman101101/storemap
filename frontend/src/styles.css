@@ -1318,6 +1318,18 @@ html[data-mode='dark'] .gh-walker circle { stroke: #131518; }
    to 1.9×), is capped by height so tall shelves stay on screen, and never
    shrinks below 60%: a long shelf keeps its size and scrolls sideways. */
 .planogram-scroll { overflow-x: auto; overflow-y: hidden; border-radius: 10px; -webkit-overflow-scrolling: touch; }
+/* …and its scroll bar stays in sight: a shelf of a store with a loaded
+   catalogue is one long drawing, and the bar is what says so and lets it be
+   walked along (a Mac otherwise hides the bar until a trackpad moves). The
+   thumb is the softer ink — a line's colour vanishes on the dark theme. */
+.planogram-scroll::-webkit-scrollbar { height: 8px; }
+.planogram-scroll::-webkit-scrollbar-track { background: transparent; }
+.planogram-scroll::-webkit-scrollbar-thumb { background: var(--ink-soft); border-radius: 999px; }
+/* Firefox has no such pseudo-elements. The standard properties are kept to it:
+   in Chrome they turn the ones above off, and the bar goes back to overlay. */
+@supports not selector(::-webkit-scrollbar) {
+  .planogram-scroll { scrollbar-width: thin; scrollbar-color: var(--ink-soft) transparent; }
+}
 .planogram-svg {
   display: block;
   margin: 0 auto;
@@ -1327,9 +1339,26 @@ html[data-mode='dark'] .gh-walker circle { stroke: #131518; }
   min-width: calc(var(--planogram-w) * 0.6);
   max-width: calc(var(--planogram-w) * 1.9);
 }
+/* …except the planogram of a shelf in a store with a loaded catalogue: one
+   drawing for the whole shelf, as long as the shelf is. Fitted to its box it
+   would shrink with every column (a facing a third the size it has on any
+   other shelf), so it is sized by height alone — as tall as the cap allows,
+   up to 1.9× — and its length is what the scroll bar is for. */
+.planogram-svg.planogram-strip {
+  width: auto;
+  height: min(calc(var(--app-h) * 0.62), calc(var(--planogram-h) * 1.9));
+  min-width: 0;
+  max-width: none;
+  max-height: none;
+  aspect-ratio: var(--planogram-w) / var(--planogram-h);
+}
 @media (max-width: 640px) {
   .planogram-band { margin-top: 34px; }
   .planogram-card { max-width: 100%; padding: 12px; }
+  /* …and on a phone it takes a smaller share of the height: the dialog above
+     it wraps to three lines there, and the whole drawing must still be seen
+     without scrolling the dialog under its title */
+  .planogram-svg.planogram-strip { height: min(calc(var(--app-h) * 0.5), calc(var(--planogram-h) * 1.9)); }
 }
 
 /* phone: compact map controls that don't eat the screen */
@@ -1480,11 +1509,6 @@ kbd {
   background: rgba(228, 87, 46, 0.08); border: 1px solid rgba(228, 87, 46, 0.3);
 }
 .planogram-detail-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
-/* phones: the paging buttons fill the row; the note between them would wrap
-   into a tall, narrow column — the subtitle already says it is a stretch */
-@media (max-width: 640px) {
-  .planogram-window-note { display: none; }
-}
 .planogram-detail-head .planogram-detail-thumb {
   width: 38px; height: 38px; border-radius: 8px; object-fit: cover; flex-shrink: 0;
   border: 1px solid var(--line); background: var(--surface);
