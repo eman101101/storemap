@@ -38,6 +38,22 @@ commit in the working tree:
 The `ratelimits` bindings need a Wrangler that knows them — `package.json`
 pins `^4.40.0`, the version `scripts/deploy.mjs` runs.
 
+**From the dashboard (Workers Builds).** A push to the connected branch is
+built from a fresh clone — nothing installed, no `frontend/dist` — by two
+commands of the Worker's own (Settings → Build). The default deploy command, a
+bare `npx wrangler deploy`, stops on that missing `assets.directory`: nothing
+built it. Give the build the same two steps:
+
+| Setting | Value |
+|---|---|
+| Root directory | *(empty — the repository root, where `wrangler.jsonc` is)* |
+| Build command | `npm ci --prefix frontend && npm ci --prefix worker` |
+| Deploy command | `cd worker && npm run deploy` |
+
+The deploy command is the chain above, which builds the SPA itself; the build
+command only installs. The tracker's variables, to upload its source maps from
+here too, go under Build variables and secrets.
+
 **The tracker's variables.** The deploy and CI's "Source maps" step read
 `SENTRY_AUTH_TOKEN` (a token allowed to create releases and upload their files:
 the `project:releases` scope, or `org:ci`, with `org:read` and `project:read`),
