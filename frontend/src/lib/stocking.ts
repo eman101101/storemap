@@ -1,0 +1,102 @@
+/**
+ * What stands on a floor's shelves in 3D: a facing per pinned product, one on
+ * every board, painted with the product's photo. Pure, and apart from Map3D
+ * so the rule that cuts it back can be tested on its own.
+ *
+ * Big floors are cut back. Thousands of facings and their photos cost more
+ * than a shopper's device can be relied on to spend — faces and BSP nodes for
+ * the classic engine, a mesh and a texture per photo for WebGL — so past
+ * HEAVY_PINS pinned items a floor stocks only the searched item's
+ * neighbourhood, and nothing at all until something is searched. The floor
+ * reads clean, and the "found it" moment keeps its glowing shelves.
+ *
+ * `fullStocking` lifts that: the experimental switch on the 3D map that stocks
+ * every shelf of every store, to see what the whole thing costs.
+ */
+import type { MapElement } from '../types';
+import { metaOf } from '../types';
+import type { StockItem } from './faces';
+import { shelfAnchor } from './geometry';
+import { productPhoto } from './productPhoto';
+import { scaleColor } from './mapColors';
+import { shelfBoardZs, shelfItemSize, shelfRunLength } from './shelfLayout';
+
+/** Pinned items past this many on one floor: the stocking is cut back. */
+export const HEAVY_PINS = 500;
+/** Radius (m) of the "local area" a heavy floor stocks around a searched item
+ *  — about its gondola pair and the neighbouring shelves. */
+export const FOCUS_AREA_M = 10;
+
+/** A product pin as the 3D map takes it: where it stands, and enough of its product to draw it. */
+export interface Pin {
+  location: { id: string; x: number; y: number; product_id: string; meta?: string };
+  product: {
+    name: string;
+    category_name?: string | null;
+    category_color?: string | null;
+    /** photos, when the caller carries them — the stocking facings paint the
+     *  cropped one (see productPhoto) */
+    image_url?: string | null;
+    image_crop_url?: string | null;
+  };
+}
+
+/** What the stocking is drawn around: the searched item (one pin, or a whole group), and the pin under the cursor. */
+export interface StockingFocus {
+  focusPinId?: string | null;
+  focusPinIds?: string[] | null;
+  hoverLoc: string | null;
+}
+
+/** Whether a floor's stocking is cut back to the searched item's neighbourhood. */
+export function stockingIsHeavy(pinCount: number, showItems: boolean, fullStocking: boolean): boolean {
+  return !showItems || (pinCount > HEAVY_PINS && !fullStocking);
+}
+
+/**
+ * The facings of a floor: every pinned item that stands against a shelf (a
+ * pin farther than shelfAnchor's reach from any shelf has none). `heavy` keeps
+ * only the focused pins' neighbourhood — one board each, so the scene stays
+ * light — and nothing when nothing is focused.
+ */
+export function buildStocking(stockPins: Pin[], elements: MapElement[], focus: StockingFocus, heavy: boolean): StockItem[] {
+  const focusSet = focus.focusPinIds?.length ? new Set(focus.focusPinIds) : null;
+  const isFocus = (id: string) => id === focus.focusPinId || (focusSet?.has(id) ?? false);
+  let inArea = (_x: number, _y: number): boolean => true;
+  if (heavy) {
+    const focusPts = stockPins.filter((p) => isFocus(p.location.id));
+    if (!focusPts.length) return [];
+    inArea = (x, y) => focusPts.some((p) => Math.hypot(p.location.x - x, p.location.y - y) <= FOCUS_AREA_M);
+  }
+  // one facing per pin keeps the heavy scene light (full stacks otherwise)
+  return stockPins
+    .filter((p) => inArea(p.location.x, p.location.y))
+    .map((p): StockItem | null => {
+      const a = shelfAnchor({ x: p.location.x, y: p.location.y }, elements);
+      if (!a) return null;
+      const size = shelfItemSize(a.el);
+      // per-pin marker size from the editor's "Size on map" (meta.pinW/pinH)
+      // wins over the shelf-wide drawn size — visible in 3D like in 2D
+      const pm = metaOf(p.location);
+      const pinSize = typeof pm.pinW === 'number' && typeof pm.pinH === 'number' ? { w: pm.pinW, h: pm.pinH } : null;
+      // facing runs scale with the shelf: a 19 m gondola carries wider
+      // items than a 2 m checkout counter (clamped to stay sensible)
+      const run = shelfRunLength(a.el);
+      const scaleW = Math.max(0.9, Math.min(2.4, run / 12));
+      const zs = shelfBoardZs(a.el);
+      return {
+        x: a.x,
+        y: a.y,
+        nx: a.nx,
+        ny: a.ny,
+        color: scaleColor(p.product.category_color || '#2f6f3e', 0.88 + (((p.location.x * 7 + p.location.y * 13) % 5) * 0.06)),
+        focused: isFocus(p.location.id),
+        hovered: p.location.id === focus.hoverLoc,
+        zs: heavy ? [zs[Math.floor(zs.length / 2)] ?? zs[0]!] : zs,
+        h: pinSize?.h ?? size.h,
+        w: pinSize ? pinSize.w : size.w * scaleW,
+        photo: productPhoto(p.product) || undefined,
+      };
+    })
+    .filter((s): s is StockItem => s !== null);
+}

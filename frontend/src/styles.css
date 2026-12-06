@@ -1045,6 +1045,9 @@ html[data-mode='dark'] .store-status.live { color: #6cc180; }
 .engine-toggle:hover { background: var(--hover); color: var(--ink); }
 .engine-toggle[aria-pressed="true"] { border-color: var(--green); color: var(--green-dark); }
 .side-open .engine-toggle { right: 332px; }
+/* the experimental switch above the engine's — a big store's shelf photos on
+   every shelf (ViewerPage, stocking.ts). The same small switch, one step higher. */
+.stocking-toggle { bottom: 182px; }
 .controls-card {
   position: absolute; top: 46px; right: 12px; z-index: 7;
   transition: right 0.25s ease;

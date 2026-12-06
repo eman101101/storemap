@@ -3,7 +3,7 @@ import type { Floor, MapElement } from '../types';
 import { groupDisplayName, locationFlags, metaOf, withGeom } from '../types';
 import {
   buildSceneFaces, fitCamera,
-  renderScene, drawOverlay, screenToWorldFloor, pickFixture, scaleColor, routeFaces, stockFaces as buildStockFaces, MODERN_THEME,
+  renderScene, drawOverlay, screenToWorldFloor, pickFixture, routeFaces, stockFaces as buildStockFaces, MODERN_THEME,
   DIST_MIN, distMaxFor, shelfDetailForDist, pinchCameraDistance,
   type Camera3D, type Face, type MapTheme, type Pin3D, type PinHit, type AisleHit, type StockItem, type ShelfDetail,
 } from '../lib/render3d';
@@ -13,22 +13,10 @@ import { noteWebGLFrame, onFrameGuardTrip, INTERACTION_MS } from '../lib/frameGu
 import { autoDowngradeEngine } from '../lib/prefs';
 import type { GlScene } from '../lib/threeScene'; // loaded on demand — see the engine effect
 import { snap, elementPoints, shelfAnchor, translateElement, type WorldPt } from '../lib/geometry';
-import { productPhoto } from '../lib/productPhoto';
 import { aisleContents, aisleIcon, shelfContents, AISLE_REACH_M, SHELF_TOL_M } from '../lib/aisleInfo';
-import { shelfBoardZs, shelfItemSize, shelfSideOf, shelfRunLength } from '../lib/shelfLayout';
-
-export interface Pin {
-  location: { id: string; x: number; y: number; product_id: string; meta?: string };
-  product: {
-    name: string;
-    category_name?: string | null;
-    category_color?: string | null;
-    /** photos, when the caller carries them — the stocking facings paint the
-     *  cropped one (see productPhoto) */
-    image_url?: string | null;
-    image_crop_url?: string | null;
-  };
-}
+import { shelfBoardZs, shelfItemSize, shelfSideOf } from '../lib/shelfLayout';
+import { buildStocking, stockingIsHeavy, HEAVY_PINS, type Pin } from '../lib/stocking';
+import { PhotoStore } from '../lib/photoStore';
 
 interface Props {
   floor: Floor;
@@ -50,6 +38,10 @@ interface Props {
   showItems?: boolean;
   /** Draw the per-product blocks on shelf faces (off for clean, pin-free maps). */
   stockFaces?: boolean;
+  /** Experimental: stock every shelf of a big floor — a full stack a pin, its
+   *  photo included — instead of only the searched item's neighbourhood
+   *  (the cut-back and its reasons: stocking.ts). */
+  fullStocking?: boolean;
   /** Multi-stop trip: numbered markers at each ordered stop (A1). */
   tripStops?: { productId: string; name: string; point: WorldPt }[];
   /** Camera lives in the parent so toggling 2D↔3D doesn't reset the angle. */
@@ -97,11 +89,10 @@ interface Props {
 
 const PITCH_MIN = 0.18;
 const PITCH_MAX = 1.45;
-
-/** Radius (m) of the "local area" stocking on very full floors: on a search,
- *  item squares draw only within this distance of a focused pin (~its gondola
- *  pair plus the neighbouring shelves). */
-const FOCUS_AREA_M = 10;
+/** The least time between the renderer being told that photos have arrived
+ *  (PhotoStore): often enough that they appear promptly, seldom enough that a
+ *  thousand of them do not redraw the map a thousand times. */
+const PHOTO_TICK_MS = 250;
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const lerpAngle = (a: number, b: number, t: number) => {
@@ -131,7 +122,7 @@ function tweenCamera(from: Camera3D, to: Partial<Camera3D>, apply: (c: Camera3D)
   requestAnimationFrame(step);
 }
 
-export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, route, onPinClick, stockPins = [], showItems = true, stockFaces = true, camera, onCamera, tripStops, theme = MODERN_THEME, onElementClick, edit = false, grid = 0.25, selectedId, onSelectElement, onElementDrag, onElementsChange, focusElement, fitSignal = 0, zoomCommand = null, wheelZoom = 'always', touchAction = 'none', locked = false, pickFilter = 'all', engine = 'classic', onEngineUnavailable }: Props) {
+export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, route, onPinClick, stockPins = [], showItems = true, stockFaces = true, fullStocking = false, camera, onCamera, tripStops, theme = MODERN_THEME, onElementClick, edit = false, grid = 0.25, selectedId, onSelectElement, onElementDrag, onElementsChange, focusElement, fitSignal = 0, zoomCommand = null, wheelZoom = 'always', touchAction = 'none', locked = false, pickFilter = 'all', engine = 'classic', onEngineUnavailable }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 800, h: 600 });
   // the camera is fitted to the canvas's SHAPE: a portrait canvas needs the
@@ -272,88 +263,35 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
 
   // visual product blocks on the shelf faces, from every pinned item on this
   // floor — off (stockFaces=false) for clean, pin-free maps. On very full
-  // floors (big-box demo) the squares dominate the render budget: thousands of
-  // faces and BSP nodes. There they draw ONLY in the searched item's local
-  // area, and not at all until something is searched — the floor reads clean
-  // and the "found it" moment keeps its glowing neighbourhood. Hover
-  // highlighting stays off on those floors too: it changes the stocking
-  // faces, which would rebuild the whole scene BSP on every hover crossing.
-  const heavy = !showItems || stockPins.length > 500;
-  const hoverLoc = heavy ? null : hoverPinLocId;
+  // floors (big-box demo) the squares dominate the render budget, so there
+  // they draw ONLY in the searched item's local area, and not at all until
+  // something is searched (stocking.ts) — unless fullStocking, the
+  // experimental switch, stocks every shelf. Hover highlighting stays off on
+  // those floors either way: it changes the stocking faces, which would
+  // rebuild the whole scene on every hover crossing.
+  const heavy = stockingIsHeavy(stockPins.length, showItems, fullStocking);
+  const hoverLoc = heavy || stockPins.length > HEAVY_PINS ? null : hoverPinLocId;
   const stocking = useMemo<StockItem[]>(
-    () => {
-      if (!stockFaces) return [];
-      const focusSet = focusPinIds?.length ? new Set(focusPinIds) : null;
-      const isFocus = (id: string) => id === focusPinId || (focusSet?.has(id) ?? false);
-      // heavy floors: keep only pins inside the focused pin's local area
-      let inArea = (_x: number, _y: number): boolean => true;
-      if (heavy) {
-        const focusPts = stockPins.filter((p) => isFocus(p.location.id));
-        if (!focusPts.length) return [];
-        inArea = (x, y) =>
-          focusPts.some((p) => Math.hypot(p.location.x - x, p.location.y - y) <= FOCUS_AREA_M);
-      }
-      // one facing per pin keeps the big-box scene light (full stacks below 500)
-      return stockPins
-        .filter((p) => inArea(p.location.x, p.location.y))
-        .map((p): StockItem | null => {
-          const a = shelfAnchor({ x: p.location.x, y: p.location.y }, elements);
-          if (!a) return null;
-          const size = shelfItemSize(a.el);
-          // per-pin marker size from the editor's "Size on map" (meta.pinW/pinH)
-          // wins over the shelf-wide drawn size — visible in 3D like in 2D
-          const pm = metaOf(p.location);
-          const pinSize = typeof pm.pinW === 'number' && typeof pm.pinH === 'number' ? { w: pm.pinW, h: pm.pinH } : null;
-          // facing runs scale with the shelf: a 19 m gondola carries wider
-          // items than a 2 m checkout counter (clamped to stay sensible)
-          const run = shelfRunLength(a.el);
-          const scaleW = Math.max(0.9, Math.min(2.4, run / 12));
-          const zs = shelfBoardZs(a.el);
-          return {
-            x: a.x,
-            y: a.y,
-            nx: a.nx,
-            ny: a.ny,
-            color: scaleColor(p.product.category_color || '#2f6f3e', 0.88 + (((p.location.x * 7 + p.location.y * 13) % 5) * 0.06)),
-            focused: isFocus(p.location.id),
-            hovered: p.location.id === hoverLoc,
-            zs: heavy ? [zs[Math.floor(zs.length / 2)] ?? zs[0]!] : zs,
-            h: pinSize?.h ?? size.h,
-            w: pinSize ? pinSize.w : size.w * scaleW,
-            photo: productPhoto(p.product) || undefined,
-          };
-        })
-        .filter((s): s is StockItem => s !== null);
-    },
+    () => (stockFaces ? buildStocking(stockPins, elements, { focusPinId, focusPinIds, hoverLoc }, heavy) : []),
     [stockPins, elements, stockFaces, focusPinId, focusPinIds, hoverLoc, heavy]
   );
 
-  // loaded product photos by url, for the facings the renderer paints them on.
-  // Loads start when the stocking list first names a photo; each completion
-  // bumps a tick so the next frame paints it (the map itself is a ref — the
-  // render effect must not re-run for the map, only for the tick).
-  const photosRef = useRef(new Map<string, HTMLImageElement>());
-  const photosPending = useRef(new Set<string>());
+  // the product photos the facings are painted with, by url (PhotoStore): each
+  // is asked for once the stocking first names it, kept for the map's life —
+  // through redraws — and its arrival reaches the renderer through a tick.
+  // The photos themselves are a ref: the render effects must not re-run for
+  // the map, only for the tick, which a burst of arrivals shares.
   const [photoTick, setPhotoTick] = useState(0);
+  const photos = useRef<PhotoStore<HTMLImageElement> | null>(null);
+  photos.current ??= new PhotoStore<HTMLImageElement>(() => setPhotoTick((t) => t + 1), PHOTO_TICK_MS);
   useEffect(() => {
-    let cancelled = false;
-    for (const it of stocking) {
-      const url = it.photo;
-      if (!url || photosRef.current.has(url) || photosPending.current.has(url)) continue;
-      photosPending.current.add(url);
-      const img = new Image();
-      img.onload = () => {
-        if (cancelled) return;
-        photosPending.current.delete(url);
-        photosRef.current.set(url, img);
-        setPhotoTick((t) => t + 1);
-      };
-      img.onerror = () => {
-        if (!cancelled) photosPending.current.delete(url);
-      };
-      img.src = url;
-    }
-    return () => { cancelled = true; };
+    // announced only while the map is drawing (React's rehearsal mount in development is closed again at once)
+    const store = photos.current!;
+    store.open();
+    return () => store.close();
+  }, []);
+  useEffect(() => {
+    photos.current!.request(stocking.map((s) => s.photo ?? ''));
   }, [stocking]);
 
   // zoom LOD for the shelf detailing (hysteresis): past solidBeyond the painted
@@ -617,7 +555,7 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
   useEffect(() => {
     const scene = glRef.current;
     if (!glReady || !scene) return;
-    scene.setGeometry({ fixtures: sceneFaces, stock: stockFacesList, route: routeFacesMemo }, photosRef.current);
+    scene.setGeometry({ fixtures: sceneFaces, stock: stockFacesList, route: routeFacesMemo }, photos.current!.images);
     requestDraw();
   }, [glReady, sceneFaces, stockFacesList, routeFacesMemo, photoTick, requestDraw]);
 
@@ -639,7 +577,7 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     hitsRef.current = renderScene(ctx, size.w, size.h, cam, elements, {
       bsp: sceneBSP,
-      images: photosRef.current,
+      images: photos.current!.images,
       overlayFaces: routeFacesMemo,
       pins: pins3d,
       routeStart: route && route.length > 1 ? route[0] : null,

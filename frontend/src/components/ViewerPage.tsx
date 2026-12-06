@@ -21,7 +21,8 @@ import { buildGroupPins } from '../lib/itemGroups';
 import { BROWSE_ROWS, browseHits, mergePage, moreToSee, searchesOnServer } from '../lib/productPage';
 import { parseListParam, listUrl, linesToList, fuzzyMatch } from '../lib/shopList';
 import { formatStoreHours } from '../lib/storeHours';
-import { getViewPref, setViewPref, getEnginePref, setEnginePref, ENGINE_EVENT, isAutoEngineEvent, type EnginePref } from '../lib/prefs';
+import { getViewPref, setViewPref, getEnginePref, setEnginePref, ENGINE_EVENT, isAutoEngineEvent, type EnginePref, getStockingPref, setStockingPref, STOCKING_EVENT, type StockingPref } from '../lib/prefs';
+import { HEAVY_PINS } from '../lib/stocking';
 import { fitCamera, MODERN_THEME, DARK_THEME, DIST_MIN, DIST_MAX, type Camera3D } from '../lib/render3d';
 import { useAuth } from '../contexts';
 import { useTheme } from '../theme';
@@ -205,6 +206,16 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
     return () => window.removeEventListener(ENGINE_EVENT, sync);
   }, []);
   const switchEngine = () => setEnginePref(engine === 'webgl' ? 'classic' : 'webgl');
+
+  // the experimental switch on the 3D map of a big store: stock every shelf
+  // with its product photos, not only the searched item's neighbourhood
+  // (stocking.ts). Per device, and followed while open.
+  const [stocking, setStocking] = useState<StockingPref>(getStockingPref);
+  useEffect(() => {
+    const follow = () => setStocking(getStockingPref());
+    window.addEventListener(STOCKING_EVENT, follow);
+    return () => window.removeEventListener(STOCKING_EVENT, follow);
+  }, []);
 
   useEffect(() => {
     if (preview) return; // the editor keeps its own title
@@ -1148,6 +1159,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
               route={tripLegsFlat ?? activeRoute?.points ?? null}
               tripStops={tripResult ? tripResult.tour.order : undefined}
               stockPins={floorPins}
+              fullStocking={stocking === 'all'}
               camera={cam3d}
               onCamera={setCam3d}
               theme={sceneTheme}
@@ -1200,6 +1212,21 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
               onClick={switchEngine}
             >
               {engine === 'webgl' ? 'WebGL' : 'Classic'}
+            </button>
+          )}
+          {/* only where it makes a difference: a small store stocks every shelf as it is */}
+          {view3d && floorPins.length > HEAVY_PINS && (
+            <button
+              type="button"
+              className="engine-toggle stocking-toggle"
+              aria-pressed={stocking === 'all'}
+              aria-label={`Shelf photos: ${stocking === 'all' ? 'on every shelf' : 'only around a searched item'} (experimental). Click for ${stocking === 'all' ? 'only those around a searched item' : 'every shelf'}`}
+              title={stocking === 'all'
+                ? 'Experimental: every shelf of this store is stocked with its product photos. Click to draw them only around a searched item.'
+                : 'A store this size shows its shelf photos only around a searched item. Click to stock every shelf with them — experimental, and demanding on this device.'}
+              onClick={() => setStockingPref(stocking === 'all' ? 'near' : 'all')}
+            >
+              Photos
             </button>
           )}
         </div>

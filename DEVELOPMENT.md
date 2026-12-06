@@ -1,0 +1,166 @@
+# Developing locally
+
+The whole site runs on one machine: the Cloudflare Worker (the API, media and
+the SEO routes) serving the built SPA, over local stand-ins for the database,
+the file storage and the rate limits. Nothing is deployed, and no Cloudflare
+login is needed — Wrangler simulates D1, R2 and the rate limits itself, as it
+does for CI, which runs the test suites with no Cloudflare credentials at all.
+
+Every step below was run on a fresh checkout with no settings file. The one
+part described from the Worker's configuration rather than from a local run is
+connecting a Hanko tenant (see *Settings*).
+
+## What you need
+
+- **Node 24** and npm — the version CI runs on.
+- Nothing installed globally: Wrangler is a dependency of `worker/`.
+
+## Set up once
+
+```bash
+# from the repository root
+npm ci --prefix worker && npm ci --prefix frontend   # dependencies, as CI and the dashboard build install them
+npm run build --prefix frontend                      # the Worker serves frontend/dist
+```
+
+## Run it
+
+```bash
+cd worker && npm run dev                             # = wrangler dev --config ../wrangler.jsonc
+```
+
+Open http://localhost:8787. The first request migrates the local database.
+
+- The SPA — `frontend/dist`, as last built — and the Worker both answer on
+  port 8787. The Worker takes `/api/*`, `/uploads/*`, `/media/*`, `/s/*`,
+  `/sitemap.xml` and `/robots.txt`; every other path is a file of the SPA.
+- The database (D1), the media bucket (R2) and the five rate limits are local
+  stand-ins: the table Wrangler prints at startup marks each one `local`.
+- The Worker reloads when a file under `worker/src` changes — `Reloading
+  local server…` in its log.
+
+## What a fresh checkout gives you
+
+A new local database is empty, and nothing seeds it:
+
+- `/api/public/stores` answers `{"stores":[]}`, and the homepage's example
+  carousel says "This example didn't load." The three example stores, their
+  photos and the loader that once wrote them are not in the repository
+  (*The example stores and their photos* in `worker/README.md`).
+- Sign-in is off. The Account menu's sign-in dialog says "Sign-in isn't
+  configured on this instance yet. The site operator needs to connect a Hanko
+  project." — so `/dashboard` and the account-backed editor are out of reach
+  until a Hanko tenant is connected (see *Settings*).
+- The Photo plan is not sold: without Stripe's keys, `photoPlan.available` is
+  false.
+
+What works from the start:
+
+- **The sandbox editor at `/try/blank`** — the homepage's **Create a Map**.
+  The full editor, with no account; the map is saved in the browser's storage
+  only. A browser with no sandbox yet offers a blank floor or a starter
+  skeleton of shelf rows. **Preview** opens the real shopper view of the
+  sandbox map — search, routes, the 2D and 3D map — and **Import** opens a
+  transfer bundle (`.json`) exported from an account.
+- Every public route, on whatever the local database holds.
+
+## Changing the frontend
+
+Port 8787 serves the SPA as built: a change under `frontend/src` shows up
+there only after `npm run build --prefix frontend`. For hot reload, run Vite
+as well:
+
+```bash
+cd worker && npm run dev                             # first terminal: the Worker on :8787
+cd frontend && npm run dev                           # second: Vite on :5173
+```
+
+…and work at http://localhost:5173. Vite forwards `/api`, `/uploads` and
+`/media` to `:8787` — fixed, in `frontend/vite.config.ts` — so the Worker's
+server has to be running too.
+
+One difference between the two ports: only a production build registers the
+offline service worker (`frontend/public/sw.js`), so on :5173 it never runs.
+On :8787 it does, and it answers a public map's request with the copy it
+saved first, refreshing that in the background — after a store's data has
+changed, a map opened there can show the old data once. Work on :5173.
+
+## Settings: `.dev.vars`
+
+Secrets and optional settings for the local run go in a file named `.dev.vars`
+**at the repository root, beside `wrangler.jsonc`** (it is gitignored):
+
+```
+HANKO_API_URL="https://<tenant>.hanko.io"
+```
+
+Wrangler reads it when the dev server starts and says so — `Using secrets
+defined in ../.dev.vars`. A file added or changed later is ignored until the
+server is restarted.
+
+| Setting | Locally |
+|---|---|
+| `HANKO_API_URL` | Turns sign-in on: `/api/auth/me` then reports `providers.hanko: true`, and the SPA loads Hanko's sign-in widget from this, the tenant's URL. |
+| `HANKO_APP_URL` | What the sign-in token has to be issued for. Defaults to `PUBLIC_BASE_URL`, else the origin of the request — locally `http://localhost:8787`; the token's `aud` may also be its bare host, `localhost`. |
+| `STRIPE_SECRET_KEY`, `STRIPE_PHOTO_PRICE_ID` | The Photo plan is sold once both are set. `STRIPE_WEBHOOK_SECRET` is needed for Stripe's webhooks; `STRIPE_API_BASE` points the Worker at a stand-in instead of Stripe, as the integration tests do. |
+| `SENTRY_DSN` | Error reports from the Worker. The SPA's twin, `VITE_SENTRY_DSN`, is a build variable, not a `.dev.vars` one. |
+| `MAX_UPLOAD_BYTES` | The upload cap; 10 MB by default. |
+| `CREDENTIALS_KEY` | Seals Shopify tokens; unset, one is generated and kept in the local database. |
+
+The full table, with production notes, is *Configuration* in
+`worker/README.md`. Connecting a Hanko tenant is the one step here taken from
+the Worker's code (`worker/src/config.ts`, `worker/src/routes/auth.ts`) rather
+than from a local run: the tenant has to issue tokens for the audience above.
+
+## The local database and files
+
+Whatever the local run writes stays under `.wrangler/state/` at the repository
+root (gitignored): the database in `v3/d1`, uploaded files in `v3/r2`.
+
+To look inside — from the repository root, where Wrangler is reached through
+`worker/`:
+
+```bash
+npx --prefix worker wrangler d1 execute storemap --local --command="select slug from stores"
+```
+
+`--json` prints JSON. Leave out `--remote`: that runs the command on the live
+database.
+
+To start over, stop the dev server and delete `.wrangler/state`; the next
+start finds a fresh database and migrates it. For a throwaway run that leaves
+that folder alone:
+
+```bash
+cd worker && npx wrangler dev --config ../wrangler.jsonc --persist-to /tmp/storemap-scratch
+```
+
+## The hourly cron
+
+The cron in `wrangler.jsonc` does not fire on its own locally. Run it by hand:
+
+```bash
+curl "http://localhost:8787/cdn-cgi/local/scheduled"
+```
+
+## Tests
+
+The three suites, and what each one covers, are under *Tests* in the root
+`README.md`:
+
+```bash
+cd worker && npm run typecheck && npm run lint && npm test
+cd frontend && npm run lint && npm test && npm run build
+cd e2e && npm ci && npx playwright install chromium && npm test
+```
+
+## Troubleshooting
+
+| You see | Why, and what to do |
+|---|---|
+| `✘ [ERROR] The directory specified by the "assets.directory" field in your configuration file does not exist: …/frontend/dist` | The SPA has not been built: `npm run build --prefix frontend`. |
+| `✘ [ERROR] Address already in use (localhost:8787). Please check that you are not already running a server on this address or specify a different port with --port.` | Another server holds the port. Find it with `lsof -nP -iTCP:8787 -sTCP:LISTEN` and stop it. Another `--port` serves the Worker, but Vite forwards to 8787. |
+| `wrangler: command not found` | Run Wrangler from `worker/` — `npm run dev`, or `npx wrangler … --config ../wrangler.jsonc` — where the project's own copy is installed. |
+| "Sign-in isn't configured on this instance yet." | Put `HANKO_API_URL` in `.dev.vars` at the repository root and restart the dev server. |
+| A setting in `.dev.vars` has no effect | The file has to be at the repository root, and the dev server must have been started after it was written. |
+| "This example didn't load." on the homepage | An empty local database — expected on a fresh checkout. |

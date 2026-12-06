@@ -20,6 +20,12 @@ with **Hanko**
 
 ---
 
+## Run it locally
+
+The whole site runs on one machine, with no Cloudflare login — see
+[DEVELOPMENT.md](DEVELOPMENT.md): install, build the SPA, `cd worker && npm run dev`,
+then open http://localhost:8787.
+
 ## Features
 
 **For shoppers** — no account needed
@@ -61,6 +67,11 @@ with **Hanko**
   **3D renderer**) switches between WebGL and classic; the choice is kept per
   device. If WebGL draws too slowly on a device, the map switches itself to
   classic once and says so.
+- **Shelf photos** — on a 3D map, each pinned product's photo stands on its
+  shelf where the product is. A store with more than 500 pinned products shows
+  them only around a searched item, to stay fast; there, a **Photos** switch
+  above the zoom buttons stocks every shelf instead — experimental, and
+  demanding on the device. The choice is kept per device.
 - **Big catalogues** — a store with more than 2,000 items opens with its first
   2,000 and fetches the rest a page at a time ("Show more products").
 - **Themes** — light/dark/system appearance for the whole app via the
@@ -182,13 +193,15 @@ bindings — so they need the SPA built first
 ```bash
 cd frontend
 npm run lint           # ESLint (flat config); react-hooks/exhaustive-deps is an error
-npm test               # 699 tests in 54 files: coordinate transforms, hit-testing, resize/translate,
+npm test               # 722 tests in 57 files: coordinate transforms, hit-testing, resize/translate,
                        # shelf planogram computation, element parse/serialise,
                        # ShelfDetail component (bays, levels, facings, interactions),
                        # wayfinding (nav grid, A* around shelves, unreachable goals,
                        # routes ending in the aisle at the full clearance, trips),
                        # 3D projection, box/route mesh building, the shared overlay,
                        # the WebGL camera, the BSP's idle build and the frame guard,
+                       # what stands on a 3D map's shelves and the shelf photos,
+                       # the Photos switch,
                        # the paged viewer, the CSV import, the error reporter,
                        # the Account menu, the Photo plan dialog,
                        # the editor hooks (pins, autosave, side panel, product
@@ -287,7 +300,9 @@ frontend/           React + TypeScript + Vite SPA
                     (camera3d, sceneBuild, bsp, classicRenderer, overlay, labels,
                     faces, pickFixture) behind a short barrel
                     threeScene (three.js, on demand)
-                    prefs (the per-device 2D/3D and renderer choice)
+                    stocking (what stands on a 3D map's shelves) ·
+                    photoStore (their photos, loaded once)
+                    prefs (the per-device 2D/3D, renderer and shelf-photos choices)
                     frameGuard (switches a slow device to classic) ·
                     reporter (error reports)
 e2e/                Playwright journeys against the real Worker

@@ -105,3 +105,35 @@ export function autoDowngradeEngine(): void {
 export function isAutoEngineEvent(e: Event): boolean {
   return e instanceof CustomEvent && (e.detail as { auto?: boolean } | null)?.auto === true;
 }
+
+const STOCKING_KEY = 'storemap.stocking';
+
+/**
+ * What a 3D map stocks on a big store — one with more pinned items on a floor
+ * than the map cuts its stocking back at (stocking.ts, HEAVY_PINS).
+ *   'near'  only the searched item's neighbourhood: how every map has behaved
+ *   'all'   every shelf: the experimental switch on the 3D map
+ * A small store stocks every shelf either way, so it is not shown the switch.
+ */
+export type StockingPref = 'near' | 'all';
+
+/** Announced on window when it changes — a 3D map that is open redraws at once. */
+export const STOCKING_EVENT = 'storemap-stocking';
+
+export function getStockingPref(): StockingPref {
+  try {
+    return localStorage.getItem(STOCKING_KEY) === 'all' ? 'all' : 'near';
+  } catch {
+    return 'near'; // private mode
+  }
+}
+
+export function setStockingPref(pref: StockingPref): void {
+  try {
+    if (pref === 'all') localStorage.setItem(STOCKING_KEY, 'all');
+    else localStorage.removeItem(STOCKING_KEY);
+  } catch {
+    /* private mode */
+  }
+  window.dispatchEvent(new Event(STOCKING_EVENT));
+}

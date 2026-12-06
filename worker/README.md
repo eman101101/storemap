@@ -313,6 +313,10 @@ string). The release is the commit `npm run deploy` defines as
 
 ## Verify locally
 
+The local run in full — what a fresh checkout gives you, hot reload, the
+`.dev.vars` file and where the local database lives — is in
+[DEVELOPMENT.md](../DEVELOPMENT.md) at the repository root.
+
 ```bash
 # from the repo root (the wrangler.jsonc lives there)
 npm install --prefix worker && npm install --prefix frontend
@@ -425,4 +429,5 @@ config) reports no errors.
 `npm run dev` serves the built `frontend/dist` at `http://localhost:8787`.
 For hot-reloading UI work: `cd frontend && npm run dev` and point the Vite
 proxy at the worker port (5173 config proxies `/api`, `/uploads` and `/media`
-to `:8787`).
+to `:8787`) — and work on :5173, where the offline service worker does not
+run. The whole setup is in [DEVELOPMENT.md](../DEVELOPMENT.md).
