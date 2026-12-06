@@ -10,7 +10,7 @@ import LoginModal from './components/Login';
 import ViewerPage from './components/ViewerPage';
 import AccountMenu from './components/AccountMenu';
 import PricingModal from './components/PricingModal';
-import ErrorBoundary from './components/1`22ErrorBoundary';
+import ErrorBoundary from './components/ErrorBoundary';
 
 // The owner's pages load on demand. A shopper never opens them, and together
 // they were a third of the code in the main bundle. The storefront (Landing)
