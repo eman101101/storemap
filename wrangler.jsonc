@@ -91,5 +91,14 @@
 	// scheduled() in worker/src/index.ts and worker/src/backup.ts).
 	"triggers": {
 		"crons": ["0 * * * *"]
+	},
+	// Workers Logs: what the Worker writes with console.*, and a line per
+	// invocation, kept so they can be searched in the Cloudflare dashboard.
+	"observability": {
+		"logs": {
+			"enabled": true,
+			"invocation_logs": true,
+			"persist": true
+		}
 	}
 }
