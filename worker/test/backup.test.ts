@@ -6,13 +6,9 @@
  * with the statement splitter its restore shares with the migrations, and the
  * operator's drill script with its commands recorded.
  */
-// @ts-expect-error — Node's fs types are not in the worker's tsconfig; tests run under Node
 import fs from 'node:fs';
-// @ts-expect-error — Node's os types are not in the worker's tsconfig; tests run under Node
 import os from 'node:os';
-// @ts-expect-error — Node's path types are not in the worker's tsconfig; tests run under Node
 import path from 'node:path';
-// @ts-expect-error — Node's zlib types are not in the worker's tsconfig; tests run under Node
 import { gzipSync } from 'node:zlib';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import type { Env } from '../src/config';

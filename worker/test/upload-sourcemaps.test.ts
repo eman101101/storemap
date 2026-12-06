@@ -5,13 +5,9 @@
  * frame up by, and the operator is told exactly what to compare with the
  * release's artifacts.
  */
-// @ts-expect-error — Node's http types are not in the worker's tsconfig; tests run under Node
 import http from 'node:http';
-// @ts-expect-error — Node's fs types are not in the worker's tsconfig; tests run under Node
 import fs from 'node:fs';
-// @ts-expect-error — Node's os types are not in the worker's tsconfig; tests run under Node
 import os from 'node:os';
-// @ts-expect-error — Node's path types are not in the worker's tsconfig; tests run under Node
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiBase, artifactName, uploadSourceMaps, main } from '../scripts/upload-sourcemaps.mjs';
@@ -62,7 +58,7 @@ function parts(body: string, type: string): Part[] {
 /** The tracker's API, standing in for Sentry's or GlitchTip's: it records, and answers as `answers` says. */
 function api(answers: { release?: [number, string]; file?: Record<string, [number, string]> } = {}) {
   const seen: Seen[] = [];
-  const server: { listen(port: number, host: string, onListening: () => void): void; close(onClosed: () => void): void; address(): { port: number } } =
+  const server: { listen(port: number, host: string, onListening: () => void): void; close(onClosed: () => void): void; address(): { port: number } | string | null } =
     http.createServer((req: Incoming, res: Outgoing) => {
       let body = '';
       req.setEncoding('utf8');
@@ -87,7 +83,7 @@ function api(answers: { release?: [number, string]; file?: Record<string, [numbe
     });
   return {
     seen,
-    listen: () => new Promise<number>((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port))),
+    listen: () => new Promise<number>((resolve) => server.listen(0, '127.0.0.1', () => resolve((server.address() as { port: number }).port))),
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 }

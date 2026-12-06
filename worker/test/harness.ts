@@ -8,18 +8,15 @@
  * Build the SPA first (`npm run build --prefix frontend`): the Worker serves
  * frontend/dist, and that is what the harness binds.
  */
-// @ts-expect-error — Node's module types are not in the worker's tsconfig; tests run under Node
 import { createRequire } from 'node:module';
-// @ts-expect-error — Node's fs types are not in the worker's tsconfig; tests run under Node
 import fs from 'node:fs';
-// @ts-expect-error — Node's path types are not in the worker's tsconfig; tests run under Node
 import path from 'node:path';
-// @ts-expect-error — Node's url types are not in the worker's tsconfig; tests run under Node
 import { fileURLToPath } from 'node:url';
 import type { Env } from '../src/config';
 import { upsertUser, issueSessionToken, type UserRow } from '../src/session';
 
-const WORKER = fileURLToPath(new URL('../', (import.meta as { url: string }).url)); // worker/ — this file is in worker/test/
+// .href, not the URL object: the global URL is the Worker runtime's type here, and node:url takes Node's own
+const WORKER = fileURLToPath(new URL('../', (import.meta as { url: string }).url).href); // worker/ — this file is in worker/test/
 const ROOT = path.resolve(WORKER, '..');
 // wrangler is the Worker package's own dev dependency; resolve it from there
 const wrangler = createRequire(path.join(WORKER, 'package.json'))('wrangler') as any;

@@ -4,7 +4,6 @@
  * subscriber is sent to Stripe's hosted pages to change card or see an invoice,
  * and an account that never subscribed has nothing there to manage.
  */
-// @ts-expect-error — Node's http types are not in the worker's tsconfig; tests run under Node
 import http from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startServer, type SignedIn, type TestServer } from '../harness';

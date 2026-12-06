@@ -8,7 +8,6 @@ import { run } from '../src/db';
 import { sqliteEnv, insertUser } from './helpers/d1';
 
 /** HMAC-SHA256 base64 — computed with Node's crypto, independently of the code under test. */
-// @ts-expect-error — Node's crypto types are not in the worker's tsconfig; the test runs under Node
 import { createHmac } from 'node:crypto';
 const sign = (body: string, secret: string) => createHmac('sha256', secret).update(body).digest('base64');
 

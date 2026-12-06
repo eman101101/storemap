@@ -6,17 +6,11 @@
  * operator would run on the day the first one is gone. Then the same at the
  * size the backup has to fit in one run of the cron: 120,000 products.
  */
-// @ts-expect-error — Node's child_process types are not in the worker's tsconfig; tests run under Node
 import { spawnSync } from 'node:child_process';
-// @ts-expect-error — Node's fs types are not in the worker's tsconfig; tests run under Node
 import fs from 'node:fs';
-// @ts-expect-error — Node's os types are not in the worker's tsconfig; tests run under Node
 import os from 'node:os';
-// @ts-expect-error — Node's path types are not in the worker's tsconfig; tests run under Node
 import path from 'node:path';
-// @ts-expect-error — Node's url types are not in the worker's tsconfig; tests run under Node
 import { fileURLToPath } from 'node:url';
-// @ts-expect-error — Node's zlib types are not in the worker's tsconfig; tests run under Node
 import { gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startServer, type SignedIn, type TestServer } from '../harness';
@@ -234,7 +228,7 @@ describe('a backup, end to end', () => {
     // what the script leaves behind is looked for by name: whatever is there now is not its doing
     const before = fs.readdirSync(os.tmpdir()).filter((name: string) => name.startsWith('storemap-restore-drill-'));
     try {
-      const script = fileURLToPath(new URL('../../scripts/restore-drill.mjs', (import.meta as { url: string }).url));
+      const script = fileURLToPath(new URL('../../scripts/restore-drill.mjs', (import.meta as { url: string }).url).href);
       const drill = (file: string) => {
         const started = Date.now();
         const run = spawnSync(process.execPath, [script, '--file', file], { encoding: 'utf8' });

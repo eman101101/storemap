@@ -5,7 +5,6 @@
  * is told which webhook, which topic, which store — and nothing of what the
  * webhook carried.
  */
-// @ts-expect-error — Node's crypto types are not in the worker's tsconfig; the test runs under Node
 import { createHmac } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startApi, makeStore, type Api } from './helpers/api';

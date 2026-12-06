@@ -1,5 +1,4 @@
 import { describe, it, expect } from 'vitest';
-// @ts-expect-error — Node's crypto types are not in the worker's tsconfig; the test runs under Node
 import { createHmac, randomBytes } from 'node:crypto';
 import { signHs256, verifyHs256, decodeJwt } from '../src/crypto';
 import { toB64Url, fromB64Url, timingSafeEqual, randomToken } from '../src/util';

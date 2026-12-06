@@ -4,14 +4,14 @@
  * hand-written fake cannot imitate. `migrate(env)` builds the real schema on
  * it, so unit tests exercise the same statements production does.
  */
-// @ts-expect-error — Node's sqlite types are not in the worker's tsconfig; tests run under Node
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import type { Env } from '../../src/config';
 
-type Params = unknown[];
+type Params = SQLInputValue[];
 
 // SQLite binds numbers, strings and blobs; D1 also takes booleans
-const bindable = (v: unknown) => (typeof v === 'boolean' ? (v ? 1 : 0) : v === undefined ? null : v);
+const bindable = (v: unknown): SQLInputValue =>
+  typeof v === 'boolean' ? (v ? 1 : 0) : v === undefined ? null : (v as SQLInputValue);
 
 /** A statement that answers rows — a SELECT, a PRAGMA. */
 const answersRows = (s: { sql?: string; all?: unknown }) =>

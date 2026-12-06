@@ -3,7 +3,6 @@
  * local port: the Worker is pointed at it by a DSN, and every envelope that
  * arrives is taken apart for a test to look at.
  */
-// @ts-expect-error — Node's http types are not in the worker's tsconfig; tests run under Node
 import http from 'node:http';
 
 /** What the stand-in reads off Node's request and response, typed by hand. */
@@ -61,7 +60,7 @@ export function capture() {
   const server: {
     listen(port: number, host: string, onListening: () => void): void;
     close(onClosed: () => void): void;
-    address(): { port: number };
+    address(): { port: number } | string | null; // a TCP listener answers with the port; the others are pipes and sockets
   } = http.createServer((req: Incoming, res: Outgoing) => {
     const chunks: Uint8Array[] = [];
     req.on('data', (chunk: Uint8Array) => { chunks.push(chunk); });
@@ -89,7 +88,7 @@ export function capture() {
       envelopes.map((e) => `${e.method} ${e.url} ${JSON.stringify(e.headers)}\n${e.lines.join('\n')}\n${text.decode(e.payload)}`).join('\n'),
     /** The port it listens on; the DSN to give a Worker is `http://public@127.0.0.1:<port>/42`. */
     listen: () =>
-      new Promise<number>((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port))),
+      new Promise<number>((resolve) => server.listen(0, '127.0.0.1', () => resolve((server.address() as { port: number }).port))),
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 }

@@ -4,9 +4,7 @@
  * the SPA exercises them, and the account rows are inspected where a bug would
  * hide (the session table, the photo meter).
  */
-// @ts-expect-error — Node's http types are not in the worker's tsconfig; tests run under Node
 import http from 'node:http';
-// @ts-expect-error — Node's crypto types are not in the worker's tsconfig; tests run under Node
 import { createHmac } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startServer, type SignedIn, type TestServer } from '../harness';

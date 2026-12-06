@@ -1,4 +1,3 @@
-// @ts-expect-error — Node's crypto types are not in the worker's tsconfig; tests run under Node
 import { createHmac } from 'node:crypto';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { Hono } from 'hono';

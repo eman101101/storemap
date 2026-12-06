@@ -5,11 +5,8 @@
  * out of the site before anything is deployed, and a failed upload never
  * stops a deploy.
  */
-// @ts-expect-error — Node's fs types are not in the worker's tsconfig; tests run under Node
 import fs from 'node:fs';
-// @ts-expect-error — Node's os types are not in the worker's tsconfig; tests run under Node
 import os from 'node:os';
-// @ts-expect-error — Node's path types are not in the worker's tsconfig; tests run under Node
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deploy } from '../scripts/deploy.mjs';
@@ -51,7 +48,7 @@ function site() {
 }
 const filesLeft = () =>
   fs
-    .readdirSync(path.join(root, 'frontend/dist'), { recursive: true })
+    .readdirSync(path.join(root, 'frontend/dist'), { recursive: true, encoding: 'utf8' })
     .map((entry: string) => path.join(root, 'frontend/dist', entry))
     .filter((file: string) => fs.statSync(file).isFile())
     .map((file: string) => path.relative(path.join(root, 'frontend/dist'), file))

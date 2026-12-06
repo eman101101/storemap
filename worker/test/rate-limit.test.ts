@@ -4,18 +4,14 @@
  * Without one it counts in memory, by the same max/windowMs — so the two must
  * agree, and the first block is where they are checked against each other.
  */
-// @ts-expect-error — Node's module types are not in the worker's tsconfig; tests run under Node
 import { createRequire } from 'node:module';
-// @ts-expect-error — Node's fs types are not in the worker's tsconfig; tests run under Node
 import fs from 'node:fs';
-// @ts-expect-error — Node's path types are not in the worker's tsconfig; tests run under Node
 import path from 'node:path';
-// @ts-expect-error — Node's url types are not in the worker's tsconfig; tests run under Node
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { noNetwork, startApi, type Api } from './helpers/api';
 
-const WORKER = fileURLToPath(new URL('../', (import.meta as { url: string }).url)); // worker/ — this file is in worker/test/
+const WORKER = fileURLToPath(new URL('../', (import.meta as { url: string }).url).href); // worker/ — this file is in worker/test/
 // wrangler is the Worker package's own dev dependency; resolve it from there
 const wrangler = createRequire(path.join(WORKER, 'package.json'))('wrangler') as {
   unstable_readConfig(options: { config: string }, extra: { hideWarnings: boolean }): { ratelimits: Binding[] };
