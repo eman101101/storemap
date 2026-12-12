@@ -1,6 +1,7 @@
 /**
- * The 3D camera and projection, shared by both engines: yaw/pitch/distance
- * orbit camera, the eye and screen rays, and what fits a floor on a canvas.
+ * The 3D camera: a yaw/pitch/distance orbit camera, the eye and screen rays,
+ * and what fits a floor on a canvas. threeScene.ts puts its own camera on the
+ * same pixels (aimCamera); the overlay is projected by these.
  */
 import { type WorldPt } from './geometry';
 import { type Floor } from '../types';
@@ -87,31 +88,6 @@ export function project(cam: Camera3D, w: number, h: number, p: V3): { x: number
   if (c.depth < NEAR) return null;
   const s = camToScreen(c, w, h, cam.fov ?? DEFAULT_FOV);
   return { x: s.x, y: s.y, depth: c.depth };
-}
-
-/**
- * Clip a polygon in camera space against the near plane (depth ≥ NEAR),
- * Sutherland–Hodgman style. Faces straddling the camera keep rendering the
- * part that is in front of it instead of disappearing entirely.
- */
-export function clipPolygonNear(pts: CamPt[]): CamPt[] {
-  const out: CamPt[] = [];
-  for (let i = 0; i < pts.length; i++) {
-    const a = pts[i];
-    const b = pts[(i + 1) % pts.length];
-    const aIn = a.depth >= NEAR;
-    const bIn = b.depth >= NEAR;
-    if (aIn) out.push(a);
-    if (aIn !== bIn) {
-      const t = (NEAR - a.depth) / (b.depth - a.depth);
-      out.push({
-        x1: a.x1 + (b.x1 - a.x1) * t,
-        up: a.up + (b.up - a.up) * t,
-        depth: NEAR,
-      });
-    }
-  }
-  return out;
 }
 
 /** Share of the canvas width a fitted floor may span — a little air at each edge. */

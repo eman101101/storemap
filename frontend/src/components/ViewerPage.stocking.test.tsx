@@ -1,8 +1,9 @@
 /**
  * The experimental switch on the 3D map of a big store (ViewerPage): shown
  * only where it changes something — a floor past the cut-back limit — kept for
- * this device, and followed while the map is open. Neither engine draws here
- * (jsdom has no canvas); what the switch does to the shelves is stocking.ts.
+ * this device, and followed while the map is open. Nothing is drawn here (jsdom
+ * has no canvas): the 3D map's scene stands in as a blank one, and what the
+ * switch does to the shelves is stocking.ts.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -13,6 +14,8 @@ import { AuthContext, type AuthCtx } from '../contexts';
 import { setStockingPref } from '../lib/prefs';
 import { HEAVY_PINS } from '../lib/stocking';
 import type { Product, ProductLocation, PublicStorePayload } from '../types';
+
+vi.mock('../lib/threeScene', async () => (await import('../test/fakeScene')).fakeSceneModule());
 
 const product = (id: string, name: string): Product => ({
   id, store_id: 's', category_id: null, name, brand: '', sku: '', barcode: '', description: '', price: 1.5,
@@ -59,7 +62,6 @@ async function openMap() {
 beforeEach(() => {
   localStorage.clear();
   localStorage.setItem('storemap.view', '3d');
-  localStorage.setItem('storemap.engine', 'classic'); // the classic engine asks for nothing jsdom lacks but a canvas
   // jsdom has neither a canvas nor a ResizeObserver
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
   (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class {

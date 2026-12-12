@@ -2,11 +2,11 @@
  * ShelfDetail — what the shopper/owner sees when they tap a shelf on the map:
  * a front elevation of the real shelf (bays + levels) with each product's
  * facing placed where its map pin puts it. Planograms are ONE shelf face —
- * no side splitting. Three view modes via the toggle: the schematic diagram,
- * photos (image + name strip), and image tiles — the photo IS the facing,
- * edge to edge, with details shown in the bottom panel on selection. The
- * owner's choice is persisted per shelf (meta.planogramView) and shoppers
- * can still override it for their session.
+ * no side splitting. Two view modes via the toggle: the schematic diagram,
+ * and image — the photo IS the facing, standing on its board, with details
+ * shown in the bottom panel on selection. The owner's choice is persisted per
+ * shelf (meta.planogramView) and shoppers can still override it for their
+ * session.
  *
  * Selecting a facing (either mode) shows its details in the bottom panel —
  * product name/price/brand/category/description plus its bay + row, and in
@@ -24,6 +24,19 @@
  * belong, and the viewer fetches more as they scroll into view. Only what is
  * on screen (and half a screen's worth either side) is drawn, so a photo is asked
  * for only once its facing comes into view.
+ *
+ * What it looks like: the shelf as a fixture — a back panel lit from above,
+ * tan boards each casting a little shadow on the row under it, the frame a
+ * shelf wears on the map (the --pg-* tokens, so it all follows the theme).
+ * In the image view a photo is the facing: it stands on its board in its own
+ * proportions, its feet in a soft shadow, with no frame of its own until it
+ * is pointed at or chosen. A facing's category is the diagram's to show (a
+ * tile in its colour), and the bottom panel's.
+ *
+ * A planogram rises in when it is drawn: the dialog comes up from just
+ * below, then the facings onto their boards, left to right, and a photo fades
+ * up in its place as it arrives. It happens the once — a facing scrolled
+ * into view later simply appears — and not at all under reduced motion.
  *
  * PlanogramSvg is the drawing itself, exported so other surfaces (the
  * homepage planogram example) can render a planogram inline.
@@ -50,6 +63,10 @@ const MIN_TILE_W = 56;
  *  stretch of the drawing: a scroll shows no blank edge, and no photo is
  *  asked for that is not about to be seen. */
 const OVERSCAN = 0.5;
+/** How long a planogram keeps rising in — the span of its facings' staggered
+ *  entrance (see .planogram-svg[data-entering]). After it, a facing drawn
+ *  later simply appears. */
+const ENTER_MS = 560;
 
 type ViewMode = PlanogramView;
 
@@ -144,8 +161,8 @@ export function PlanogramSvg({
   const [noPhoto, setNoPhoto] = useState<Set<string>>(() => new Set());
 
   const bayEdges = layout.bays.map((b) => b.from);
-  // clip-path ids are document-global — namespace per shelf so multiple
-  // rendered planograms (the Landing demo pair) can't cross-clip each other
+  // gradient and clip-path ids are document-global — namespace per shelf so
+  // multiple rendered planograms (the Landing demo pair) can't cross-clip each other
   const clipBase = `pf-${(layout.shelfId || 'x').replace(/[^a-zA-Z0-9_-]/g, '')}`;
   // keyed on the layout: everything the box reads (the scale, the row height,
   // the level count) comes from it, so the function keeps its identity between
@@ -179,6 +196,25 @@ export function PlanogramSvg({
       ),
     [layout, drag, slotBox, nothingYet, visibleFrom, visibleTo]
   );
+
+  // The entrance: a planogram's facings rise onto their boards one after
+  // another, left to right, the first time it is drawn — and only then. A
+  // facing drawn later (scrolled into view on a long shelf, dragged, added)
+  // simply appears: a shelf that rippled as you walked along it would be a
+  // nuisance. `entered` is what ends it, a moment after the first facings are
+  // up; it starts again for another shelf, or when the strip of a long one
+  // takes the place of the shelf's own facings.
+  const [entered, setEntered] = useState(false);
+  const drawing = `${layout.shelfId}|${layout.columns ? 'strip' : 'plain'}`;
+  useEffect(() => {
+    setEntered(false);
+  }, [drawing]);
+  const hasFacings = flatSlots.length > 0;
+  useEffect(() => {
+    if (entered || !hasFacings) return;
+    const timer = setTimeout(() => setEntered(true), ENTER_MS);
+    return () => clearTimeout(timer);
+  }, [entered, hasFacings]);
 
   // the photos this drawing shows, and each one's natural size once read
   // (null: still loading, or it did not load — that facing then draws the
@@ -267,10 +303,19 @@ export function PlanogramSvg({
 
   // clicking a facing selects it in BOTH modes — the viewer's details live in
   // the bottom panel now, and the editor's facing controls use the same state
-  const facingProps = (s: ShelfSlot) => ({
+  const facingProps = (s: ShelfSlot, i: number) => ({
+    className: [
+      'facing',
+      (editing || onSelectFacing) && 'is-interactive',
+      selectedId === s.locationId && 'is-selected',
+    ]
+      .filter(Boolean)
+      .join(' '),
+    // `--i` staggers the entrance (see .planogram-svg.is-entering)
     style: {
       cursor: editing ? (drag?.locationId === s.locationId ? 'grabbing' : 'grab') : onSelectFacing ? 'pointer' : 'default',
-    },
+      '--i': i,
+    } as CSSProperties,
     onClick: onSelectFacing
       ? (e: React.MouseEvent) => { e.stopPropagation(); onSelectFacing(s.locationId); }
       : undefined,
@@ -288,17 +333,9 @@ export function PlanogramSvg({
       // the size any planogram has rather than shrinking to fit its length
       // (.planogram-strip).
       className={layout.columns ? 'planogram-svg planogram-strip' : 'planogram-svg'}
+      data-entering={entered ? undefined : true}
       viewBox={`0 0 ${svgW} ${heightPx}`}
-      style={
-        {
-          '--planogram-w': `${svgW}px`,
-          '--planogram-h': `${heightPx}px`,
-          background: '#f4f1e8',
-          borderRadius: 10,
-          border: '1px solid var(--line)',
-          touchAction: editing ? 'none' : undefined,
-        } as CSSProperties
-      }
+      style={{ '--planogram-w': `${svgW}px`, '--planogram-h': `${heightPx}px` } as CSSProperties}
       role="img"
       aria-label={`Planogram of ${layout.label}`}
       onPointerMove={editing ? onPointerMove : undefined}
@@ -312,18 +349,36 @@ export function PlanogramSvg({
         onSelectFacing?.(null);
       } : undefined}
     >
-      {/* shelf boards + bay dividers */}
-      {Array.from({ length: layout.levels + 1 }, (_, i) => (
-        <rect
-          key={`board-${i}`}
-          x={FRAME}
-          y={FRAME + i * levelH - 4}
-          width={widthPx}
-          height={5}
-          fill="#8a7448"
-          rx={2}
-        />
-      ))}
+      <defs>
+        {/* the fixture's back panel, lit from above */}
+        <linearGradient id={`${clipBase}-back`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" style={{ stopColor: 'var(--pg-back-top)' }} />
+          <stop offset="1" style={{ stopColor: 'var(--pg-back)' }} />
+        </linearGradient>
+        {/* what a board casts on the row under it, and a facing on its own board */}
+        <linearGradient id={`${clipBase}-shade`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" style={{ stopColor: 'var(--pg-shade)', stopOpacity: 0.22 }} />
+          <stop offset="1" style={{ stopColor: 'var(--pg-shade)', stopOpacity: 0 }} />
+        </linearGradient>
+        <linearGradient id={`${clipBase}-foot`} x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" style={{ stopColor: 'var(--pg-shade)', stopOpacity: 0 }} />
+          <stop offset="0.5" style={{ stopColor: 'var(--pg-shade)', stopOpacity: 0.32 }} />
+          <stop offset="1" style={{ stopColor: 'var(--pg-shade)', stopOpacity: 0 }} />
+        </linearGradient>
+      </defs>
+      <rect x={0} y={0} width={svgW} height={heightPx} rx={11} fill={`url(#${clipBase}-back)`} />
+
+      {/* shelf boards, each with a lit top edge and a shadow under it, + bay dividers */}
+      {Array.from({ length: layout.levels + 1 }, (_, i) => {
+        const y = FRAME + i * levelH - 4;
+        return (
+          <g key={`board-${i}`}>
+            <rect x={FRAME} y={y + 4} width={widthPx} height={9} fill={`url(#${clipBase}-shade)`} />
+            <rect x={FRAME} y={y} width={widthPx} height={4.5} rx={1.2} fill="var(--pg-board)" />
+            <rect x={FRAME} y={y} width={widthPx} height={1.5} rx={0.75} fill="var(--pg-board-top)" />
+          </g>
+        );
+      })}
       {bayEdges.slice(1).map((from, i) => (
         <line
           key={`bay-${i}`}
@@ -331,26 +386,30 @@ export function PlanogramSvg({
           y1={FRAME}
           x2={FRAME + from * pxPerM}
           y2={heightPx - FRAME}
-          stroke="#bfa068"
-          strokeWidth={3}
+          stroke="var(--pg-divider)"
+          strokeWidth={1.5}
         />
       ))}
-      <rect x={0} y={0} width={widthPx + FRAME * 2} height={heightPx} fill="none" stroke="#8a7448" strokeWidth={FRAME} rx={6} />
+      {/* the fixture round it all: a tan frame with a lit inner edge */}
+      <rect x={0} y={0} width={svgW} height={heightPx} fill="none" stroke="var(--pg-frame)" strokeWidth={FRAME} rx={9} />
+      <rect x={FRAME - 0.75} y={FRAME - 0.75} width={widthPx + 1.5} height={heightPx - FRAME * 2 + 1.5} rx={2} fill="none" stroke="var(--pg-frame-top)" strokeWidth={1.5} />
 
       {/* facings */}
       {flatSlots.map(({ slot: s, box, lines: tileLines }, i) => {
         const color = s.product.category_color || '#4f7d3f';
         const selected = selectedId === s.locationId;
         const highlighted = highlightLocationId === s.locationId;
-        const g = facingProps(s);
+        const g = facingProps(s, i);
         const key = s.locationId; // stable across re-sorts — a swap must not
         // unmount the dragged facing (its pointer capture dies with it)
         const photo = productPhoto(s.product);
         if (mode === 'images' && photo && !noPhoto.has(s.locationId)) {
-          // the photo IS the facing. Once its size is read, the frame is made
-          // to its measure — its own proportions, standing on the board,
-          // centred in the slot, turned a quarter if the owner set one — so
-          // the border runs round the photo, not round a letterboxed tile.
+          // the photo IS the facing — standing on its board, no frame of its
+          // own. Once its size is read, it is drawn to its own measure
+          // (fitFacingImage): its own proportions, standing on the board,
+          // centred in the slot, turned a quarter if the owner set one. Until
+          // then it is kept out of sight and fades up in its place, so the
+          // letterboxed first guess is never seen to jump.
           const size = natural[photo];
           const fit = size ? fitFacingImage({ w: box.w, h: box.h }, size, s.rot) : null;
           const fx = box.x + FRAME + (fit ? fit.x : 0);
@@ -366,11 +425,15 @@ export function PlanogramSvg({
             </>
           );
           return (
-            <g key={key} {...g}>
+            <g key={key} {...g} className={`${g.className} facing-photo${natural[photo] === undefined ? '' : ' is-ready'}`}>
               <title>{s.product.name}</title>
-              {selected && <rect x={fx - 3} y={fy - 3} width={fw + 6} height={fh + 6} rx={6} fill="none" stroke="#2f9e44" strokeWidth={2.5} />}
+              {/* the facing's own outline: nothing until pointed at, a ring
+                  when it is the one selected (see .facing-frame, .facing-ring) */}
+              <rect className="facing-frame" x={fx} y={fy} width={fw} height={fh} rx={5} fill="none" stroke="transparent" strokeWidth={1.6} />
+              {selected && <rect className="facing-ring" x={fx - 3} y={fy - 3} width={fw + 6} height={fh + 6} rx={7} fill="none" stroke="var(--green)" strokeWidth={2.5} />}
+              {/* its feet, on the board — held back with the photo */}
+              <rect className="facing-foot" x={fx + fw * 0.06} y={fy + fh - 1.5} width={fw * 0.88} height={4.5} rx={2.25} fill={`url(#${clipBase}-foot)`} />
               <clipPath id={`${clipBase}-${i}`}><rect x={fx} y={fy} width={fw} height={fh} rx={4} /></clipPath>
-              <rect x={fx} y={fy} width={fw} height={fh} rx={4} fill={color} fillOpacity={0.16} />
               {/* the rounded clip sits on a wrapper that is never turned: on the
                   image itself it would turn with it, and a photo set upright
                   (its frame tall, the clip now a wide band) lost its top and bottom */}
@@ -391,7 +454,6 @@ export function PlanogramSvg({
                   }
                 />
               </g>
-              <rect x={fx} y={fy} width={fw} height={fh} rx={4} fill="none" stroke={color} strokeWidth={1.6} />
               {halo}
             </g>
           );
@@ -404,16 +466,18 @@ export function PlanogramSvg({
           </>
         );
         return (
-          <g key={key} {...g}>
+          <g key={key} {...g} className={`${g.className} facing-tile`}>
             <title>{s.product.name}</title>
-            {selected && <rect x={box.x + FRAME - 3} y={box.y - 3} width={box.w + 6} height={box.h + 6} rx={6} fill="none" stroke="#2f9e44" strokeWidth={2.5} />}
-            <rect x={box.x + FRAME} y={box.y} width={box.w} height={box.h} rx={4} fill={color} fillOpacity={0.16} stroke={color} strokeWidth={1.6} />
+            {selected && <rect className="facing-ring" x={box.x + FRAME - 3} y={box.y - 3} width={box.w + 6} height={box.h + 6} rx={8} fill="none" stroke="var(--green)" strokeWidth={2.5} />}
+            {/* a box in its category's colour, edged softly: a long catalogue
+                shelf is a wall of these where its products have no photos */}
+            <rect x={box.x + FRAME} y={box.y} width={box.w} height={box.h} rx={6} fill={color} fillOpacity={0.16} stroke={color} strokeOpacity={0.55} strokeWidth={1.25} />
             <text
               x={box.x + FRAME + box.w / 2}
               y={box.y + box.h / 2 + (tileLines.length === 2 ? -2 : 4)}
               textAnchor="middle"
               fontSize={10}
-              fill="#33402e"
+              fill="var(--pg-ink)"
               // a label runs past a narrow tile; it must not take the click
               // that belongs to the facing beside it
               pointerEvents="none"
@@ -425,7 +489,7 @@ export function PlanogramSvg({
               ))}
             </text>
             {s.product.price != null && (
-              <text x={box.x + FRAME + box.w / 2} y={box.y + box.h - 4} textAnchor="middle" fontSize={9} fill="#5a6b53" pointerEvents="none">
+              <text x={box.x + FRAME + box.w / 2} y={box.y + box.h - 4} textAnchor="middle" fontSize={9} fill="var(--pg-ink-soft)" pointerEvents="none">
                 ${s.product.price.toFixed(2)}
               </text>
             )}
@@ -442,8 +506,8 @@ export function PlanogramSvg({
         const board = FRAME + (layout.levels - r.level + 1) * levelH;
         return (
           <g key={`tag-${r.key}`} pointerEvents="none">
-            <rect x={cx - w / 2} y={board - 5} width={w} height={11} rx={1.5} fill="#fffdf6" stroke="#c9c2b2" strokeWidth={0.6} />
-            <text x={cx} y={board + 3.6} textAnchor="middle" fontSize={8} fontWeight={600} fill="#33402e">
+            <rect x={cx - w / 2} y={board - 5.5} width={w} height={12} rx={2} fill="var(--pg-tag)" stroke="var(--pg-tag-line)" strokeWidth={0.6} />
+            <text x={cx} y={board + 3.8} textAnchor="middle" fontSize={8} fontWeight={600} fill="var(--pg-ink)">
               ${r.product.price.toFixed(2)}
             </text>
           </g>
@@ -664,26 +728,43 @@ export default function ShelfDetail({
     : null;
 
   return (
-    <Modal title={showingStrip ? layout.label : `${layout.label} — planogram`} onClose={onClose} xwide style={{ maxWidth: dialogWidth }}>
-      <p className="muted" style={{ marginTop: -8, marginBottom: 10 }}>
-        {showingStrip && shelfStrip ? (
-          <>
-            {shelfFacings(shelfStrip).toLocaleString('en-US')} product{shelfFacings(shelfStrip) === 1 ? '' : 's'} on this shelf ·{' '}
-            {displayLayout.levels} row{displayLayout.levels === 1 ? '' : 's'}
-            {windowLoading ? ' · loading…' : ''}
-          </>
-        ) : (
-          <>
-            {layout.bays.length} bays × {layout.levels} rows · {totalSlots} product{totalSlots === 1 ? '' : 's'} on this
-            shelf · {layout.width.toFixed(1)} m wide
-            {windowLoading
-              ? ' · loading the rest…'
-              : shelfStrip === null
-                ? ' · this store keeps the rest of the shelf on its server, which could not be reached — its own items are shown'
-                : ''}
-          </>
-        )}
-      </p>
+    <Modal title={showingStrip ? layout.label : `${layout.label} — planogram`} onClose={onClose} xwide className="planogram-dialog" style={{ maxWidth: dialogWidth }}>
+      {/* what the shelf is, and the one choice of how it is drawn — a single
+          row, so the drawing starts right under the title */}
+      <div className="planogram-head">
+        <p className="muted planogram-facts">
+          {showingStrip && shelfStrip ? (
+            <>
+              {shelfFacings(shelfStrip).toLocaleString('en-US')} product{shelfFacings(shelfStrip) === 1 ? '' : 's'} on this shelf ·{' '}
+              {displayLayout.levels} row{displayLayout.levels === 1 ? '' : 's'}
+              {windowLoading ? ' · loading…' : ''}
+            </>
+          ) : (
+            <>
+              {layout.bays.length} bays × {layout.levels} rows · {totalSlots} product{totalSlots === 1 ? '' : 's'} on this
+              shelf · {layout.width.toFixed(1)} m wide
+              {windowLoading
+                ? ' · loading the rest…'
+                : shelfStrip === null
+                  ? ' · this store keeps the rest of the shelf on its server, which could not be reached — its own items are shown'
+                  : ''}
+            </>
+          )}
+        </p>
+        <div className="planogram-views" role="group" aria-label="Planogram view">
+          {(['diagram', 'images'] as const).map((v) => (
+            <button
+              key={v}
+              type="button"
+              className="btn sm"
+              aria-pressed={mode === v}
+              onClick={() => { setViewOverride(v); onViewModeChange?.(v); }}
+            >
+              {v === 'diagram' ? 'Diagram' : 'Image'}
+            </button>
+          ))}
+        </div>
+      </div>
 
       {showingStrip && highlighted && (
         <p className="planogram-direction" role="status">
@@ -693,33 +774,28 @@ export default function ShelfDetail({
       )}
 
       {editing && (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginBottom: 10 }}>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12.5 }}>
+        <div className="planogram-toolbar">
+          <span className="planogram-stepper">
             <b>Rows</b>
             <button type="button" className="btn sm" aria-label="Remove a row" disabled={layout.levels <= 1}
               onClick={() => onRowsChange?.(layout.levels - 1)}>−</button>
-            <span style={{ minWidth: 16, textAlign: 'center' }}>{layout.levels}</span>
+            <span className="planogram-stepper-value">{layout.levels}</span>
             <button type="button" className="btn sm" aria-label="Add a row" disabled={layout.levels >= 8}
               onClick={() => onRowsChange?.(layout.levels + 1)}>＋</button>
           </span>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 12, fontSize: 12.5 }}>
-            <b>Planogram</b>
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              Length
-              <input type="range" min={0.5} max={40} step={0.1} value={layout.meta.planWidth} style={{ width: 130 }}
-                onChange={(e) => onShelfResize?.(Number(e.target.value))} />
-              <b style={{ minWidth: 44 }}>{layout.meta.planWidth.toFixed(1)} m</b>
-            </label>
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              Row height
-              <input type="range" min={64} max={200} step={2} value={layout.meta.rowH} style={{ width: 90 }}
-                onChange={(e) => onRowHeightChange?.(Number(e.target.value))} />
-              <b style={{ minWidth: 44 }}>{layout.meta.rowH} px</b>
-            </label>
-          </span>
-          <span className="muted" style={{ fontSize: 12, marginLeft: 'auto' }}>
-            Click an item to edit · drag to move
-          </span>
+          <label className="planogram-range">
+            Length
+            <input type="range" min={0.5} max={40} step={0.1} value={layout.meta.planWidth} style={{ width: 130 }}
+              onChange={(e) => onShelfResize?.(Number(e.target.value))} />
+            <b>{layout.meta.planWidth.toFixed(1)} m</b>
+          </label>
+          <label className="planogram-range">
+            Row height
+            <input type="range" min={64} max={200} step={2} value={layout.meta.rowH} style={{ width: 90 }}
+              onChange={(e) => onRowHeightChange?.(Number(e.target.value))} />
+            <b>{layout.meta.rowH} px</b>
+          </label>
+          <span className="muted planogram-toolbar-hint">Click an item to edit · drag to move</span>
           {onAddItem && (
             <button type="button" className="btn primary sm" onClick={onAddItem}>
               ＋ Add item
@@ -727,21 +803,6 @@ export default function ShelfDetail({
           )}
         </div>
       )}
-
-      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, marginTop: -6, marginBottom: 8 }} role="group" aria-label="Planogram view">
-        {(['diagram', 'images'] as const).map((v) => (
-          <button
-            key={v}
-            type="button"
-            className="btn sm"
-            aria-pressed={mode === v}
-            style={mode === v ? { background: 'var(--green-soft)', borderColor: 'var(--green)' } : undefined}
-            onClick={() => { setViewOverride(v); onViewModeChange?.(v); }}
-          >
-            {v === 'diagram' ? 'Diagram' : 'Image'}
-          </button>
-        ))}
-      </div>
 
       <div className="planogram-scroll" ref={scrollRef}>
         <PlanogramSvg
@@ -856,9 +917,9 @@ export default function ShelfDetail({
         </p>
       ) : showingStrip ? null : (
         // (a window's bays are only the drawing's: its tiles carry the names)
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 12 }}>
+        <div className="planogram-bays">
           {displayLayout.bays.map((bay) => (
-            <div key={bay.index} className="badge" style={{ fontSize: 12 }}>
+            <div key={bay.index} className="badge">
               Bay {bay.index + 1}:{' '}
               {bay.slots.length ? `${bay.slots.slice(0, 8).map((s) => s.product.name).join(', ')}${bay.slots.length > 8 ? ` … and ${bay.slots.length - 8} more` : ''}` : 'empty'}
             </div>
@@ -866,7 +927,9 @@ export default function ShelfDetail({
         </div>
       )}
 
-      {nearby.length > 0 && (
+      {/* the owner's to do, not the shopper's: pins that lie just off the shelf
+          can only be dragged onto it in the editor */}
+      {editing && nearby.length > 0 && (
         <p className="muted" style={{ marginTop: 10, fontSize: 12.5 }}>
           {nearby.length} pinned product{nearby.length === 1 ? '' : 's'} just outside this shelf's footprint
           {nearby.length === 1 ? ' is' : ' are'} not shown here — drag {nearby.length === 1 ? 'it' : 'them'} onto the shelf

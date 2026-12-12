@@ -2,7 +2,7 @@
  * Building the faces of a floor from its elements: how tall each kind of
  * element stands, and the shelf boards painted on them.
  */
-import { type Face, boxFaces, shelfFaces, subdivideFaces } from './faces';
+import { type Face, boxFaces, shelfFaces } from './faces';
 import { MODERN_THEME, type MapTheme, TYPE_COLOR, scaleColor } from './mapColors';
 import { type WorldPt, polyPoints, rectCorners } from './geometry';
 import { MAX_SHELF_HEIGHT, MIN_SHELF_HEIGHT, shelfLevels } from './shelfLayout';
@@ -31,8 +31,8 @@ export function elementHeight(el: MapElement): number {
 function polyPrism(el: MapElement, pts: WorldPt[], height: number, theme: MapTheme = MODERN_THEME): Face[] {
   const base = scaleColor(el.color || TYPE_COLOR[el.type], theme.fixtureShade);
   if (height <= 0.12) {
-    // flat decal (zone tint) — above the floor tiles so tiling can't cover it
-    return [{ pts: pts.map((p) => ({ x: p.x, y: p.y, z: height })), fill: base, alpha: 0.35, layer: 0.5 }];
+    // flat decal (zone tint), see-through, a little above the floor
+    return [{ pts: pts.map((p) => ({ x: p.x, y: p.y, z: height })), fill: base, alpha: 0.35 }];
   }
   return boxFaces(pts, height, base, 1, theme);
 }
@@ -43,11 +43,10 @@ function polyPrism(el: MapElement, pts: WorldPt[], height: number, theme: MapThe
 export const WALL_HALF_WIDTH = 0.11;
 
 /**
- * All drawable faces for a floor: slab + grid (layer 0), decals (layer 0.5)
- * and extruded elements (layer 2). A shelf always carries its painted boards,
- * however far away it is seen from.
+ * The floor slab and the 1 m grid on it. A layer of their own: nothing here
+ * changes while the store's fixtures are moved about.
  */
-export function buildSceneFaces(floor: Floor, elements: MapElement[], theme: MapTheme = MODERN_THEME): Face[] {
+export function groundFaces(floor: Floor, theme: MapTheme = MODERN_THEME): Face[] {
   const faces: Face[] = [];
   const w = floor.width_m;
   const h = floor.height_m;
@@ -61,7 +60,6 @@ export function buildSceneFaces(floor: Floor, elements: MapElement[], theme: Map
       { x: 0, y: h, z: 0 },
     ],
     fill: theme.floorFill,
-    layer: 0,
   });
   // 1 m grid — above the floor tiles (they're markings, and their 54 m centroids
   // would otherwise lose the depth race against nearby floor tiles)
@@ -70,7 +68,6 @@ export function buildSceneFaces(floor: Floor, elements: MapElement[], theme: Map
       pts: [{ x: gx, y: 0, z: 0 }, { x: gx, y: h, z: 0 }],
       stroke: theme.gridFill,
       lw: 1,
-      layer: 0.25,
       line: true,
     });
   }
@@ -79,79 +76,74 @@ export function buildSceneFaces(floor: Floor, elements: MapElement[], theme: Map
       pts: [{ x: 0, y: gy, z: 0 }, { x: w, y: gy, z: 0 }],
       stroke: theme.gridFill,
       lw: 1,
-      layer: 0.25,
       line: true,
     });
   }
+  return faces;
+}
 
-  for (const el of elements) {
-    const color = scaleColor(el.color || TYPE_COLOR[el.type], theme.fixtureShade);
-    if (el.shape === 'rect') {
-      const r = el.geom;
-      const height = elementHeight(el);
-      if (r.w <= 0 || r.h <= 0) continue;
-      if (height <= 0.12) {
-        faces.push({
-          pts: rectCorners(r).map((p) => ({ x: p.x, y: p.y, z: height })),
-          fill: color,
-          alpha: el.type === 'zone' ? 0.35 : 1,
-          layer: 0.5,
-        });
-      } else if (el.type === 'shelf') {
-        faces.push(...shelfFaces(rectCorners(r), height, color, shelfLevels(el), theme));
-      } else {
-        faces.push(...boxFaces(rectCorners(r), height, color, 1, theme));
-      }
-    } else if (el.shape === 'polygon') {
-      const pts = polyPoints(el);
-      if (pts.length >= 3) faces.push(...polyPrism(el, pts, elementHeight(el), theme));
-    } else if (el.shape === 'polyline') {
-      const pts = polyPoints(el);
-      if (el.type === 'wall') {
-        for (let i = 1; i < pts.length; i++) {
-          const a = pts[i - 1];
-          const b = pts[i];
-          const dx = b.x - a.x;
-          const dy = b.y - a.y;
-          const len = Math.hypot(dx, dy);
-          if (len < 1e-6) continue;
-          const nx = (-dy / len) * WALL_HALF_WIDTH;
-          const ny = (dx / len) * WALL_HALF_WIDTH;
-          const base = [
-            { x: a.x + nx, y: a.y + ny },
-            { x: b.x + nx, y: b.y + ny },
-            { x: b.x - nx, y: b.y - ny },
-            { x: a.x - nx, y: a.y - ny },
-          ];
-          faces.push(...boxFaces(base, elementHeight(el), color, 1, theme));
-        }
-      } else {
-        // aisle / route-like marking: flat ribbon
-        for (let i = 1; i < pts.length; i++) {
-          const a = pts[i - 1];
-          const b = pts[i];
-          const dx = b.x - a.x;
-          const dy = b.y - a.y;
-          const len = Math.hypot(dx, dy);
-          if (len < 1e-6) continue;
-          const nx = (-dy / len) * 0.2;
-          const ny = (dx / len) * 0.2;
-          faces.push({
-            pts: [
-              { x: a.x + nx, y: a.y + ny, z: 0.03 },
-              { x: b.x + nx, y: b.y + ny, z: 0.03 },
-              { x: b.x - nx, y: b.y - ny, z: 0.03 },
-              { x: a.x - nx, y: a.y - ny, z: 0.03 },
-            ],
-            fill: color,
-            alpha: 0.6,
-            layer: 0.5,
-          });
-        }
-      }
-    } else if (el.shape === 'point') {
-      // markers are drawn as billboards in the overlay pass (see renderScene)
+/**
+ * What one element is drawn as, in lists of faces. A shelf, a box or a marking
+ * is one list; a line of wall or of aisle is one a segment. Each list is put
+ * on the GPU on its own, so moving one shelf across the floor costs that
+ * shelf, and a long wall is skipped a segment at a time when it is off-screen.
+ *
+ * A shelf always carries its painted boards, however far away it is seen from.
+ */
+export function fixtureParts(el: MapElement, theme: MapTheme = MODERN_THEME): [string, Face[]][] {
+  const color = scaleColor(el.color || TYPE_COLOR[el.type], theme.fixtureShade);
+  if (el.shape === 'rect') {
+    const r = el.geom;
+    const height = elementHeight(el);
+    if (r.w <= 0 || r.h <= 0) return [];
+    if (height <= 0.12) {
+      return [[el.id, [{
+        pts: rectCorners(r).map((p) => ({ x: p.x, y: p.y, z: height })),
+        fill: color,
+        alpha: el.type === 'zone' ? 0.35 : 1,
+      }]]];
     }
+    const base = rectCorners(r);
+    return [[el.id, el.type === 'shelf' ? shelfFaces(base, height, color, shelfLevels(el), theme) : boxFaces(base, height, color, 1, theme)]];
   }
-  return subdivideFaces(faces);
+  if (el.shape === 'polygon') {
+    const pts = polyPoints(el);
+    return pts.length >= 3 ? [[el.id, polyPrism(el, pts, elementHeight(el), theme)]] : [];
+  }
+  if (el.shape === 'polyline') {
+    const pts = polyPoints(el);
+    const parts: [string, Face[]][] = [];
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1];
+      const b = pts[i];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const len = Math.hypot(dx, dy);
+      if (len < 1e-6) continue;
+      const nx = (-dy / len) * (el.type === 'wall' ? WALL_HALF_WIDTH : 0.2);
+      const ny = (dx / len) * (el.type === 'wall' ? WALL_HALF_WIDTH : 0.2);
+      if (el.type === 'wall') {
+        parts.push([`${el.id}#${i}`, boxFaces([
+          { x: a.x + nx, y: a.y + ny },
+          { x: b.x + nx, y: b.y + ny },
+          { x: b.x - nx, y: b.y - ny },
+          { x: a.x - nx, y: a.y - ny },
+        ], elementHeight(el), color, 1, theme)]);
+      } else {
+        // aisle / route-like marking: a flat ribbon, see-through
+        parts.push([`${el.id}#${i}`, [{
+          pts: [
+            { x: a.x + nx, y: a.y + ny, z: 0.03 },
+            { x: b.x + nx, y: b.y + ny, z: 0.03 },
+            { x: b.x - nx, y: b.y - ny, z: 0.03 },
+            { x: a.x - nx, y: a.y - ny, z: 0.03 },
+          ],
+          fill: color,
+          alpha: 0.6,
+        }]]);
+      }
+    }
+    return parts;
+  }
+  return []; // a point marker is drawn as a billboard in the overlay (drawOverlay)
 }

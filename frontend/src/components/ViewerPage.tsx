@@ -24,7 +24,7 @@ import { buildGroupPins } from '../lib/itemGroups';
 import { BROWSE_ROWS, browseHits, mergePage, moreToSee, searchesOnServer } from '../lib/productPage';
 import { parseListParam, listUrl, linesToList, fuzzyMatch } from '../lib/shopList';
 import { formatStoreHours } from '../lib/storeHours';
-import { getViewPref, setViewPref, getEnginePref, setEnginePref, ENGINE_EVENT, isAutoEngineEvent, type EnginePref, getStockingPref, setStockingPref, STOCKING_EVENT, type StockingPref } from '../lib/prefs';
+import { getViewPref, setViewPref, getStockingPref, setStockingPref, STOCKING_EVENT, type StockingPref } from '../lib/prefs';
 import { HEAVY_PINS } from '../lib/stocking';
 import { fitCamera, MODERN_THEME, DARK_THEME, DIST_MIN, DIST_MAX, type Camera3D } from '../lib/render3d';
 import { useAuth } from '../contexts';
@@ -202,22 +202,14 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
     setViewPref(v ? '3d' : '2d');
   };
 
-  // which engine draws the 3D map: three.js on the GPU, or the classic canvas
-  // painter (see Map3D). Follows the switch on the map and the Settings dialog.
-  const [engine, setEngine] = useState<EnginePref>(getEnginePref);
-  // the frame guard switching this device to the classic engine
-  // (prefs.autoDowngradeEngine) is said once here — and retired by any
-  // engine this shopper then picks for themselves
-  const [engineNotice, setEngineNotice] = useState(false);
-  useEffect(() => {
-    const sync = (e: Event) => {
-      setEngine(getEnginePref());
-      setEngineNotice(isAutoEngineEvent(e));
-    };
-    window.addEventListener(ENGINE_EVENT, sync);
-    return () => window.removeEventListener(ENGINE_EVENT, sync);
-  }, []);
-  const switchEngine = () => setEnginePref(engine === 'webgl' ? 'classic' : 'webgl');
+  // WebGL could not be had (none on this device, or the GPU took its context
+  // back): the 2D map stands in, and the reason is said until dismissed.
+  // Not saved: the next device may well draw it.
+  const [glNotice, setGlNotice] = useState(false);
+  const glUnavailable = () => {
+    setView3d(false);
+    setGlNotice(true);
+  };
 
   // the experimental switch on the 3D map of a big store: stock every shelf
   // with its product photos, not only the searched item's neighbourhood
@@ -1223,10 +1215,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
               onCamera={setCam3d}
               theme={sceneTheme}
               zoomCommand={zoomCmd ?? undefined}
-              engine={engine}
-              // no WebGL2 here (or the GPU took its context back): this device
-              // keeps the classic engine from now on
-              onEngineUnavailable={() => setEnginePref('classic')}
+              onUnavailable={glUnavailable}
               onElementClick={(el) => el.type === 'shelf' && tapShelf(el.id)}
               onPinClick={onPinTap}
             />
@@ -1259,25 +1248,11 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
             <CameraToggle onOpen={() => setCamPadOpen(true)} />
           ))}
           <ZoomPad onZoom={(dir) => setZoomCmd({ k: dir > 0 ? 1.3 : 0.77, seq: (zoomCmd?.seq ?? 0) + 1 })} />
-          {view3d && (
-            <button
-              type="button"
-              className="engine-toggle"
-              aria-pressed={engine === 'webgl'}
-              aria-label={`3D renderer: ${engine === 'webgl' ? 'WebGL' : 'classic canvas'}. Switch to the ${engine === 'webgl' ? 'classic' : 'WebGL'} renderer`}
-              title={engine === 'webgl'
-                ? '3D renderer: WebGL (three.js) — click for the classic canvas renderer'
-                : '3D renderer: classic canvas — click for WebGL (three.js)'}
-              onClick={switchEngine}
-            >
-              {engine === 'webgl' ? 'WebGL' : 'Classic'}
-            </button>
-          )}
           {/* only where it makes a difference: a small store stocks every shelf as it is */}
           {view3d && floorPins.length > HEAVY_PINS && (
             <button
               type="button"
-              className="engine-toggle stocking-toggle"
+              className="stocking-toggle"
               aria-pressed={stocking === 'all'}
               aria-label={`Shelf photos: ${stocking === 'all' ? 'on every shelf' : 'only around a searched item'} (experimental). Click for ${stocking === 'all' ? 'only those around a searched item' : 'every shelf'}`}
               title={stocking === 'all'
@@ -1378,7 +1353,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
             <div className="offline-banner">⚡ Offline — showing the saved map. Search and routes still work.</div>
           )}
 
-          {engineNotice && !preview && (
+          {glNotice && !preview && (
             // the pill above it, with a way to shut it: the stack on a phone
             // ignores taps, so the banner opts back in for its button's sake
             <div
@@ -1386,8 +1361,8 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
               role="status"
               style={{ pointerEvents: 'auto', width: 'max-content', maxWidth: 'calc(100% - 24px)', ...(offline ? { top: 'calc(var(--viewer-top, 66px) + 44px)' } : null) }}
             >
-              Switched to the classic 3D engine — WebGL ran slowly on this device. The WebGL button on the map switches it back.
-              <button className="route-badge-x" style={{ color: 'inherit', verticalAlign: 'middle' }} onClick={() => setEngineNotice(false)} aria-label="Dismiss">
+              This device can't draw the 3D map — showing the 2D plan instead.
+              <button className="route-badge-x" style={{ color: 'inherit', verticalAlign: 'middle' }} onClick={() => setGlNotice(false)} aria-label="Dismiss">
                 ✕
               </button>
             </div>

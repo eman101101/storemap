@@ -1,8 +1,8 @@
 /**
  * End-to-end journeys over the real Worker: the built SPA, a local D1 and a
  * local R2 behind the same wrangler.jsonc that is deployed. Covers the flows
- * this project checks by hand — shopper search → route → 2D/3D on both 3D
- * engines, the multi-stop trip, editor draw → autosave → history, the
+ * this project checks by hand — shopper search → route → 2D/3D, the
+ * multi-stop trip, editor draw → autosave → history, the
  * sign-in surface, and buying the Photo plan with Stripe standing in for itself.
  */
 import { test, expect } from '@playwright/test';
@@ -75,11 +75,12 @@ test('shopper: search → route badge → 2D → 3D', async ({ page }) => {
   // the visible badge no longer carries the distance — the route summary is
   // announced in the aria-live region (screen-reader text, line 330 of ViewerPage)
   await expect(page.locator('div[aria-live="polite"]')).toContainText('Route to Choc Bar');
-  // switch to 2D and back — the map renders both engines
+  // switch to 2D and back — the plan, then the 3D map's own canvas (the one
+  // the pointer lands on; the WebGL raster under it is aria-hidden)
   await page.getByRole('button', { name: '2D', exact: true }).click();
   await expect(page.locator('.viewer-map > svg')).toBeVisible();
   await page.getByRole('button', { name: '3D', exact: true }).click();
-  await expect(page.locator('.viewer-map canvas')).toBeVisible();
+  await expect(page.locator('.viewer-map canvas[aria-label="3D store map"]')).toBeVisible();
   // camera controls start hidden behind the struck-through camera toggle
   await expect(page.locator('.viewer-map .cam-toggle')).toBeVisible();
   await expect(page.locator('.viewer-map .pan-pad')).toHaveCount(0);
@@ -144,39 +145,28 @@ test("sign-in: signing out ends the session on the server, not just in this brow
   expect((await replay.json()).user).toBeNull();
 });
 
-test('3D map: WebGL draws it where the device can, and the switch hands back to the classic canvas', async ({ page }) => {
-  // this Chromium has WebGL2 through SwiftShader; a device without it keeps
-  // the classic engine on its own (see Map3D)
+test('3D map: WebGL draws it, a search still routes on it, and a device without WebGL gets the 2D plan', async ({ page }) => {
+  // this Chromium has WebGL2 through SwiftShader; a device without it is
+  // shown the 2D map instead, and told why (see Map3D and ViewerPage)
   const can = await page.evaluate(() => Boolean(document.createElement('canvas').getContext('webgl2')));
   await page.goto(at(`/s/${slug}`));
   const map = page.locator('.viewer-map canvas[aria-label="3D store map"]');
-  await expect(map).toBeVisible({ timeout: 10_000 });
-  await expect(map).toHaveAttribute('data-engine', can ? 'webgl' : 'classic');
-  const toggle = page.locator('.viewer-map .engine-toggle');
   if (!can) {
-    await expect(toggle).toHaveText('Classic');
-    await expect(page.locator('.viewer-map canvas.map3d-gl')).toHaveCount(0);
+    await expect(page.getByRole('status').filter({ hasText: "can't draw the 3D map" })).toBeVisible({ timeout: 10_000 });
+    await expect(map).toHaveCount(0);
     return;
   }
+  await expect(map).toBeVisible({ timeout: 10_000 });
   // the raster has a canvas of its own under the interactive one
   await expect(page.locator('.viewer-map canvas.map3d-gl')).toHaveCount(1);
-  await expect(toggle).toHaveText('WebGL');
-  // a search still routes on this engine: hit positions come from the overlay both share
+  await expect(map).toHaveAttribute('data-engine', 'webgl', { timeout: 10_000 });
+  // a search routes on it: hit positions come from the overlay above the raster
   const search = page.getByLabel('Search an item');
   await search.click();
   await search.fill('choc');
   await page.keyboard.press('Enter');
   await expect(page.locator('.route-badge')).toBeVisible();
   await expect(map).toHaveAttribute('data-engine', 'webgl');
-  // …and back: the choice is this device's, and it lasts
-  await toggle.click();
-  await expect(map).toHaveAttribute('data-engine', 'classic');
-  await expect(toggle).toHaveText('Classic');
-  await page.reload();
-  await expect(map).toHaveAttribute('data-engine', 'classic', { timeout: 10_000 });
-  await toggle.click();
-  await expect(map).toHaveAttribute('data-engine', 'webgl');
-  await expect(toggle).toHaveText('WebGL');
 });
 
 /* ---- the Photo plan, over the browser, with Stripe standing in for itself ---- */

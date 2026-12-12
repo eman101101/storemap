@@ -1,8 +1,9 @@
 /** What stands on a 3D map's shelves, and the cut-back on big floors — with
  *  the experimental switch that lifts it (stocking.ts). */
 import { describe, it, expect } from 'vitest';
-import { buildStocking, stockingIsHeavy, HEAVY_PINS, FOCUS_AREA_M, type Pin } from './stocking';
+import { buildStocking, sameStocking, stockingIsHeavy, HEAVY_PINS, FOCUS_AREA_M, type Pin } from './stocking';
 import type { MapElement } from '../types';
+import type { StockItem } from './faces';
 
 const shelf: MapElement = {
   id: 'sh1', floor_id: 'f1', type: 'shelf', shape: 'rect', geom: { x: 5, y: 6, w: 20, h: 1, rot: 0 }, label: 'Aisle 1', color: '', meta: '', z_index: 0,
@@ -97,5 +98,31 @@ describe('the experimental switch, on a big floor', () => {
     const items = buildStocking(all, [shelf], idle, stockingIsHeavy(all.length, true, true));
     expect(items).toHaveLength(1100);
     expect(items.every((s) => s.photo && s.zs?.length === 4)).toBe(true);
+  });
+});
+
+describe('whether two stockings are the same facing for facing', () => {
+  const facing = (over: Partial<StockItem> = {}): StockItem => ({
+    x: 12, y: 6.5, nx: 0, ny: 1, color: '#2f6f3e', zs: [0.3, 0.9], h: 0.24, w: 0.18, photo: '/media/cola.jpg', shelf: 'sh1', ...over,
+  });
+
+  it('they are, when every facing stands, is sized, is painted and is lit the same — new objects or not', () => {
+    expect(sameStocking([facing(), facing({ x: 13 })], [facing(), facing({ x: 13 })])).toBe(true);
+    expect(sameStocking([], [])).toBe(true);
+  });
+
+  it('they are not, when a facing is hovered or focused, has moved, changed its photo, or come and gone', () => {
+    const a = [facing()];
+    expect(sameStocking(a, [facing({ hovered: true })])).toBe(false);
+    expect(sameStocking(a, [facing({ focused: true })])).toBe(false);
+    expect(sameStocking([facing({ focused: true })], [facing({ focused: false })])).toBe(false);
+    expect(sameStocking(a, [facing({ x: 12.25 })])).toBe(false);
+    expect(sameStocking(a, [facing({ ny: -1 })])).toBe(false);
+    expect(sameStocking(a, [facing({ color: '#800000' })])).toBe(false);
+    expect(sameStocking(a, [facing({ w: 0.2 })])).toBe(false);
+    expect(sameStocking(a, [facing({ photo: undefined })])).toBe(false);
+    expect(sameStocking(a, [facing({ zs: [0.3, 0.6, 0.9] })])).toBe(false);
+    expect(sameStocking(a, [facing(), facing({ x: 13 })])).toBe(false);
+    expect(sameStocking([facing(), facing({ x: 13 })], [facing({ x: 13 }), facing()])).toBe(false); // the same facings, another order
   });
 });

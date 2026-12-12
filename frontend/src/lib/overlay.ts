@@ -1,11 +1,11 @@
 /**
- * The overlay pass both engines share, drawn in screen space over the raster:
- * markers, aisle discs, trip stops, labels and the selection outline.
+ * The overlay pass, drawn in screen space over the 3D map's raster (Map3D
+ * paints it on a transparent canvas above the WebGL one): markers, aisle
+ * discs, trip stops, labels and the selection outline.
  */
 import { type Camera3D, project } from './camera3d';
 import { elementHeight } from './sceneBuild';
-import { type Face, ROUTE } from './faces';
-import { type LayeredBSP } from './bsp';
+import { ROUTE } from './faces';
 import { elementFootprint } from './pickFixture';
 import { type LabelSpot, aisleNumber, drawLabel, floorLine, labelSpan, labelWidth, spotClears, spotOf } from './labels';
 import { type MapTheme, TYPE_COLOR } from './mapColors';
@@ -51,8 +51,7 @@ export interface SceneHits {
   aisles: AisleHit[];
 }
 
-/** What a frame draws besides the floor itself — the screen-space pass reads
- *  these, in either engine. */
+/** What a frame draws besides the floor itself — the screen-space pass reads these. */
 export interface SceneInput {
   route?: WorldPt[] | null;
   pins?: Pin3D[];
@@ -66,19 +65,6 @@ export interface SceneInput {
   selectedId?: string | null;
   /** Stroke a subtler preview outline around this element (hover picking). */
   hoverId?: string | null;
-}
-
-/** The classic renderer's frame: the shared input, plus its own raster. */
-export interface ClassicFrameInput extends SceneInput {
-  /** Exact depth ordering: one BSP per draw layer, built by the caller from the
-   *  scene + stocking faces. */
-  bsp: LayeredBSP[];
-  /** The route's faces — never in the BSP: shelves would occlude the very line
-   *  the shopper is following. Painted as a translucent overlay pass on top. */
-  overlayFaces?: Face[];
-  /** Loaded product photos by url — a face whose `photo` is here (and large
-   *  enough, and near-parallelogram on screen) paints the image over its fill. */
-  images?: Map<string, HTMLImageElement>;
 }
 
 /** Labels have a nominal size of 260 / depth px (clamped to at least 8.5).
@@ -106,10 +92,9 @@ const AISLE_LABEL_MIN_PX = 4.5;
  * clear one another), the searched item's name and the selection outline.
  * Returns the pin and aisle-symbol positions for hit-testing.
  *
- * Both 3D engines end here. The classic one paints it straight over its own
- * Canvas2D raster; the WebGL one (threeScene.ts) over a transparent canvas
- * above the WebGL canvas — so taps, hover cards and labels are the same in
- * either.
+ * It goes on a transparent canvas above the WebGL one (threeScene.ts): the
+ * raster may be rebuilt by the frame while this stays as legible as text can
+ * be, and taps, hover cards and labels are worked out in the same pass.
  */
 export function drawOverlay(
   ctx: CanvasRenderingContext2D,

@@ -25,6 +25,21 @@
   /* 2D wall fill/stroke (SVG reads these) */
   --el-wall-fill: #4b5147;
   --el-wall-stroke: #3b4038;
+  /* the planogram's shelf (SVG attributes read these): a tan fixture, as a
+     shelf is on the map — back panel, boards, frame, and the inks on them */
+  --pg-back: #f5f2ea;
+  --pg-back-top: #fcfaf5;
+  --pg-frame: #d9c795;
+  --pg-frame-top: #eadcb4;
+  --pg-edge: #c9b681;
+  --pg-board: #cdb67f;
+  --pg-board-top: #ebdfb6;
+  --pg-divider: #d3c296;
+  --pg-shade: #4a3a1c;
+  --pg-ink: #33402e;
+  --pg-ink-soft: #5a6b53;
+  --pg-tag: #fffdf6;
+  --pg-tag-line: #d9d2c0;
   --font: 'Allo', 'Inter Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --app-w: 100vw;
   --app-h: 100dvh;
@@ -60,6 +75,20 @@ html[data-mode='dark'] {
   /* walls read clearly against the dark floor */
   --el-wall-fill: #7f858c;
   --el-wall-stroke: #b1b6bc;
+  /* the planogram's shelf, dimmed the way the 3D map dims its fixtures */
+  --pg-back: #26282b;
+  --pg-back-top: #313437;
+  --pg-frame: #6b6046;
+  --pg-frame-top: #85785a;
+  --pg-edge: #85775a;
+  --pg-board: #8a7b56;
+  --pg-board-top: #a8986c;
+  --pg-divider: #4f4a3c;
+  --pg-shade: #000000;
+  --pg-ink: #e8eaed;
+  --pg-ink-soft: #b4bbc3;
+  --pg-tag: #2a2d31;
+  --pg-tag-line: #4a4e53;
 }
 
 * { box-sizing: border-box; }
@@ -804,16 +833,20 @@ html[data-mode='dark'] .tool-rail .tool-btn.danger:not(:disabled):hover { backgr
 /* G4: comfortable touch targets on coarse pointers */
 @media (pointer: coarse) {
   .view-toggle button, .edit-btn, .route-badge-x, .search-clear { min-width: 44px; min-height: 44px; }
+  .planogram-views .btn { min-width: 44px; min-height: 44px; }
   /* the search field's ✕ grows to 44px — the text stops short of it */
   .search-clear { right: 2px; }
   .search-float .input { padding-right: 52px; }
 }
 
 /* ---------- Route overlay (shared by 2D SVG and 3D canvas views) ---------- */
-.viewer-map > canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
-/* the 3D map's WebGL raster (Map3D with engine="webgl"): a see-through canvas
-   under the interactive one, which then carries only the labels and markers */
-.map3d-gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; pointer-events: none; }
+/* the 3D map is two canvases, one over the other: the WebGL raster (Map3D,
+   threeScene.ts) under a see-through one carrying labels, markers and the
+   pointer. Both fill their map box; the order of the two in the markup is
+   the order they stack in. */
+.viewer-map > canvas, .map-wrap > canvas, .hero-map > canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+/* the raster lets every pointer event through to the canvas above it */
+.map3d-gl { pointer-events: none; }
 
 .route-badge {
   position: absolute; top: calc(var(--viewer-top, 66px) + 2px); left: 12px; z-index: 7;
@@ -1032,9 +1065,9 @@ html[data-mode='dark'] .store-status.live { color: #6cc180; }
   width: 48px; height: 48px; box-shadow: var(--shadow);
   font-size: 22px; font-weight: 700;
 }
-/* which engine draws the 3D map — three.js on the GPU, or the classic canvas
-   painter (see Map3D). A small switch above the zoom buttons, 3D only. */
-.engine-toggle {
+/* the experimental switch above the zoom buttons, 3D only — a big store's
+   shelf photos on every shelf (ViewerPage, stocking.ts) */
+.stocking-toggle {
   position: absolute; right: 12px; bottom: 152px; z-index: 6;
   width: 48px; height: 24px; border: 1px solid var(--line); border-radius: 8px;
   background: var(--surface); color: var(--ink-soft); cursor: pointer; padding: 0;
@@ -1042,12 +1075,9 @@ html[data-mode='dark'] .store-status.live { color: #6cc180; }
   box-shadow: var(--shadow); touch-action: manipulation;
   transition: right 0.25s ease;
 }
-.engine-toggle:hover { background: var(--hover); color: var(--ink); }
-.engine-toggle[aria-pressed="true"] { border-color: var(--green); color: var(--green-dark); }
-.side-open .engine-toggle { right: 332px; }
-/* the experimental switch above the engine's — a big store's shelf photos on
-   every shelf (ViewerPage, stocking.ts). The same small switch, one step higher. */
-.stocking-toggle { bottom: 182px; }
+.stocking-toggle:hover { background: var(--hover); color: var(--ink); }
+.stocking-toggle[aria-pressed="true"] { border-color: var(--green); color: var(--green-dark); }
+.side-open .stocking-toggle { right: 332px; }
 .controls-card {
   position: absolute; top: 46px; right: 12px; z-index: 7;
   transition: right 0.25s ease;
@@ -1338,7 +1368,74 @@ html[data-mode='dark'] .gh-walker circle { stroke: #131518; }
   max-height: calc(var(--app-h) * 0.62);
   min-width: calc(var(--planogram-w) * 0.6);
   max-width: calc(var(--planogram-w) * 1.9);
+  border-radius: 12px;
+  border: 1px solid var(--pg-edge);
+  background: var(--pg-back);
 }
+
+/* a facing in the image view: the photo stands on its board with nothing
+   round it. Pointed at (only where it can be picked or dragged) its outline
+   shows; chosen, a green ring. A photo is held back until its size is read
+   and fades up in the place it keeps, so the letterboxed first guess is never
+   seen to jump. */
+.facing-frame { transition: stroke 0.12s ease; }
+.facing.is-interactive:hover .facing-frame { stroke: var(--green); stroke-opacity: 0.55; }
+/* a tile has no outline of its own to light: pointed at, the one it has firms up */
+.facing-tile.is-interactive:hover rect[fill-opacity] { stroke-opacity: 1; }
+.facing-photo image, .facing-photo .facing-foot { transition: opacity 0.18s ease; }
+.facing-photo:not(.is-ready) image,
+.facing-photo:not(.is-ready) .facing-foot { opacity: 0; }
+
+/* a planogram rising in: its backdrop, the dialog from just below, then its
+   facings onto their boards, left to right (--i is a facing's place in the
+   drawing). The facings' part lasts only while the svg carries
+   data-entering — a facing scrolled into view later simply appears. */
+@media (prefers-reduced-motion: no-preference) {
+  /* `backwards`: each holds its start until its turn, and lets go once done —
+     a finished animation left in effect keeps a transform on the dialog */
+  .modal-backdrop:has(.planogram-dialog) { animation: backdropIn 0.2s ease backwards; }
+  .modal.planogram-dialog { animation: planogramIn 0.32s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+  .planogram-svg[data-entering] .facing {
+    animation: facingIn 0.26s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+    animation-delay: calc(80ms + min(var(--i, 0) * 9ms, 170ms));
+  }
+}
+@keyframes backdropIn { from { opacity: 0; } }
+@keyframes planogramIn { from { opacity: 0; transform: translateY(12px) scale(0.98); } }
+@keyframes facingIn { from { opacity: 0; transform: translateY(6px); } }
+
+/* the planogram dialog: what the shelf is, and how it is drawn — one row, so
+   the drawing starts right under the title */
+.planogram-head {
+  display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap;
+  gap: 6px 16px; margin: -6px 0 12px;
+}
+.planogram-facts { flex: 1 1 240px; min-width: 0; margin: 0; padding-top: 5px; text-wrap: balance; }
+.planogram-views {
+  display: inline-flex; gap: 2px; padding: 3px; flex: none; margin-left: auto;
+  border-radius: 11px; background: var(--chip);
+}
+.planogram-views .btn {
+  padding: 4px 12px; border-color: transparent; background: transparent; border-radius: 8px;
+  color: var(--ink-soft); box-shadow: none;
+}
+.planogram-views .btn[aria-pressed='true'] {
+  background: var(--surface-solid); border-color: var(--line); color: var(--ink);
+  box-shadow: 0 1px 2px rgba(29, 42, 32, 0.1);
+}
+html[data-mode='dark'] .planogram-views .btn[aria-pressed='true'] { background: #3a3f45; border-color: #4a4f55; }
+
+/* the editor's planogram toolbar: rows, the shelf's length, the height of a row */
+.planogram-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin: 0 0 12px; font-size: 12.5px; }
+.planogram-stepper { display: inline-flex; align-items: center; gap: 4px; }
+.planogram-stepper-value { min-width: 16px; text-align: center; font-weight: 700; }
+.planogram-range { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-soft); }
+.planogram-range b { color: var(--ink); min-width: 44px; }
+.planogram-toolbar-hint { margin-left: auto; font-size: 12px; }
+
+/* what each bay of the drawing holds, under it */
+.planogram-bays { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.planogram-bays .badge { font-size: 12px; max-width: 100%; }
 /* …except the planogram of a shelf in a store with a loaded catalogue: one
    drawing for the whole shelf, as long as the shelf is. Fitted to its box it
    would shrink with every column (a facing a third the size it has on any
@@ -1501,7 +1598,10 @@ kbd {
   border: 1px solid var(--line); background: var(--surface-glass);
   box-shadow: var(--shadow);
   animation: fadeIn 0.2s ease;
+  /* a query container: the panel wraps by its own width (see below) */
+  container-type: inline-size;
 }
+
 /* the direction line above a planogram window: which item, and where on the
    shelf to look for it — tinted with the colour of the ring around the item */
 .planogram-direction {
@@ -1517,7 +1617,16 @@ kbd {
 .planogram-detail-info { flex: 1; min-width: 0; }
 .planogram-detail-info b { display: block; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .planogram-detail-info span { font-size: 12px; }
-
+/* The details row holds a thumbnail, the item, two actions and a close — more
+   than a narrow panel has room for beside each other, and the item's line was
+   squeezed to a character a line. It wraps by the panel's own width, not the
+   screen's: a dialog is as wide as its drawing, and a small shelf's is narrow
+   on a desktop too. The item keeps the first line; the actions share the next. */
+@container (max-width: 560px) {
+  .planogram-detail-head { flex-wrap: wrap; }
+  .planogram-detail-info { flex: 1 1 calc(100% - 96px); }
+  .planogram-detail-head .btn { flex: 1 1 auto; }
+}
 /* the shopper's search hit on the planogram — pulsing orange halo around the
    facing's image (the static border rect has no animation) */
 .facing-highlight { animation: facingHalo 1.6s ease-out infinite; }
@@ -1587,7 +1696,7 @@ kbd {
     position: absolute; right: 8px; bottom: calc(40px + env(safe-area-inset-bottom, 0px)); z-index: 6;
     display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
   }
-  .viewer-map .pan-pad, .viewer-map .cam-toggle, .viewer-map .zoom-column, .viewer-map .engine-toggle { position: static; }
+  .viewer-map .pan-pad, .viewer-map .cam-toggle, .viewer-map .zoom-column, .viewer-map .stocking-toggle { position: static; }
   .viewer-map .pan-pad { grid-template-columns: repeat(3, 44px); grid-auto-rows: 44px; box-shadow: var(--shadow); }
 
   /* the stack: whatever is showing, one above the other — clear of the control

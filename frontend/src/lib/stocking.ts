@@ -4,11 +4,11 @@
  * so the rule that cuts it back can be tested on its own.
  *
  * Big floors are cut back. Thousands of facings and their photos cost more
- * than a shopper's device can be relied on to spend — faces and BSP nodes for
- * the classic engine, a mesh and a texture per photo for WebGL — so past
- * HEAVY_PINS pinned items a floor stocks only the searched item's
- * neighbourhood, and nothing at all until something is searched. The floor
- * reads clean, and the "found it" moment keeps its glowing shelves.
+ * than a shopper's device can be relied on to spend — faces to build, photos
+ * to fetch and to scale — so past HEAVY_PINS pinned items a floor stocks only
+ * the searched item's neighbourhood, and nothing at all until something is
+ * searched. The floor reads clean, and the "found it" moment keeps its
+ * glowing shelves.
  *
  * `fullStocking` lifts that: the experimental switch on the 3D map that stocks
  * every shelf of every store, to see what the whole thing costs.
@@ -96,7 +96,38 @@ export function buildStocking(stockPins: Pin[], elements: MapElement[], focus: S
         h: pinSize?.h ?? size.h,
         w: pinSize ? pinSize.w : size.w * scaleW,
         photo: productPhoto(p.product) || undefined,
+        shelf: a.el.id,
       };
     })
     .filter((s): s is StockItem => s !== null);
+}
+
+/**
+ * Whether two stockings are the same facing for facing: where each stands, how
+ * it is sized and painted, and whether it is hovered or focused. The map keeps
+ * a shelf's faces while its facings are the same as last time, so this is what
+ * lets a hover cost the one shelf the cursor is on.
+ */
+export function sameStocking(a: StockItem[], b: StockItem[]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((it, i) => {
+    const o = b[i]!;
+    const zs = it.zs;
+    const ozs = o.zs;
+    return (
+      it === o ||
+      (it.x === o.x &&
+        it.y === o.y &&
+        it.nx === o.nx &&
+        it.ny === o.ny &&
+        it.color === o.color &&
+        it.photo === o.photo &&
+        it.h === o.h &&
+        it.w === o.w &&
+        !!it.focused === !!o.focused &&
+        !!it.hovered === !!o.hovered &&
+        zs?.length === ozs?.length &&
+        (zs === undefined || zs.every((z, j) => z === ozs![j])))
+    );
+  });
 }

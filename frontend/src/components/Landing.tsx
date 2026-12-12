@@ -52,6 +52,8 @@ interface Demo {
  *  settles into a closer-than-fit framing. */
 function HeroMap({ data, kind }: { data: PublicStorePayload; kind: string }) {
   const [cam, setCam] = useState<Camera3D | null>(null);
+  // WebGL could not be had on this device: the hero keeps its backdrop and drops the map
+  const [glFailed, setGlFailed] = useState(false);
   const userDrove = useRef(false);
   // the hero's box is wide on a desktop and tall on a phone — the camera is
   // fitted to its shape, or a portrait phone crops the store at both edges
@@ -164,7 +166,7 @@ function HeroMap({ data, kind }: { data: PublicStorePayload; kind: string }) {
       <div className="hero-map" ref={boxRef}>
         {/* live and interactive: drag orbits, ctrl/⌘+wheel zooms, vertical
             swipes still scroll the page (touch-action: pan-y) */}
-        {cam && (
+        {cam && !glFailed && (
           <Map3D
             floor={floor}
             elements={floorEls}
@@ -177,6 +179,7 @@ function HeroMap({ data, kind }: { data: PublicStorePayload; kind: string }) {
             theme={sceneTheme}
             wheelZoom="ctrl"
             touchAction="pan-y"
+            onUnavailable={() => setGlFailed(true)}
           />
         )}
       </div>

@@ -106,6 +106,9 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
   // 3D edit view: same elements/selection/undo pipeline, different viewport.
   // The editor always opens in 2D — that's where objects are placed.
   const [view3d, setView3d] = useState(false);
+  // WebGL could not be had on this device (none is given, or the GPU took its
+  // context back): the 3D view gives way to the 2D editor, and says why
+  const [glFailed, setGlFailed] = useState(false);
   // 3D transform mode: rotate/resize the selected fixture from the card
   // (dragging in 3D keeps its move behaviour)
   const [transform3d, setTransform3d] = useState(false);
@@ -840,6 +843,10 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
               onCamera={setCam3d}
               edit={!preview}
               grid={0.25}
+              onUnavailable={() => {
+                switchView3d(false);
+                setGlFailed(true);
+              }}
               selectedId={selectedId}
               onSelectElement={(id) => {
                 setSelectedId(id);
@@ -1050,10 +1057,21 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
             <button className={!view3d ? 'active' : ''} aria-pressed={!view3d} onClick={() => switchView3d(false)} title="2D editor">
               2D
             </button>
-            <button className={view3d ? 'active' : ''} aria-pressed={view3d} onClick={() => switchView3d(true)} title="3D editor — click to select, drag to move">
+            <button
+              className={view3d ? 'active' : ''}
+              aria-pressed={view3d}
+              disabled={glFailed}
+              onClick={() => switchView3d(true)}
+              title={glFailed ? "3D editor — this device can't draw it" : '3D editor — click to select, drag to move'}
+            >
               3D
             </button>
           </div>
+          {glFailed && (
+            <div className="tool-hint" role="status" style={{ left: 112, top: 14 }}>
+              This device can't draw the 3D view — the map is edited in 2D.
+            </div>
+          )}
           {/* Add-item-group tool: group-fill vs single-item toggle */}
           {tool === 'product' && !placing && !view3d && (
             <div className="view-toggle" style={{ position: 'absolute', top: 10, left: 180, zIndex: 5, boxShadow: 'var(--shadow)' }} role="group" aria-label="Add item mode">

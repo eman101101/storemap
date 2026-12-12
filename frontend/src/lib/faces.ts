@@ -1,7 +1,7 @@
 /**
  * Faces — the flat quads a floor is built from (shelves, walls, the route
- * ribbon, stocked items) — and their shading. Both engines draw these: the
- * classic renderer projects them, the WebGL one (threeScene.ts) merges them.
+ * ribbon, stocked items) — and their shading. threeScene.ts draws them,
+ * already coloured, as merged meshes on WebGL.
  */
 import { type V3 } from './camera3d';
 import { MODERN_THEME, type MapTheme, scaleColor } from './mapColors';
@@ -13,36 +13,13 @@ export interface Face {
   fill?: string; // pre-shaded css color
   stroke?: string;
   lw?: number; // screen px
+  /** Below 1 the face is see-through: a flat marking on the floor. */
   alpha?: number;
-  layer?: number; // 0 floor · 0.25 grid · 0.5 decals · 1 route · 2 solid · 3 overlay
   line?: boolean; // draw as polyline instead of polygon
-  /** A product photo painted over the fill (a facing on a shelf edge): drawn
-   *  affine into the projected quad when it is near-parallelogram and large
-   *  enough on screen — the image itself comes from SceneInput.images. */
+  /** A product photo painted over the fill (a facing on a shelf edge). The
+   *  photo is read from a page of them the facings share (threeScene.ts);
+   *  until it has arrived the facing shows its fill. */
   photo?: string;
-}
-
-/**
- * The affine transform (for ctx.transform) that maps the unit square onto the
- * projected quad's first three corners — p0 → (0,0), p1 → (1,0), p3 → (0,1).
- * Exact for a parallelogram; a perspective quad takes it as an approximation.
- */
-export function affineFor(p0: { x: number; y: number }, p1: { x: number; y: number }, p3: { x: number; y: number }): [number, number, number, number, number, number] {
-  return [p1.x - p0.x, p1.y - p0.y, p3.x - p0.x, p3.y - p0.y, p0.x, p0.y];
-}
-
-/**
- * How far a screen quad is from a parallelogram, as a fraction of its mean
- * edge length (0 = exact; a facing seen dead-on sits near 0, one seen at a
- * grazing angle grows). Past it the photo would sit visibly wrong on the
- * quad, so the coloured fill stands in.
- */
-export function quadSkew(quad: { x: number; y: number }[]): number {
-  if (quad.length !== 4) return Infinity;
-  const [p0, p1, p2, p3] = quad;
-  const drift = Math.hypot(p0.x + p2.x - p1.x - p3.x, p0.y + p2.y - p1.y - p3.y) / 2;
-  const edge = (Math.hypot(p1.x - p0.x, p1.y - p0.y) + Math.hypot(p3.x - p0.x, p3.y - p0.y)) / 2 || 1;
-  return drift / edge;
 }
 
 function lit(normal: V3, base: string, theme: MapTheme = MODERN_THEME, extra = 1): string {
@@ -63,14 +40,11 @@ export function boxFaces(
   theme: MapTheme = MODERN_THEME
 ): Face[] {
   if (base.length < 3 || height <= 0) return [];
-  // The walls stop 1 mm BELOW the cap, and the cap keeps the FULL footprint.
-  // A cap that merely touches the walls' top edges has no strictly separating
-  // plane — the BSP can then order a wall after the cap and paint over it
-  // (caps vanishing / floating below the front face). With the walls a hair
-  // shorter, cap-vs-walls is strictly separable in z, so any splitter orders
-  // them exactly from any camera — and unlike an inset cap (which shows a
-  // dark seam through the gap at close zoom), the full-size cap just
-  // overhangs the walls by an invisible millimetre.
+  // The walls stop 1 mm BELOW the cap, and the cap keeps the FULL footprint:
+  // a cap that merely touched the walls' top edges would share a plane with
+  // them, and the depth buffer would let the two flicker for it. A
+  // millimetre apart they never do — and the full-size cap just overhangs the
+  // walls by that invisible millimetre (an inset cap would show a seam).
   const WALL_SHORT_M = 0.001;
   const t = base.map((p) => ({ x: p.x, y: p.y, z: height }));
   const wt = base.map((p) => ({ x: p.x, y: p.y, z: height - WALL_SHORT_M }));
@@ -79,7 +53,7 @@ export function boxFaces(
   // top face (normal up) — deliberately much brighter than any side (≈1.18×):
   // at overview zoom the top is only a few pixels tall, so it needs strong
   // value separation from the front face to read as a surface. No outline —
-  // tiled caps would show the stroke as grid lines across the top.
+  // it would read as a grid line across the top.
   faces.push({
     pts: t,
     fill: lit({ x: 0, y: 0, z: 1 }, color, theme, 1.18),
@@ -93,9 +67,9 @@ export function boxFaces(
   return faces;
 }
 
-/** Painted strips stand this far off the side plane (m) so the BSP strictly
- *  orders them after the face they sit on — same trick as the stocking
- *  facings' 0.045 m stand-off and the 1 mm wall-shortening under the cap. */
+/** Painted strips stand this far off the side plane (m), so they never share
+ *  a depth with the face they sit on and flicker against it — the same trick
+ *  as the stocking facings' 0.045 m stand-off. */
 
 const STRIP_OFF_M = 0.003;
 
@@ -179,7 +153,6 @@ export function routeFaces(route: WorldPt[]): Face[] {
         { x: a.x - nx, y: a.y - ny, z },
       ],
       fill: ROUTE.ribbon,
-      layer: 1,
     });
   }
   // square patches at interior vertices so corners join without notches
@@ -193,77 +166,9 @@ export function routeFaces(route: WorldPt[]): Face[] {
         { x: v.x - hw, y: v.y + hw, z },
       ],
       fill: ROUTE.ribbon,
-      layer: 1,
     });
   }
   return faces;
-}
-
-/** Long faces break centroid-depth sorting — tile any quad whose edges exceed this. */
-
-export const MAX_TILE_M = 4;
-
-const MAX_TILES_PER_FACE = 128;
-
-export const lerp3 = (p: V3, q: V3, t: number): V3 => ({
-  x: p.x + (q.x - p.x) * t,
-  y: p.y + (q.y - p.y) * t,
-  z: p.z + (q.z - p.z) * t,
-});
-
-/**
- * Split quads into ≤ MAX_TILE_M tiles (bilinear grid over the 4 corners).
- *
- * The painter's algorithm sorts faces by their centroid depth. A 54 m wall's
- * centroid sits at the store's middle, so a short shelf whose centroid happens
- * to be nearer than the wall's could paint over the wall section that is
- * actually in front of it. Tiling makes every centroid describe local depth,
- * which keeps occlusion correct between adjacent fixtures and walls.
- */
-export function subdivideFaces(faces: Face[]): Face[] {
-  const out: Face[] = [];
-  for (const f of faces) {
-    if (f.line || f.pts.length !== 4) {
-      out.push(f);
-      continue;
-    }
-    const [p0, p1, p2, p3] = f.pts;
-    const uLen = Math.max(
-      Math.hypot(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z),
-      Math.hypot(p2.x - p3.x, p2.y - p3.y, p2.z - p3.z)
-    );
-    const vLen = Math.max(
-      Math.hypot(p3.x - p0.x, p3.y - p0.y, p3.z - p0.z),
-      Math.hypot(p2.x - p1.x, p2.y - p1.y, p2.z - p1.z)
-    );
-    const nu = Math.min(16, Math.max(1, Math.ceil(uLen / MAX_TILE_M)));
-    // horizontal solid faces (shelf tops) split finely along their depth: the
-    // over-the-wall sliver must not flip visibility per whole tile (dashes)
-    let vTile = MAX_TILE_M;
-    if (f.layer === undefined || f.layer >= 2) {
-      const e1 = { x: p1.x - p0.x, y: p1.y - p0.y, z: p1.z - p0.z };
-      const e2 = { x: p2.x - p1.x, y: p2.y - p1.y, z: p2.z - p1.z };
-      const nz = e1.x * e2.y - e1.y * e2.x;
-      const nLen = Math.hypot(e1.x * e2.x + e1.y * e2.y + e1.z * e2.z, nz) || 1;
-      if (Math.abs(nz) / nLen > 0.9) vTile = 0.6;
-    }
-    const nv = Math.min(16, Math.max(1, Math.ceil(vLen / vTile)));
-    if (nu * nv === 1 || nu * nv > MAX_TILES_PER_FACE) {
-      out.push(f);
-      continue;
-    }
-    for (let i = 0; i < nu; i++) {
-      for (let j = 0; j < nv; j++) {
-        const u0 = i / nu;
-        const u1 = (i + 1) / nu;
-        const v0 = j / nv;
-        const v1 = (j + 1) / nv;
-        const bil = (u: number, v: number) => lerp3(lerp3(p0, p1, u), lerp3(p3, p2, u), v);
-        out.push({ ...f, pts: [bil(u0, v0), bil(u1, v0), bil(u1, v1), bil(u0, v1)] });
-      }
-    }
-  }
-  return out;
 }
 
 /** Decorative product facing standing on a shelf's wall face. */
@@ -284,11 +189,13 @@ export interface StockItem {
   w?: number;
   /** the product's photo (crop-first) — painted on the facing quads */
   photo?: string;
+  /** the shelf the facing stands against: what the map keeps a shelf's faces together by */
+  shelf?: string;
 }
 
 /** Vertical product blocks along the shelf faces — makes fixtures look stocked.
- *  No camera culling: the scene BSP orders every block exactly, so back-facing
- *  blocks end up covered by the shelf's own front faces. */
+ *  They stand 4.5 cm proud of the shelf they lean on, and the depth buffer
+ *  hides the ones behind it; no face is culled for which way it is wound. */
 export function stockFaces(items: StockItem[]): Face[] {
   const faces: Face[] = [];
   const off = 0.045; // stand slightly proud of the wall

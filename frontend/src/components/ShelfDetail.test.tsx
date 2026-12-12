@@ -273,8 +273,10 @@ describe('ShelfDetail', () => {
      row must make the drawing LONGER, not squeeze its facings together. */
   const viewBoxOf = (container: HTMLElement) =>
     container.querySelector('svg.planogram-svg')!.getAttribute('viewBox')!.split(' ').map(Number);
+  /** Every facing's rectangle in drawing units — its outline, which both
+   *  views draw (a photo's own frame, a tile's slot). */
   const facingRects = (container: HTMLElement) =>
-    [...container.querySelectorAll('rect[fill-opacity="0.16"]')].map((r) => ({
+    [...container.querySelectorAll('rect.facing-frame')].map((r) => ({
       x: Number(r.getAttribute('x')), w: Number(r.getAttribute('width')),
     }));
   const stocked = (n: number) => {
@@ -302,12 +304,12 @@ describe('ShelfDetail', () => {
     const row = facingRects(container).filter((r) => r.x >= 0);
     // group by row (same y) and check each row left-to-right
     const byY = new Map<number, number[]>();
-    for (const r of [...container.querySelectorAll('rect[fill-opacity="0.16"]')]) {
+    for (const r of [...container.querySelectorAll('rect.facing-frame')]) {
       const y = Number(r.getAttribute('y'));
       byY.set(y, [...(byY.get(y) ?? []), Number(r.getAttribute('x')) + Number(r.getAttribute('width'))]);
     }
     for (const ends of byY.values()) {
-      const starts = [...container.querySelectorAll('rect[fill-opacity="0.16"]')]
+      const starts = [...container.querySelectorAll('rect.facing-frame')]
         .filter((r) => byY.has(Number(r.getAttribute('y'))))
         .map((r) => Number(r.getAttribute('x')));
       ends.forEach((end, i) => {
@@ -353,15 +355,23 @@ describe('ShelfDetail', () => {
           { location: far, product: product('p2', 'Far Item') },
         ]}
         onClose={() => {}}
+        editing
       />
     );
     expect(container.textContent).toContain('1 pinned product just outside this shelf');
     expect(container.textContent).not.toContain('2 pinned products');
     unmount();
     const { container: alone } = render(
-      <ShelfDetail shelf={shelf} pins={[{ location: far, product: product('p2', 'Far Item') }]} onClose={() => {}} />
+      <ShelfDetail shelf={shelf} pins={[{ location: far, product: product('p2', 'Far Item') }]} onClose={() => {}} editing />
     );
     expect(alone.textContent).not.toContain('just outside');
+    // …and it is the editor's alone: a shopper, who can drag nothing, is not
+    // told about pins that are not on the shelf
+    cleanup();
+    const { container: shopped } = render(
+      <ShelfDetail shelf={shelf} pins={[{ location: near, product: product('p1', 'Near Item') }]} onClose={() => {}} />
+    );
+    expect(shopped.textContent).not.toContain('just outside');
   });
 
   it('editor: the Row height slider persists via onRowHeightChange', () => {
@@ -465,6 +475,116 @@ describe('ShelfDetail', () => {
 });
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe('ShelfDetail: what the planogram looks like, and how it arrives', () => {
+  const classOf = (el: Element) => el.getAttribute('class') ?? '';
+  const entering = (container: HTMLElement) => container.querySelector('svg.planogram-svg')!.getAttribute('data-entering');
+
+  it('puts what the shelf is and the choice of view on one row', () => {
+    const shelf = parseElement(row);
+    const { container } = render(<ShelfDetail shelf={shelf} pins={[]} onClose={() => {}} />);
+    const head = container.querySelector('.planogram-head')!;
+    expect(head).toHaveTextContent('2 bays × 2 rows');
+    expect(head.querySelector('.planogram-views [aria-pressed="true"]')).toHaveTextContent('Image');
+    expect(head.querySelector('.planogram-views [aria-pressed="false"]')).toHaveTextContent('Diagram');
+  });
+
+  it('a photo is the facing: it stands in its own frame, with no tinted box and no outline of its own', () => {
+    const imageShelf = parseElement({ ...row, meta: JSON.stringify({ bays: 2, levels: 2, planogramView: 'images' }) });
+    const withPhoto = { ...product('p1', 'Oat Milk'), image_url: 'data:image/png;base64,abc', category_color: '#c2453a' };
+    const { container } = render(
+      <ShelfDetail shelf={imageShelf} pins={[{ location: pin('l1', 'p1', 1, 0.5), product: withPhoto }]} onClose={() => {}} />
+    );
+    const facing = container.querySelector('g.facing.facing-photo')!;
+    // nothing is drawn round the photo until it is pointed at or chosen
+    expect(facing.querySelector('rect.facing-frame')!.getAttribute('stroke')).toBe('transparent');
+    expect(facing.querySelector('rect[fill-opacity]')).toBeNull();
+    expect(facing.querySelector('rect[stroke="#c2453a"]')).toBeNull();
+    // a photo facing can be picked, and says so the way a tile does
+    expect(classOf(facing)).toContain('is-interactive');
+  });
+
+  it('the diagram tile keeps its category: a tinted box in its colour', () => {
+    const shelf = parseElement(row);
+    const tea = { ...product('p1', 'Chai Tea'), category_color: '#3b6fd4' };
+    const { container } = render(
+      <ShelfDetail shelf={shelf} pins={[{ location: pin('l1', 'p1', 1, 0.5), product: tea }]} onClose={() => {}} />
+    );
+    const box = container.querySelector('g.facing.facing-tile rect[fill-opacity="0.16"]')!;
+    expect(box.getAttribute('fill')).toBe('#3b6fd4');
+    expect(box.getAttribute('stroke')).toBe('#3b6fd4');
+  });
+
+  it('a photo is held back until its size is read, then shown in the place it keeps', async () => {
+    vi.stubGlobal('Image', LoadedImage); // 400×200, a moment after its url is set
+    const shelf = parseElement(row);
+    const withPhoto = { ...product('p1', 'Oat Milk'), image_url: '/media/held-back.jpg' };
+    const { container } = render(
+      <ShelfDetail shelf={shelf} pins={[{ location: pin('l1', 'p1', 1, 0.5), product: withPhoto }]} onClose={() => {}} />
+    );
+    // the size is not read yet: the photo is not shown in its letterboxed first guess
+    expect(classOf(container.querySelector('g.facing-photo')!)).not.toContain('is-ready');
+    await waitFor(() => expect(container.querySelector('image')?.getAttribute('preserveAspectRatio')).toBe('none'));
+    expect(classOf(container.querySelector('g.facing-photo')!)).toContain('is-ready');
+  });
+
+  it('rises in the once: the drawing is entering while its facings first appear, and stops — and another shelf rises in again', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const shelf = parseElement(row);
+      const pins = [{ location: pin('l1', 'p1', 1, 0.5), product: product('p1', 'Choc Bar') }];
+      const { container } = render(<ShelfDetail shelf={shelf} pins={pins} onClose={() => {}} />);
+      expect(entering(container)).toBe('true');
+      // every facing carries its place in the drawing — what staggers its rise
+      expect([...container.querySelectorAll<SVGGElement>('g.facing')].map((g) => g.style.getPropertyValue('--i'))).toEqual(['0']);
+      act(() => { vi.advanceTimersByTime(559); });
+      expect(entering(container)).toBe('true');
+      act(() => { vi.advanceTimersByTime(1); }); // ENTER_MS
+      expect(entering(container)).toBeNull();
+      cleanup();
+      const other = parseElement({ ...row, id: 'shelf-2', label: 'Aisle 2' });
+      const again = render(<ShelfDetail shelf={other} pins={pins} onClose={() => {}} />).container;
+      expect(entering(again)).toBe('true');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a long shelf keeps rising in until its first stretch is drawn — and a facing scrolled to later is not greeted again', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const rect = vi.spyOn(SVGSVGElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 10000 } as DOMRect);
+    const was = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { get: () => 1000, configurable: true });
+    try {
+      const shelf = parseElement({ ...row, meta: JSON.stringify({ bays: 2, levels: 3 }) });
+      const facing = (id: string, u: number): ShelfWindowSlot => ({
+        location: { ...pin(id, id, 2.5, 0.5), meta: JSON.stringify({ shelfId: 'shelf-1', shelf_level: 1, w: 1, groupOnly: 1, u }) },
+        product: product(id, `${id} Flakes`),
+      });
+      const strip: ShelfStrip = {
+        shelfId: 'shelf-1', levels: [{ level: 1, count: 230 }], loaded: [[0, 1]],
+        slots: new Map([facing('a', 0.05), facing('b', 0.6)].map((s) => [s.location.id, s])),
+      };
+      const { container } = render(<ShelfDetail shelf={shelf} pins={[]} onClose={() => {}} shelfStrip={strip} />);
+      // the first stretch is on screen: the entrance is under way
+      expect(container.textContent).toContain('a Flakes');
+      expect(entering(container)).toBe('true');
+      act(() => { vi.advanceTimersByTime(560); });
+      expect(entering(container)).toBeNull();
+      // scrolled along to the rest: it is drawn, under a drawing that is no longer entering
+      const scroll = container.querySelector('.planogram-scroll')!;
+      scroll.scrollLeft = 10000 * 0.55;
+      fireEvent.scroll(scroll);
+      await act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+      expect(container.textContent).toContain('b Flakes');
+      expect(entering(container)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      rect.mockRestore();
+      if (was) Object.defineProperty(HTMLElement.prototype, 'clientWidth', was);
+    }
+  });
+});
 
 describe('ShelfDetail: a shelf of a store with a loaded catalogue — one long planogram and a scroll bar', () => {
   // three boards; the server sends the shelf a stretch at a time

@@ -52,21 +52,18 @@ then open http://localhost:8787.
   in front of the shelf, never on it) straight away, and the aisle names stand
   upright between the shelves in 3D. Toggling 2D↔3D keeps your 3D angle.
 - **Route overlay everywhere** — the orange route + distance/walk-time badge
-  stays on screen in both 3D and the classic 2D SVG view.
-- **Two 3D engines, one picture** — the shopper's 3D map is drawn either with
-  **WebGL** (three.js on the GPU) or with the **classic Canvas-2D painter**
-  (near-plane polygon clipping, so geometry straddling the camera renders
-  instead of vanishing, and depth ordered exactly by a BSP tree). Labels,
-  markers and taps behave the same in both, and a device without WebGL2 falls
-  back to classic on its own. WebGL is the default where available, and
-  three.js is loaded on demand — only when a 3D map opens with WebGL chosen —
-  so visitors who never open a 3D map never download it. Shelves look
-  stocked: every pinned product draws a colored facing block on its shelf
-  face.
-- **Pick your renderer** — a toggle above the zoom buttons (or Settings →
-  **3D renderer**) switches between WebGL and classic; the choice is kept per
-  device. If WebGL draws too slowly on a device, the map switches itself to
-  classic once and says so.
+  stays on screen in both 3D and the 2D SVG view.
+- **One 3D map, drawn on the GPU** — the shopper's 3D map, the editor's and
+  the homepage hero are all drawn with **WebGL** (three.js on the GPU):
+  flat-shaded faces, with the depth buffer settling what lies in front of
+  what. Labels, markers and taps are a screen-space overlay on a transparent
+  canvas above the raster. three.js is loaded on demand — only when a 3D map
+  opens — so visitors who never open one never download it. A device without
+  WebGL2 (or whose GPU takes its context back) is shown the 2D plan instead,
+  and told why. Only what changed is rebuilt: a dragged shelf costs that
+  shelf, a hover the one shelf it lifts a facing on, and the product photos
+  share a few texture pages instead of a texture each. Shelves look stocked:
+  every pinned product draws a colored facing block on its shelf face.
 - **Shelf photos** — on a 3D map, each pinned product's photo stands on its
   shelf where the product is. A store with more than 500 pinned products shows
   them only around a searched item, to stay fast; there, a **Photos** switch
@@ -130,6 +127,12 @@ then open http://localhost:8787.
   exactly where its map pin places it. On a store with a loaded catalogue the shelf is
   one long planogram you scroll along: it is fetched section by section as it comes
   into view, and only the photos in view are loaded.
+- **Planograms that follow the theme** — a shelf is drawn as the fixture it is on the
+  map (tan boards, a back panel lit from above), in light and dark mode alike. In the
+  image view the photo is the facing: it stands on its board in its own proportions,
+  with no frame of its own until you point at it or pick it. A planogram rises in
+  when it opens — the facings onto their boards, left to right, a photo fading up as
+  it arrives — the once only; nothing moves under “reduce motion”.
 - Publish toggle, public link, printable QR code
 - Store profile: hours, address, phone, website, logo
 
@@ -195,13 +198,13 @@ bindings — so they need the SPA built first
 ```bash
 cd frontend
 npm run lint           # ESLint (flat config); react-hooks/exhaustive-deps is an error
-npm test               # 740 tests in 57 files: coordinate transforms, hit-testing, resize/translate,
+npm test               # 676 tests in 50 files: coordinate transforms, hit-testing, resize/translate,
                        # shelf planogram computation, element parse/serialise,
                        # ShelfDetail component (bays, levels, facings, interactions),
                        # wayfinding (nav grid, A* around shelves, unreachable goals,
                        # routes ending in the aisle at the full clearance, trips),
                        # 3D projection, box/route mesh building, the shared overlay,
-                       # the WebGL camera, the BSP's idle build and the frame guard,
+                       # the WebGL camera, its buffers and its pages of photos,
                        # what stands on a 3D map's shelves and the shelf photos,
                        # the Photos switch,
                        # the paged viewer, the CSV import, the error reporter,
@@ -224,7 +227,7 @@ drawing, selection and tapping rely on.
 cd e2e && npm ci && npx playwright install chromium && npm test
 # 10 journeys: shopper search→route→2D/3D, multi-stop trips, OG meta,
 # Hanko-only sign-in, signing out ends the session on the server, the 3D
-# engine switch, buying the Photo plan against a Stripe stand-in, the plan
+# map on WebGL, buying the Photo plan against a Stripe stand-in, the plan
 # without Stripe, editor draw→autosave→history snapshots, and an upload
 # (a logo traced to SVG and a photo as AVIF, served back)
 ```
@@ -290,7 +293,7 @@ worker/            the only engine — a Cloudflare Worker (Hono + D1 + R2)
 frontend/           React + TypeScript + Vite SPA
   src/App.tsx       routes, each page lazy-loaded behind an ErrorBoundary
   src/contexts.ts   the shared React contexts  ·  src/types.ts  rows, elements, meta
-  src/components/   MapCanvas (SVG engine), Map3D (both 3D engines),
+  src/components/   MapCanvas (the 2D SVG map), Map3D (the 3D map),
                     EditorPage (the editor's route: layout, tools, wiring),
                     ViewerPage, Dashboard…
   src/components/editor/
@@ -298,14 +301,13 @@ frontend/           React + TypeScript + Vite SPA
                     products, store) and its hooks (pins, autosave, side panel,
                     product placement, planogram edits, tour steps)
   src/lib/          geometry (2D transforms) · navgrid (A* wayfinding)
-                    render3d — the classic 3D engine, one module per concern
-                    (camera3d, sceneBuild, bsp, classicRenderer, overlay, labels,
-                    faces, pickFixture) behind a short barrel
-                    threeScene (three.js, on demand)
+                    render3d — the 3D map, one module per concern (camera3d,
+                    sceneBuild, faces, pickFixture, overlay, labels) behind a
+                    short barrel
+                    threeScene (the WebGL raster: three.js, loaded on demand)
                     stocking (what stands on a 3D map's shelves) ·
                     photoStore (their photos, loaded once)
-                    prefs (the per-device 2D/3D, renderer and shelf-photos choices)
-                    frameGuard (switches a slow device to classic) ·
+                    prefs (the per-device 2D/3D and shelf-photos choices) ·
                     reporter (error reports)
 e2e/                Playwright journeys against the real Worker
 ```

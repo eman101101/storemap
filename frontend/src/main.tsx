@@ -13,9 +13,11 @@ import { installGlobalReporter } from './lib/reporter';
 // Errors nobody catches are reported to the tracker when a DSN is configured
 // (lib/reporter.ts); before anything runs, so a fault at start-up is heard of.
 installGlobalReporter();
-// a preference earlier builds saved; nothing reads it now, so it is not left behind
+// preferences earlier builds saved; nothing reads them now, so they are not left behind
 try {
   localStorage.removeItem('storemap.rotate');
+  localStorage.removeItem('storemap.engine');
+  localStorage.removeItem('storemap.engine.guard');
 } catch { /* private mode */ }
 
 // PWA: offline shell + cached map payloads

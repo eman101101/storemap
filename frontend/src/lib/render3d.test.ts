@@ -1,19 +1,18 @@
-/** Tests for the lightweight 3D renderer — projection, mesh building, colors. */
 import { describe, it, expect } from 'vitest';
 import type { Floor, MapElement } from '../types';
-import { shelfAnchor } from './geometry';
-import { shelfLocalToWorld } from './shelfLayout';
 // the renderer's parts are tested directly — the barrel (./render3d) is the
 // surface the components see, not the whole of it
+/** Tests for the 3D renderer's parts — projection, the faces a floor is built
+ *  from, picking and the overlay. The raster itself (threeScene.ts) has its
+ *  own tests and the browser journeys in e2e/. */
 import {
-  type Camera3D, project, fitCamera, toCamera, clipPolygonNear, NEAR,
+  type Camera3D, project, fitCamera,
   screenToWorldFloor, DIST_MIN, DIST_MAX, distMaxFor,
 } from './camera3d';
-import { buildSceneFaces, elementHeight } from './sceneBuild';
+import { groundFaces, fixtureParts, elementHeight } from './sceneBuild';
 import {
-  type Face, type StockItem, boxFaces, shelfFaces, routeFaces, stockFaces, subdivideFaces, affineFor, quadSkew, ROUTE,
+  type Face, boxFaces, shelfFaces, routeFaces, stockFaces, ROUTE,
 } from './faces';
-import { buildSceneBSP, traverseFaceBSP } from './bsp';
 import { pickFixture } from './pickFixture';
 import { drawOverlay } from './overlay';
 import { type LabelSpot, floorLine, labelSpan, aisleNumber, spotOf, spotClears } from './labels';
@@ -120,7 +119,6 @@ describe('route ribbon', () => {
     expect(faces).toHaveLength(1);
     const f = faces[0];
     expect(f.pts.every((p) => p.z === ROUTE.z)).toBe(true);
-    expect(f.layer).toBe(1);
     // perpendicular offset = width/2 on both sides
     const ys = f.pts.map((p) => p.y);
     expect(Math.min(...ys)).toBeCloseTo(2 - ROUTE.width / 2, 5);
@@ -128,175 +126,86 @@ describe('route ribbon', () => {
   });
 });
 
+/** Every face of a floor: the ground's, then each element's. */
+const sceneFaces = (of: Floor, els: MapElement[], theme = MODERN_THEME): Face[] => [
+  ...groundFaces(of, theme),
+  ...els.flatMap((e) => fixtureParts(e, theme).flatMap(([, faces]) => faces)),
+];
+
+describe('the ground', () => {
+  it('is the floor slab and a 1 m grid — one face and one line to the metre, never tiled', () => {
+    const faces = groundFaces(floor);
+    expect(faces.filter((f) => f.line)).toHaveLength(32); // 19 vertical + 13 horizontal
+    const slab = faces.find((f) => !f.line)!;
+    expect(slab.pts.length).toBe(4);
+    expect(slab.pts.every((p) => p.z === 0)).toBe(true);
+    expect(Math.max(...slab.pts.map((p) => p.x))).toBe(20);
+    expect(Math.max(...slab.pts.map((p) => p.y))).toBe(14);
+  });
+});
+
 describe('scene construction', () => {
-  it('emits the floor slab, a 1 m grid, and extruded elements at their heights', () => {
+  it('extrudes each element to its height, over the floor slab and its grid', () => {
     const els = [
       el('shelf', 'rect', { x: 4, y: 4, w: 3, h: 1, rot: 0 }),
       el('wall', 'polyline', [[2, 2], [6, 2]]),
     ];
-    const faces = buildSceneFaces(floor, els);
-    // slab + 19 vertical + 13 horizontal grid lines
-    const gridLines = faces.filter((f) => f.line);
-    expect(gridLines).toHaveLength(32);
-    const slab = faces.find((f) => !f.line && f.pts.length === 4 && f.pts.every((p) => p.z === 0))!;
-    expect(slab).toBeTruthy();
+    const faces = sceneFaces(floor, els);
+    expect(faces.filter((f) => f.line)).toHaveLength(32);
+    expect(faces.filter((f) => !f.line && f.pts.every((p) => p.z === 0))).toHaveLength(1); // the slab, whole
     // shelf reaches 1.5 m, wall line 3.2 m
     const shelfZ = Math.max(...faces.filter((f) => f.pts.some((p) => p.z > 1.4 && p.z < 1.6)).flatMap((f) => f.pts.map((p) => p.z)));
     expect(shelfZ).toBeCloseTo(1.5, 5);
     expect(Math.max(...faces.filter((f) => f.pts.some((p) => p.z > 3)).flatMap((f) => f.pts.map((p) => p.z)))).toBeCloseTo(3.2, 5);
   });
 
-  it('point markers are billboards — no extruded geometry', () => {
-    const faces = buildSceneFaces(floor, [el('entrance', 'point', { x: 1, y: 13 })]);
-    // only the floor slab remains, tiled 5×4 for the 20×14 m test floor
-    expect(faces.filter((f) => !f.line)).toHaveLength(20);
+  it('point markers are billboards — no geometry of their own', () => {
+    expect(fixtureParts(el('entrance', 'point', { x: 1, y: 13 }))).toEqual([]);
+    // and an element with no size to it
+    expect(fixtureParts(el('shelf', 'rect', { x: 1, y: 1, w: 0, h: 0, rot: 0 }))).toEqual([]);
   });
 
-  describe('face BSP — exact depth ordering', () => {
-  // a wall at x=5 and a shelf top behind it (x 6..7); eye sides decide order
-  const wall = {
-    pts: [{ x: 5, y: 0, z: 0 }, { x: 5, y: 4, z: 0 }, { x: 5, y: 4, z: 3 }, { x: 5, y: 0, z: 3 }],
-    fill: '#0f0',
-    layer: 2,
-  };
-  const shelf = {
-    pts: [{ x: 6, y: 0, z: 1.5 }, { x: 7, y: 0, z: 1.5 }, { x: 7, y: 2, z: 1.5 }, { x: 6, y: 2, z: 1.5 }],
-    fill: '#f0f',
-    layer: 2,
-  };
-
-  it('draws the far face first and the near face last, from either side', () => {
-    const bsp = buildSceneBSP([shelf, wall]);
-    const draw = (eye: { x: number; y: number; z: number }) => {
-      const out: Face[] = [];
-      for (const { node } of bsp) traverseFaceBSP(node, eye, out);
-      return out;
-    };
-    const fromWest = draw({ x: 0, y: 2, z: 5 });
-    expect(fromWest).toHaveLength(2);
-    // the wall plane (x=5) sits between the west eye and the shelf:
-    // shelf (far) draws first, wall (near) last
-    expect(fromWest[0]!.fill).toBe('#f0f');
-    expect(fromWest[1]!.fill).toBe('#0f0');
-
-    const fromEast = draw({ x: 8, y: 2, z: 5 });
-    expect(fromEast).toHaveLength(2);
-    // mirrored: the shelf is now between the eye and the wall
-    expect(fromEast[0]!.fill).toBe('#0f0');
-    expect(fromEast[1]!.fill).toBe('#f0f');
+  it('gives each element a list of faces of its own, by its id — a line of wall or aisle one a segment', () => {
+    const shelf = el('shelf', 'rect', { x: 4, y: 4, w: 3, h: 1, rot: 0 });
+    const zone = el('zone', 'rect', { x: 1, y: 8, w: 5, h: 3, rot: 0 });
+    const wall = el('wall', 'polyline', [[0, 0], [6, 0], [6, 5]]);
+    const aisle = el('aisle', 'polyline', [[2, 10], [9, 10], [9, 13]]);
+    expect(fixtureParts(shelf).map(([key]) => key)).toEqual([shelf.id]);
+    expect(fixtureParts(zone).map(([key]) => key)).toEqual([zone.id]);
+    expect(fixtureParts(wall).map(([key]) => key)).toEqual([`${wall.id}#1`, `${wall.id}#2`]);
+    expect(fixtureParts(aisle).map(([key]) => key)).toEqual([`${aisle.id}#1`, `${aisle.id}#2`]);
+    // a segment that goes nowhere is not a part
+    expect(fixtureParts(el('wall', 'polyline', [[3, 3], [3, 3], [5, 3]]))).toHaveLength(1);
+    // a wall's segments are boxes: top and four sides each
+    for (const [, faces] of fixtureParts(wall)) expect(faces).toHaveLength(5);
   });
 
-  it('emits every face exactly once — nothing disappears at any angle', () => {
-    const bsp = buildSceneBSP([shelf, wall]);
-    const draw = (eye: { x: number; y: number; z: number }) => {
-      const out: Face[] = [];
-      for (const { node } of bsp) traverseFaceBSP(node, eye, out);
-      return out;
-    };
-    for (const eye of [{ x: 0, y: 2, z: 5 }, { x: 8, y: 2, z: 5 }, { x: 6, y: -5, z: 1 }]) {
-      const out = draw(eye);
-      const sig = out.map((f) => JSON.stringify(f.pts));
-      expect(new Set(sig).size).toBe(sig.length); // no duplicate faces
-      expect(out.filter((f) => f.fill === '#0f0')).toHaveLength(1);
-      expect(out.filter((f) => f.fill === '#f0f')).toHaveLength(1);
+  it('a marking flat on the floor is see-through; what stands is not', () => {
+    const [, zone] = fixtureParts(el('zone', 'rect', { x: 1, y: 8, w: 5, h: 3, rot: 0 }))[0]!;
+    expect(zone).toHaveLength(1);
+    expect(zone[0]!.alpha).toBe(0.35);
+    expect(zone[0]!.pts.every((p) => p.z === 0.06)).toBe(true);
+    const [, department] = fixtureParts(el('zone', 'polygon', [[1, 1], [6, 1], [6, 6]]))[0]!;
+    expect(department).toHaveLength(1);
+    expect(department[0]!.alpha).toBe(0.35);
+    for (const [, faces] of fixtureParts(el('aisle', 'polyline', [[2, 10], [9, 10]]))) {
+      expect(faces).toHaveLength(1);
+      expect(faces[0]!.alpha).toBe(0.6);
+    }
+    for (const [, faces] of fixtureParts(el('shelf', 'rect', { x: 4, y: 4, w: 3, h: 1, rot: 0 }))) {
+      expect(faces.every((f) => (f.alpha ?? 1) === 1)).toBe(true);
     }
   });
 
-  it('never cuts a rotated shelf to sort it — each of its faces splits on its own plane', () => {
-    // A rotated face has no axis it is flat against. Split on its thinnest
-    // bounding-box axis instead, as this used to, and the plane cuts every
-    // face that crosses it — a handful of angled fixtures shredded the scene.
-    const faces = buildSceneFaces(floor, [el('shelf', 'rect', { x: 1, y: 2, w: 8, h: 1.3, rot: 38 })]);
-    const solids = faces.filter((f) => (f.layer ?? 2) >= 2);
-    expect(solids.length).toBeGreaterThan(20); // top, sides, end caps and painted board strips
-    const out: Face[] = [];
-    for (const { node } of buildSceneBSP(solids)) traverseFaceBSP(node, { x: 6, y: 9, z: 7 }, out);
-    expect(out).toHaveLength(solids.length);
+  it('a rotated shelf is left whole — no face is cut to sort it', () => {
+    const [, faces] = fixtureParts(el('shelf', 'rect', { x: 1, y: 2, w: 8, h: 1.3, rot: 38 }))[0]!;
+    expect(faces.length).toBeGreaterThan(20); // top, sides, end caps and painted board strips
+    // the cap still covers the shelf: its four corners are 8 m and 1.3 m apart
+    const cap = faces[0]!.pts;
+    const edge = (a: (typeof cap)[number], b: (typeof cap)[number]) => Math.hypot(a.x - b.x, a.y - b.y);
+    expect(Math.max(...cap.map((p, i) => edge(p, cap[(i + 1) % 4]!)))).toBeCloseTo(8, 5);
+    expect(Math.min(...cap.map((p, i) => edge(p, cap[(i + 1) % 4]!)))).toBeCloseTo(1.3, 5);
   });
-
-  it('keeps a scene of angled and square fixtures intact', () => {
-    const angled = (x: number, y: number, rot: number) => el('shelf', 'rect', { x, y, w: 5, h: 1.3, rot });
-    const shelves = [
-      angled(1, 1, 45), angled(9, 1.5, 315), angled(2, 7, 30), angled(10, 8, 60), angled(6, 10, 120), angled(13, 5, 200),
-      el('shelf', 'rect', { x: 1, y: 4, w: 14, h: 1.3, rot: 0 }),
-      el('shelf', 'rect', { x: 5, y: 9, w: 1.3, h: 8, rot: 90 }),
-      el('wall', 'polyline', [[0, 0], [16, 0], [16, 12], [11, 12]]),
-    ];
-    const faces = buildSceneFaces(floor, shelves, MODERN_THEME);
-    const out: Face[] = [];
-    for (const { node } of buildSceneBSP(faces)) traverseFaceBSP(node, { x: 8, y: 6, z: 24 }, out);
-    expect(out.length).toBeGreaterThanOrEqual(faces.length); // every face is still drawn
-    expect(out.length).toBeLessThan(faces.length * 4);
-  });
-
-  it('orders stock on a rotated face exactly, from either side', () => {
-    const shelfEl = el('shelf', 'rect', { x: 2, y: 2, w: 8, h: 1.3, rot: 30 });
-    const scene = buildSceneFaces(floor, [shelfEl], MODERN_THEME);
-    // a point just off the shelf's lower long face anchors there: that is where an item stands
-    const local = { x: 4, y: 1.3 + 0.2 };
-    const r = shelfEl.geom as { x: number; y: number; w: number; h: number; rot: number };
-    const at = shelfLocalToWorld(r, local.x, local.y);
-    const anchor = shelfAnchor(at, [shelfEl])!;
-    expect(anchor.el).toBe(shelfEl);
-    const stock = stockFaces([{ x: anchor.x, y: anchor.y, nx: anchor.nx, ny: anchor.ny, color: '#cc0000', zs: [0.5], h: 0.24, w: 0.3 }]);
-    // the side face the item stands against: the scene face lying in the anchor's plane
-    const planeOf = (f: Face) => f.pts.every((p) => Math.abs((p.x - anchor.x) * anchor.nx + (p.y - anchor.y) * anchor.ny) < 1e-6);
-    const side = scene.filter((f) => (f.layer ?? 2) >= 2 && !f.line && planeOf(f));
-    expect(side.length).toBeGreaterThan(0);
-    const bsp = buildSceneBSP([...scene.filter((f) => (f.layer ?? 2) >= 2), ...stock]);
-    const order = (side: 'front' | 'back') => {
-      const out: Face[] = [];
-      const k = side === 'front' ? 3 : -3;
-      for (const { node } of bsp) traverseFaceBSP(node, { x: anchor.x + anchor.nx * k, y: anchor.y + anchor.ny * k, z: 0.8 }, out);
-      return out;
-    };
-    const lastOf = (out: Face[], test: (f: Face) => boolean) => out.reduce((acc, f, i) => (test(f) ? i : acc), -1);
-    const isStock = (f: Face) => f.fill === scaleColor('#cc0000', 0.92);
-    const front = order('front');
-    expect(lastOf(front, (f) => side.includes(f))).toBeLessThan(front.findIndex(isStock)); // the face first, the item over it
-    const back = order('back');
-    expect(lastOf(back, (f) => side.includes(f))).toBeGreaterThan(back.findIndex(isStock)); // the item first, hidden by the face
-  });
-});
-    it('splits the floor slab and long walls into ≤4 m tiles', () => {
-      const faces = buildSceneFaces(floor, [el('wall', 'rect', { x: 0, y: 0, w: 20, h: 0.4, rot: 0 })]);
-      const floorTiles = faces.filter(
-        (f) => !f.line && f.pts.length === 4 && f.pts.every((p) => p.z === 0) && f.fill === '#f5f3ec'
-      );
-      expect(floorTiles).toHaveLength(20); // 20×14 m → 5×4 tiles
-      // wall box: top 20×0.4 → 5 tiles, two 20 m sides → 5 each, two ends → 1 each
-      const wallFaces = faces.filter((f) => !f.line && f.pts.some((p) => p.z > 2));
-      expect(wallFaces).toHaveLength(17);
-    });
-
-    it('leaves small vertical faces untouched', () => {
-      const small = [{ pts: [{ x: 0, y: 0, z: 0 }, { x: 2, y: 0, z: 0 }, { x: 2, y: 0, z: 2 }, { x: 0, y: 0, z: 2 }], fill: '#fff' }];
-      const out = subdivideFaces(small);
-      expect(out).toHaveLength(1);
-      expect(out[0]).toBe(small[0]);
-    });
-
-    it('gives small horizontal solid faces a fine depth split (smooth over-wall sliver)', () => {
-      const top = [{ pts: [{ x: 0, y: 0, z: 1.5 }, { x: 4, y: 0, z: 1.5 }, { x: 4, y: 1.1, z: 1.5 }, { x: 0, y: 1.1, z: 1.5 }], fill: '#fff' }];
-      const out = subdivideFaces(top);
-      expect(out).toHaveLength(2); // 4 m along x → 1, 1.1 m depth → ceil(1.1/0.6) = 2
-      const ys = out.flatMap((f) => f.pts.map((p) => p.y));
-      expect(Math.max(...ys) - Math.min(...ys)).toBeCloseTo(1.1, 5);
-    });
-
-    it('tiles span the original quad exactly', () => {
-      const quad = [
-        { x: 0, y: 0, z: 0 }, { x: 12, y: 0, z: 0 }, { x: 12, y: 6, z: 0 }, { x: 0, y: 6, z: 0 },
-      ];
-      const out = subdivideFaces([{ pts: quad, fill: '#fff' }]);
-      expect(out).toHaveLength(30); // 12 m → 3 along x; 6 m horizontal solid → 10 along depth
-      const xs = out.flatMap((f) => f.pts.map((p) => p.x));
-      const ys = out.flatMap((f) => f.pts.map((p) => p.y));
-      expect(Math.min(...xs)).toBe(0);
-      expect(Math.max(...xs)).toBe(12);
-      expect(Math.min(...ys)).toBe(0);
-      expect(Math.max(...ys)).toBe(6);
-    });
 });
 
 describe('colors', () => {
@@ -307,13 +216,12 @@ describe('colors', () => {
 });
 
 describe('map themes (light default + dark)', () => {
-  it('light stays the classic look: single-quad route, 5-face box', () => {
+  it('light keeps a single-quad route and a 5-face box', () => {
     expect(routeFaces([{ x: 2, y: 2 }, { x: 8, y: 2 }])).toHaveLength(1);
     const base = [{ x: 4, y: 4 }, { x: 8, y: 4 }, { x: 8, y: 7 }, { x: 4, y: 7 }];
     expect(boxFaces(base, 1.5, '#e7d5a8')).toHaveLength(5);
-    // the default scene fill is unchanged (pinned by the tiling tests too)
-    const faces = buildSceneFaces(floor, []);
-    expect(faces[0]!.fill).toBe('#f5f3ec');
+    // the default floor fill is unchanged
+    expect(groundFaces(floor)[0]!.fill).toBe('#f5f3ec');
   });
 
   it('top faces read clearly brighter than every side — caps stay visible', () => {
@@ -338,7 +246,7 @@ describe('map themes (light default + dark)', () => {
   });
 
   it('dark theme dims fixtures and repaints the backdrop', () => {
-    const faces = buildSceneFaces(floor, [el('shelf', 'rect', { x: 4, y: 4, w: 3, h: 1, rot: 0 })], DARK_THEME);
+    const faces = sceneFaces(floor, [el('shelf', 'rect', { x: 4, y: 4, w: 3, h: 1, rot: 0 })], DARK_THEME);
     expect(faces[0]!.fill).toBe(DARK_THEME.floorFill);
     const lum = (hex: string) => {
       const n = parseInt(hex.slice(1), 16);
@@ -351,16 +259,16 @@ describe('map themes (light default + dark)', () => {
 
   it('dark theme keeps the light scene face counts (structure is theme-independent)', () => {
     const els = [el('wall', 'rect', { x: 0, y: 0, w: 20, h: 0.4, rot: 0 })];
-    const light = buildSceneFaces(floor, els);
-    const dark = buildSceneFaces(floor, els, DARK_THEME);
+    const light = sceneFaces(floor, els);
+    const dark = sceneFaces(floor, els, DARK_THEME);
+    expect(dark).toHaveLength(light.length);
     expect(dark.filter((f) => f.line === true)).toHaveLength(light.filter((f) => f.line === true).length);
-    expect(dark.filter((f) => !f.line && f.layer === 0)).toHaveLength(light.filter((f) => !f.line && f.layer === 0).length);
   });
 
-  it('walls stop just below the full-size cap so the BSP can strictly separate them', () => {
-    // A cap that merely touches the walls' top edges has no separating plane —
-    // the BSP can order a wall after it and paint over the cap. Walls a hair
-    // SHORTER make cap-vs-walls strictly separable in z with zero visible gap.
+  it('walls stop just below the full-size cap, so the two never share a depth', () => {
+    // A cap that merely touched the walls' top edges would share a plane with
+    // them, and the depth buffer would let the two flicker for it. Walls a
+    // hair SHORTER keep them apart with no visible gap.
     const faces = boxFaces([{ x: 0, y: 0 }, { x: 24, y: 0 }, { x: 24, y: 0.7 }, { x: 0, y: 0.7 }], 1.5, '#e7d5a8');
     const cap = faces[0]!;
     const ys = cap.pts.map((p) => p.y);
@@ -374,23 +282,6 @@ describe('map themes (light default + dark)', () => {
       expect(Math.max(...f.pts.map((p) => p.z))).toBeLessThan(1.5);
       expect(Math.max(...f.pts.map((p) => p.z))).toBeGreaterThan(1.49);
     }
-  });
-
-  it('depth-capped leaves fall back to back-to-front centroid order', () => {
-    const leaf = {
-      n: { x: 1, y: 0, z: 0 },
-      d: 0,
-      below: null,
-      above: null,
-      faces: [
-        { pts: [{ x: 0, y: 0, z: 0 }, { x: 1, y: 0, z: 0 }, { x: 1, y: 1, z: 0 }, { x: 0, y: 1, z: 0 }], fill: '#near' },
-        { pts: [{ x: 9, y: 9, z: 0 }, { x: 10, y: 9, z: 0 }, { x: 10, y: 10, z: 0 }, { x: 9, y: 10, z: 0 }], fill: '#far' },
-        { pts: [{ x: 4, y: 4, z: 0 }, { x: 5, y: 4, z: 0 }, { x: 5, y: 5, z: 0 }, { x: 4, y: 5, z: 0 }], fill: '#mid' },
-      ],
-    };
-    const out: Face[] = [];
-    traverseFaceBSP(leaf, { x: -10, y: -10, z: 10 }, out);
-    expect(out.map((f) => f.fill)).toEqual(['#far', '#mid', '#near']);
   });
 });
 
@@ -490,41 +381,13 @@ describe('fitCamera', () => {
 
 describe('contact shadows', () => {
   it('are no longer generated — fixtures render clean on the floor', () => {
-    const faces = buildSceneFaces(floor, [el('shelf', 'rect', { x: 4, y: 4, w: 3, h: 1, rot: 0 })]);
-    expect(faces.every((f) => (f.alpha ?? 1) === 1 || f.fill === '#7fa986' || f.layer === 0)).toBe(true);
+    const faces = sceneFaces(floor, [el('shelf', 'rect', { x: 4, y: 4, w: 3, h: 1, rot: 0 })]);
+    expect(faces.every((f) => (f.alpha ?? 1) === 1 || f.fill === '#7fa986')).toBe(true);
     expect(faces.some((f) => f.pts.every((p) => p.z === 0.02))).toBe(false);
   });
 });
 
-describe('near-plane clipping', () => {  const cam = { yaw: 0, pitch: 0.5, dist: 3, tx: 10, ty: 7, tz: 0 };
-
-  it('keeps the visible part of a face straddling the camera', () => {
-    // wall running away from the camera: near end in front, far end behind
-    const quad = [
-      { x: 10.2, y: 9.5, z: 0 },  // depth ≈ 0.80 — in front of the near plane
-      { x: 10.2, y: 10.5, z: 0 }, // depth ≈ −0.07 — behind
-      { x: 10.8, y: 10.5, z: 2.5 },
-      { x: 10.8, y: 9.5, z: 2.5 },
-    ];
-    const cams = quad.map((p) => toCamera(cam, p));
-    expect(cams[0].depth).toBeGreaterThan(NEAR);
-    expect(cams[1].depth).toBeLessThan(NEAR);
-    const clipped = clipPolygonNear(cams);
-    expect(clipped.length).toBeGreaterThanOrEqual(3);
-    expect(clipped.every((c) => c.depth >= NEAR - 1e-9)).toBe(true);
-    // the crossing point sits exactly on the near plane
-    expect(clipped.some((c) => Math.abs(c.depth - NEAR) < 1e-9)).toBe(true);
-  });
-
-  it('drops faces entirely behind the camera', () => {
-    const cams = [
-      { x1: -1, up: 0, depth: -2 },
-      { x1: 1, up: 0, depth: -1 },
-      { x1: 1, up: 2, depth: -1 },
-    ];
-    expect(clipPolygonNear(cams)).toHaveLength(0);
-  });
-
+describe('stocking facings', () => {
   it('a pinned product is four item squares stacked up the shelf face', () => {
     const faces = stockFaces([{ x: 6, y: 6, nx: 0, ny: 1, color: '#3b6fd4' }]);
     expect(faces).toHaveLength(4); // one per shelf level
@@ -537,40 +400,7 @@ describe('near-plane clipping', () => {  const cam = { yaw: 0, pitch: 0.5, dist:
     expect(bottoms[3]).toBeCloseTo(1.18); // highest level
   });
 
-  it('stock-heavy scenes keep exact ordering — far shelf draws before near shelf from any side', () => {
-    // two facing gondola shelves, each with 30 pinned products (4 squares each)
-    const shelfA = { x: 10, y: 10, w: 20, h: 0.7, rot: 0 };
-    const shelfB = { x: 10, y: 14, w: 20, h: 0.7, rot: 0 };
-    const els = [
-      { ...el('shelf', 'rect', shelfA), id: 'a' },
-      { ...el('shelf', 'rect', shelfB), id: 'b' },
-    ];
-    const floor = { id: 'f', store_id: 's', name: '', level: 0, width_m: 40, height_m: 30, background_url: '' };
-    const scene = buildSceneFaces(floor, els);
-    const stock: StockItem[] = [];
-    for (let i = 0; i < 30; i++) {
-      stock.push({ x: 11 + i * 0.6, y: 10.7, nx: 0, ny: 1, color: '#3b6fd4' }); // A's south face
-      stock.push({ x: 11 + i * 0.6, y: 14, nx: 0, ny: -1, color: '#2f9e44' }); // B's north face
-    }
-    const bsp = buildSceneBSP([...scene, ...stockFaces(stock)]);
-    const ordered: Face[] = [];
-    for (const { node } of bsp) traverseFaceBSP(node, { x: 20, y: 5, z: 30 }, ordered); // eye south of both
-    // every face belonging to shelf B (farther) must be drawn before any face of shelf A,
-    // and no stock face may come after shelf A's south wall (it would bleed through)
-    // draw order is farthest-first: every shelf-B face (far) must precede
-    // every shelf-A face (near), or A's wall would fail to hide B's stock
-    // shelf geometry only — grid lines and floor tiles sit at z=0 and never occlude
-    const shelfFace = (f: Face) => f.pts.some((p) => p.z > 0.5);
-    const firstA = Math.min(
-      ...ordered.map((f, i) => (shelfFace(f) && f.pts.every((p) => p.y <= 10.75) ? i : Infinity))
-    );
-    const lastB = Math.max(
-      ...ordered.map((f, i) => (shelfFace(f) && f.pts.every((p) => p.y >= 13.95) ? i : -1))
-    );
-    expect(firstA).toBeGreaterThan(lastB);
-  });
-
-  it('items on both faces of a shelf coexist — the BSP hides whichever is behind', () => {
+  it('items on the two faces of a shelf each stand on their own side of it', () => {
     const faces = stockFaces([
       { x: 6, y: 6, nx: 0, ny: 1, color: '#3b6fd4' },
       { x: 6, y: 6, nx: 0, ny: -1, color: '#2f9e44' },
@@ -746,9 +576,9 @@ describe('shelfFaces — painted rows', () => {
       expect(Math.min(...xs) < 0 || Math.max(...xs) > 3).toBe(true);
     }
   });
-  it('buildSceneFaces paints rows from shelf meta', () => {
+  it('fixtureParts paints rows from shelf meta', () => {
     const s = { ...el('shelf', 'rect', { x: 4, y: 4, w: 3, h: 1, rot: 0 }), meta: '{"levels":2,"height":2}' };
-    const faces = buildSceneFaces(floor, [s]);
+    const [, faces] = fixtureParts(s)[0]!;
     expect(thinBands(faces)).toHaveLength(4 * (1 + 2)); // all the way round: both long faces and both ends
     expect(Math.max(...faces.flatMap((f) => f.pts.map((p) => p.z)))).toBeCloseTo(2);
   });
@@ -766,7 +596,7 @@ describe('the boards painted on a shelf', () => {
       });
     // the one scene there is — the map no longer rebuilds it plainer for a far camera:
     // default 4 rows, plinth + one shadow strip per row, on all four sides
-    expect(thinBands(buildSceneFaces(floor, [shelf]))).toHaveLength(4 * (1 + 4));
+    expect(thinBands(fixtureParts(shelf)[0]![1])).toHaveLength(4 * (1 + 4));
   });
 });
 
@@ -782,7 +612,7 @@ describe('stockFaces — per-shelf boards and item size', () => {
     expect(Math.min(...xs)).toBeCloseTo(5.8);
     expect(Math.max(...xs)).toBeCloseTo(6.2);
   });
-  it('without shelf data it falls back to the classic 4-level ladder', () => {
+  it('without shelf data it stands on the default 4-level ladder', () => {
     expect(stockFaces([{ x: 6, y: 6, nx: 0, ny: 1, color: '#3b6fd4' }])).toHaveLength(4);
   });
   it('stands a rectangle on any face — the two sides of a vertical gondola too', () => {
@@ -978,21 +808,6 @@ describe('aisle names on the 3D floor', () => {
 });
 
 describe('photos on the 3D facings', () => {
-  it('maps the unit square onto a quad by its first three corners', () => {
-    const [a, b, c, d, e, f] = affineFor({ x: 10, y: 10 }, { x: 50, y: 12 }, { x: 12, y: 40 });
-    expect([a, b]).toEqual([40, 2]);
-    expect([c, d]).toEqual([2, 30]);
-    expect([e, f]).toEqual([10, 10]);
-  });
-
-  it('calls a parallelogram unskewed and a perspective quad skewed', () => {
-    const para = [{ x: 0, y: 0 }, { x: 40, y: 2 }, { x: 42, y: 32 }, { x: 2, y: 30 }];
-    expect(quadSkew(para)).toBeCloseTo(0, 6);
-    const trapezoid = [{ x: 0, y: 0 }, { x: 40, y: 2 }, { x: 30, y: 30 }, { x: 2, y: 30 }];
-    expect(quadSkew(trapezoid)).toBeGreaterThan(0.05);
-    expect(quadSkew([{ x: 0, y: 0 }])).toBe(Infinity);
-  });
-
   it('a stocked item with a photo carries it on every facing quad', () => {
     const faces = stockFaces([
       { x: 5, y: 6, nx: 0, ny: -1, color: '#cc0000', photo: '/media/cola.jpg', w: 0.3, h: 0.24 },

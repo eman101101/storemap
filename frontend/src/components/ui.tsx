@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 
 export function Modal({
-  title, onClose, children, wide, xwide, style,
-}: { title: string; onClose: () => void; children: React.ReactNode; wide?: boolean; xwide?: boolean; style?: React.CSSProperties }) {
+  title, onClose, children, wide, xwide, style, className,
+}: { title: string; onClose: () => void; children: React.ReactNode; wide?: boolean; xwide?: boolean; style?: React.CSSProperties; className?: string }) {
   const close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
@@ -21,7 +21,7 @@ export function Modal({
       <div
         // wide: forms with side-by-side fields · xwide: drawings (a planogram
         // is wider than it is tall — see .planogram-svg)
-        className={`modal fade-in${xwide ? ' xwide' : ''}`}
+        className={`modal fade-in${xwide ? ' xwide' : ''}${className ? ` ${className}` : ''}`}
         style={style ?? (wide ? { maxWidth: 640 } : undefined)}
         role="dialog"
         aria-label={title}

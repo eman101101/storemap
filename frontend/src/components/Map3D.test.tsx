@@ -1,21 +1,41 @@
-/** The 3D map: which engine draws it, and how it takes a drag. jsdom has no
- *  WebGL and no canvas, so the WebGL engine itself is covered by
- *  threeScene.test.ts and the browser journeys in e2e/. */
+/** The 3D map: what it hands the raster, layer by layer — and only what
+ *  changed — and how it takes a drag. jsdom has no canvas and no WebGL, so the
+ *  scene stands in as one that notes what it is given (test/fakeScene.ts); the
+ *  raster itself is covered by threeScene.test.ts and the browser journeys in
+ *  e2e/. */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { StrictMode } from 'react';
 import { render, act, cleanup, waitFor } from '@testing-library/react';
 import Map3D from './Map3D';
+import { device, FakeScene } from '../test/fakeScene';
 import type { Floor, MapElement } from '../types';
-import type { Camera3D } from '../lib/render3d';
+import type { Camera3D, Face } from '../lib/render3d';
+import type { Pin } from '../lib/stocking';
+
+vi.mock('../lib/threeScene', async () => (await import('../test/fakeScene')).fakeSceneModule());
 
 const floor: Floor = { id: 'f1', store_id: 's1', name: 'Ground', level: 0, width_m: 40, height_m: 30, background_url: '' };
 const elements: MapElement[] = [
   { id: 'e1', floor_id: 'f1', type: 'shelf', shape: 'rect', geom: { x: 5, y: 6, w: 20, h: 1, rot: 0 }, label: 'Aisle 1', color: '', meta: '', z_index: 0 },
   { id: 'e2', floor_id: 'f1', type: 'entrance', shape: 'point', geom: { x: 20, y: 19 }, label: 'Entrance', color: '', meta: '', z_index: 1 },
 ];
+const pin: Pin = {
+  location: { id: 'loc1', product_id: 'cola', x: 15, y: 6.5 },
+  product: { name: 'Cola', category_color: '#c0392b', image_url: '/media/cola.jpg' },
+};
+const route = [
+  { x: 1, y: 1 },
+  { x: 9, y: 9 },
+];
+/** The same arrays from render to render, as a parent's state would be. */
+const pins = [pin];
+const route2 = [{ x: 2, y: 2 }, { x: 12, y: 12 }];
 const CAM: Camera3D = { yaw: 0.4, pitch: 0.6, dist: 30, tx: 20, ty: 15, tz: 0 };
 type CamSpy = ReturnType<typeof vi.fn<(c: Camera3D) => void>>;
 
 beforeEach(() => {
+  device.available = true;
+  FakeScene.all = [];
   // jsdom has neither a canvas nor a ResizeObserver
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
   (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class {
@@ -30,21 +50,17 @@ afterEach(() => {
 });
 
 function renderMap({
-  engine,
   edit,
-  onEngineUnavailable,
+  onUnavailable,
   onCamera = vi.fn<(c: Camera3D) => void>(),
-}: {
-  engine?: 'webgl' | 'classic';
-  edit?: boolean;
-  onEngineUnavailable?: () => void;
-  onCamera?: CamSpy;
-} = {}) {
-  const { container } = render(
-    <Map3D floor={floor} elements={elements} pins={[]} camera={CAM} onCamera={onCamera} engine={engine} edit={edit} onEngineUnavailable={onEngineUnavailable} />
+  strict = false,
+}: { edit?: boolean; onUnavailable?: () => void; onCamera?: CamSpy; strict?: boolean } = {}) {
+  const map = (extra: { route?: typeof route; focusPinId?: string | null } = {}) => (
+    <Map3D floor={floor} elements={elements} pins={pins} stockPins={pins} route={route} camera={CAM} onCamera={onCamera} edit={edit} onUnavailable={onUnavailable} {...extra} />
   );
-  const canvas = container.querySelector('canvas[aria-label="3D store map"]') as HTMLCanvasElement;
-  return { container, canvas, onCamera };
+  const view = render(strict ? <StrictMode>{map()}</StrictMode> : map());
+  const canvas = view.container.querySelector('canvas[aria-label="3D store map"]') as HTMLCanvasElement;
+  return { ...view, map, container: view.container, canvas, onCamera };
 }
 
 /** jsdom has no PointerEvent: a mouse event of the pointer's type carries what the map reads. */
@@ -54,26 +70,87 @@ function pointer(canvas: HTMLCanvasElement, type: string, init: { pointerId: num
   return act(() => { canvas.dispatchEvent(e); });
 }
 
+/** The one scene the map is drawing through. */
+const scene = async () => {
+  await waitFor(() => expect(FakeScene.all.at(-1)?.of('setGround')).toHaveLength(1));
+  return FakeScene.all.at(-1)!;
+};
+
 describe('Map3D', () => {
-  it('draws with the classic engine unless asked otherwise', () => {
+  it('lays the raster’s canvas under its own from the first paint', async () => {
     const { container, canvas } = renderMap();
-    expect(canvas).toHaveAttribute('data-engine', 'classic');
-    expect(container.querySelector('.map3d-gl')).toBeNull();
+    const raster = container.querySelector('canvas.map3d-gl');
+    expect(raster).not.toBeNull();
+    expect(raster!.nextElementSibling).toBe(canvas); // the stack: the raster, then labels and pointers over it
+    await waitFor(() => expect(canvas).toHaveAttribute('data-engine', 'webgl'));
   });
 
-  it('asked for WebGL where there is none: says so, and keeps the classic engine', async () => {
-    const onEngineUnavailable = vi.fn();
-    const { container, canvas } = renderMap({ engine: 'webgl', onEngineUnavailable });
-    // the raster's canvas is laid out ready for the engine…
+  it('where there is no WebGL: says so, and goes on saying it only once', async () => {
+    device.available = false;
+    const onUnavailable = vi.fn();
+    const { canvas } = renderMap({ onUnavailable });
+    await waitFor(() => expect(onUnavailable).toHaveBeenCalledTimes(1));
+    expect(canvas).toHaveAttribute('data-engine', 'loading'); // nothing has drawn, and nothing will
+  });
+
+  it('in edit mode the same engine draws', async () => {
+    const { container } = renderMap({ edit: true });
     expect(container.querySelector('canvas.map3d-gl')).not.toBeNull();
-    // …and when none can be had, the map stays classic and the caller is told
-    await waitFor(() => expect(onEngineUnavailable).toHaveBeenCalledTimes(1));
-    expect(canvas).toHaveAttribute('data-engine', 'classic');
+    expect((await scene()).of('setFixtures')).toHaveLength(1);
   });
 
-  it('edit mode never asks for WebGL', () => {
-    const { container } = renderMap({ engine: 'webgl', edit: true });
-    expect(container.querySelector('.map3d-gl')).toBeNull();
+  it('hands the scene the floor, the fixtures, the stocking and the route — each once', async () => {
+    renderMap();
+    const s = await scene();
+    expect(s.of('setGround')).toEqual([[expect.any(Array), 40, 30]]);
+    // a point marker has no faces of its own: the shelf's are the one part
+    const fixtures = s.of('setFixtures')[0]![0] as Map<string, Face[]>;
+    expect([...fixtures.keys()]).toEqual(['e1']);
+    expect(fixtures.get('e1')!.length).toBeGreaterThan(5); // the box, and its painted boards
+    // the pinned product, on the shelf it stands against
+    const [stock, photos] = s.of('setStock')[0]! as [Map<string, Face[]>, Set<string>];
+    expect([...stock.keys()]).toEqual(['e1']);
+    expect(stock.get('e1')!.every((f) => f.photo === '/media/cola.jpg')).toBe(true);
+    expect([...photos]).toEqual(['/media/cola.jpg']);
+    expect(s.of('setRoute')).toHaveLength(1);
+    expect((s.of('setRoute')[0]![0] as Face[]).length).toBe(1);
+  });
+
+  it('hands over only the layer that changed', async () => {
+    const { map, rerender } = renderMap();
+    const s = await scene();
+    const [stock] = s.of('setStock')[0]! as [Map<string, Face[]>];
+    // a new route: the floor, the fixtures and the stocking are not handed over again at all
+    rerender(map({ route: route2 }));
+    await waitFor(() => expect(s.of('setRoute')).toHaveLength(2));
+    expect(s.of('setGround')).toHaveLength(1);
+    expect(s.of('setFixtures')).toHaveLength(1);
+    expect(s.of('setStock')).toHaveLength(1);
+    // the searched item changes: the stocking is handed over again, the shelf it stands on built anew…
+    rerender(map({ route: route2, focusPinId: 'loc1' }));
+    await waitFor(() => expect(s.of('setStock')).toHaveLength(2));
+    const [nextStock] = s.of('setStock')[1]! as [Map<string, Face[]>];
+    expect(nextStock.get('e1')).not.toBe(stock.get('e1'));
+    // …and nothing else is
+    expect(s.of('setFixtures')).toHaveLength(1);
+    expect(s.of('setRoute')).toHaveLength(2);
+  });
+
+  it('lets the scene go when it unmounts', async () => {
+    const { unmount } = renderMap();
+    const s = await scene();
+    expect(s.disposed).toBe(false);
+    unmount();
+    expect(s.disposed).toBe(true);
+  });
+
+  it('mounted twice over, as development does, draws through one scene', async () => {
+    renderMap({ strict: true });
+    await waitFor(() => expect(FakeScene.all.length).toBeGreaterThan(0));
+    await act(async () => {});
+    // the first mount's scene is let go as soon as it is made; one lives
+    expect(FakeScene.all.filter((s) => !s.disposed)).toHaveLength(1);
+    expect(FakeScene.all.at(-1)!.of('setGround')).toHaveLength(1);
   });
 
   it('a drag orbits: yaw follows the pointer sideways from where it went down, pitch follows it vertically', () => {

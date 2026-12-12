@@ -2,20 +2,16 @@ import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import type { Floor, MapElement } from '../types';
 import { groupDisplayName, locationFlags, metaOf, withGeom } from '../types';
 import {
-  buildSceneFaces, fitCamera,
-  renderScene, drawOverlay, screenToWorldFloor, pickFixture, routeFaces, stockFaces as buildStockFaces, MODERN_THEME,
+  groundFaces, fixtureParts, fitCamera,
+  drawOverlay, screenToWorldFloor, pickFixture, routeFaces, stockFaces as buildStockFaces, MODERN_THEME,
   DIST_MIN, distMaxFor, pinchCameraDistance,
   type Camera3D, type Face, type MapTheme, type Pin3D, type PinHit, type AisleHit, type StockItem,
 } from '../lib/render3d';
-import { sceneLayers, buildLayeredBSP, buildLayeredBSPSteps, unbuiltFaces, IDLE_BSP_FACES, type LayeredBSP } from '../lib/bsp';
-import { runWhenIdle } from '../lib/idleWork';
-import { noteWebGLFrame, onFrameGuardTrip, INTERACTION_MS } from '../lib/frameGuard';
-import { autoDowngradeEngine } from '../lib/prefs';
-import type { GlScene } from '../lib/threeScene'; // loaded on demand — see the engine effect
+import type { GlScene } from '../lib/threeScene'; // loaded on demand — see the raster effect
 import { snap, elementPoints, shelfAnchor, translateElement, type WorldPt } from '../lib/geometry';
 import { aisleContents, aisleIcon, shelfContents, AISLE_REACH_M, SHELF_TOL_M } from '../lib/aisleInfo';
 import { shelfBoardZs, shelfItemSize, shelfSideOf } from '../lib/shelfLayout';
-import { buildStocking, stockingIsHeavy, HEAVY_PINS, type Pin } from '../lib/stocking';
+import { buildStocking, sameStocking, stockingIsHeavy, HEAVY_PINS, type Pin } from '../lib/stocking';
 import { PhotoStore } from '../lib/photoStore';
 
 interface Props {
@@ -77,14 +73,10 @@ interface Props {
   /** lock edit interactions: fixtures can't be selected or dragged */
   locked?: boolean;
   /**
-   * Which engine draws the 3D. 'classic' (the default) is the Canvas2D
-   * painter; 'webgl' hands the raster to three.js on the GPU, with the same
-   * labels, markers and hit positions over it. Edit mode is always classic.
+   * WebGL could not be had on this device — none is given, or the context was
+   * lost — so the map cannot be drawn. The caller shows the floor another way.
    */
-  engine?: 'webgl' | 'classic';
-  /** WebGL was asked for and could not be had (no WebGL2, or the context was
-   *  lost) — the map fell back to classic, and the caller may stop asking. */
-  onEngineUnavailable?: () => void;
+  onUnavailable?: () => void;
 }
 
 const PITCH_MIN = 0.18;
@@ -122,7 +114,7 @@ function tweenCamera(from: Camera3D, to: Partial<Camera3D>, apply: (c: Camera3D)
   requestAnimationFrame(step);
 }
 
-export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, route, onPinClick, stockPins = [], showItems = true, stockFaces = true, fullStocking = false, camera, onCamera, tripStops, theme = MODERN_THEME, onElementClick, edit = false, grid = 0.25, selectedId, onSelectElement, onElementDrag, onElementsChange, focusElement, fitSignal = 0, zoomCommand = null, wheelZoom = 'always', touchAction = 'none', locked = false, pickFilter = 'all', engine = 'classic', onEngineUnavailable }: Props) {
+export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, route, onPinClick, stockPins = [], showItems = true, stockFaces = true, fullStocking = false, camera, onCamera, tripStops, theme = MODERN_THEME, onElementClick, edit = false, grid = 0.25, selectedId, onSelectElement, onElementDrag, onElementsChange, focusElement, fitSignal = 0, zoomCommand = null, wheelZoom = 'always', touchAction = 'none', locked = false, pickFilter = 'all', onUnavailable }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 800, h: 600 });
   // the camera is fitted to the canvas's SHAPE: a portrait canvas needs the
@@ -161,78 +153,22 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
   const camRef = useRef(cam);
   camRef.current = cam;
 
-  // ---- the WebGL engine ----
-  // Asked for by the caller, but drawing only once the module is in and a
-  // context was had: until then (and after a failure) the classic engine draws.
-  const wantGl = engine === 'webgl' && !edit;
+  // ---- the raster ----
+  // three.js draws the map, from the moment its module is in and a context
+  // was had (WebGL2, which every current browser gives). The module is
+  // loaded when the map first mounts: a visitor who never opens a 3D map
+  // never downloads it.
   const [glReady, setGlReady] = useState(false);
+  const [glFailed, setGlFailed] = useState(false);
   const glCanvasRef = useRef<HTMLCanvasElement>(null);
   const glRef = useRef<GlScene | null>(null);
   const drawRef = useRef<() => void>(() => {});
   const frameReq = useRef(0);
-  const onUnavailableRef = useRef(onEngineUnavailable);
-  onUnavailableRef.current = onEngineUnavailable;
-
-  // ---- the frame guard ----
-  // WebGL's pace is measured only while the map is in someone's hands: every
-  // pointer or wheel event on the canvas opens a window (frameGuard's
-  // INTERACTION_MS) in which the frames drawn are this device's experience
-  // of the engine. One listener, not a note in each handler — a hover waiting
-  // on a redraw counts to its shopper as much as a drag does. The classic
-  // engine is never measured: it is the fallback, whatever its pace.
-  const interactedAt = useRef(Number.NEGATIVE_INFINITY);
-  const lastGlFrame = useRef<number | null>(null);
+  const onUnavailableRef = useRef(onUnavailable);
+  onUnavailableRef.current = onUnavailable;
   useEffect(() => {
-    const el = canvasRef.current;
-    if (!el) return;
-    const interacted = () => {
-      interactedAt.current = performance.now();
-    };
-    el.addEventListener('pointerdown', interacted);
-    el.addEventListener('pointermove', interacted);
-    el.addEventListener('wheel', interacted, { passive: true });
-    return () => {
-      el.removeEventListener('pointerdown', interacted);
-      el.removeEventListener('pointermove', interacted);
-      el.removeEventListener('wheel', interacted);
-    };
-  }, []);
-  // the verdict is the guard's to make; what it decides is carried out here
-  useEffect(() => onFrameGuardTrip(autoDowngradeEngine), []);
-
-  /** Coalesce: at most one WebGL frame per display refresh, however many asks arrive. */
-  const requestDraw = useCallback(() => {
-    if (frameReq.current) return;
-    frameReq.current = requestAnimationFrame((now) => {
-      frameReq.current = 0;
-      // one frame for the guard: the interval since the last one it saw
-      if (glRef.current) {
-        const last = lastGlFrame.current;
-        lastGlFrame.current = now;
-        if (last !== null) {
-          noteWebGLFrame(now - last, now, document.visibilityState === 'visible', now - interactedAt.current < INTERACTION_MS);
-        }
-      }
-      drawRef.current();
-    });
-  }, []);
-  useEffect(() => () => cancelAnimationFrame(frameReq.current), []);
-
-  /**
-   * Move the camera. The new position is noted at once — not once React gets
-   * round to re-rendering — so the next pointer event of the same drag builds
-   * on it, and the WebGL engine draws it in the very next frame. (The classic
-   * engine still draws from the re-render, as it always has.) Bound to just
-   * what it reads, so the wheel listener below is not re-attached per render.
-   */
-  const moveCam = useCallback((next: Camera3D) => {
-    if (!edit) camRef.current = next;
-    setCam(next);
-    requestDraw();
-  }, [edit, setCam, requestDraw]);
-
-  useEffect(() => {
-    if (!wantGl) return;
+    const canvas = glCanvasRef.current;
+    if (!canvas) return;
     let cancelled = false;
     let scene: GlScene | null = null;
     (async () => {
@@ -240,17 +176,19 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
         const { GlScene, webglAvailable } = await import('../lib/threeScene');
         if (cancelled) return;
         if (!webglAvailable()) throw new Error('WebGL2 is not available on this device');
-        scene = new GlScene(glCanvasRef.current!, () => {
-          // the GPU took its context back (a tab restored after a long sleep):
-          // hand the map to the classic engine
+        scene = new GlScene(canvas, () => {
+          // the device took its context back (a tab restored after a long sleep, a GPU reset)
           glRef.current = null;
           setGlReady(false);
+          setGlFailed(true);
           onUnavailableRef.current?.();
         });
         glRef.current = scene;
         setGlReady(true);
       } catch {
-        if (!cancelled) onUnavailableRef.current?.();
+        if (cancelled) return;
+        setGlFailed(true);
+        onUnavailableRef.current?.();
       }
     })();
     return () => {
@@ -259,7 +197,40 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
       setGlReady(false);
       scene?.dispose();
     };
-  }, [wantGl]);
+  }, []);
+  // said only if the module takes a moment, so a quick load shows no flicker of a hint
+  const [slowToReady, setSlowToReady] = useState(false);
+  useEffect(() => {
+    if (glReady || glFailed) return;
+    const timer = window.setTimeout(() => setSlowToReady(true), 300);
+    return () => window.clearTimeout(timer);
+  }, [glReady, glFailed]);
+  const preparing = !glReady && !glFailed && slowToReady;
+
+  /** Coalesce: at most one frame per display refresh, however many asks arrive. */
+  const requestDraw = useCallback(() => {
+    if (frameReq.current) return;
+    frameReq.current = requestAnimationFrame(() => {
+      frameReq.current = 0;
+      drawRef.current();
+    });
+  }, []);
+  useEffect(() => () => cancelAnimationFrame(frameReq.current), []);
+
+  /**
+   * Move the camera. The new position is noted at once — not once React gets
+   * round to re-rendering — so the next pointer event of the same drag builds
+   * on it, and the next frame draws it. Bound to just what it reads, so the
+   * wheel listener below is not re-attached per render.
+   */
+  const moveCam = useCallback(
+    (next: Camera3D) => {
+      camRef.current = next;
+      setCam(next);
+      requestDraw();
+    },
+    [setCam, requestDraw]
+  );
 
   // visual product blocks on the shelf faces, from every pinned item on this
   // floor — off (stockFaces=false) for clean, pin-free maps. On very full
@@ -267,8 +238,8 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
   // they draw ONLY in the searched item's local area, and not at all until
   // something is searched (stocking.ts) — unless fullStocking, the
   // experimental switch, stocks every shelf. Hover highlighting stays off on
-  // those floors either way: it changes the stocking faces, which would
-  // rebuild the whole scene on every hover crossing.
+  // those floors: the stocking would be worked out again for every pin on the
+  // floor at each hover crossing.
   const heavy = stockingIsHeavy(stockPins.length, showItems, fullStocking);
   const hoverLoc = heavy || stockPins.length > HEAVY_PINS ? null : hoverPinLocId;
   const stocking = useMemo<StockItem[]>(
@@ -290,46 +261,55 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
     store.open();
     return () => store.close();
   }, []);
+  const photoUrls = useMemo(() => new Set(stocking.map((s) => s.photo).filter((u): u is string => !!u)), [stocking]);
   useEffect(() => {
-    photos.current!.request(stocking.map((s) => s.photo ?? ''));
+    photos.current!.request(photoUrls);
+  }, [photoUrls]);
+
+  // what stands on each shelf, and the faces it is drawn as. A shelf's faces
+  // are kept while its facings are the same as last time, so a hover that
+  // lifts one facing is one shelf's faces built again — and the one chunk of
+  // the floor that shelf stands in, put on the GPU again (threeScene.ts).
+  const shelfStock = useRef(new Map<string, { items: StockItem[]; faces: Face[] }>());
+  const stockParts = useMemo(() => {
+    const by = new Map<string, StockItem[]>();
+    for (const it of stocking) {
+      const key = it.shelf ?? '';
+      const list = by.get(key);
+      if (list) list.push(it);
+      else by.set(key, [it]);
+    }
+    const next = new Map<string, { items: StockItem[]; faces: Face[] }>();
+    const parts = new Map<string, Face[]>();
+    for (const [key, items] of by) {
+      const old = shelfStock.current.get(key);
+      const faces = old && sameStocking(old.items, items) ? old.faces : buildStockFaces(items);
+      next.set(key, { items, faces });
+      parts.set(key, faces);
+    }
+    shelfStock.current = next;
+    return parts;
   }, [stocking]);
 
-  // static geometry only depends on the floor + elements — build it once, not per frame
-  const sceneFaces = useMemo<Face[]>(() => buildSceneFaces(floor, elements, theme), [floor, elements, theme]);
-
-  // the stocking is NOT its own draw layer: its squares carry no layer, so they
-  // are ordered together with the fixtures' solids (and the floor, grid and
-  // decals apart from both)
-  const stockFacesList = useMemo(() => buildStockFaces(stocking), [stocking]);
-  // the route is NOT in the BSP — shelves would occlude the very line the
-  // shopper is following. It renders as a translucent overlay pass on top.
+  // the floor, and the fixtures: each element's faces are built once per
+  // change to that element, so dragging a shelf across the floor costs it
+  const ground = useMemo(() => groundFaces(floor, theme), [floor, theme]);
+  const fixtureCache = useRef(new Map<string, { el: MapElement; theme: MapTheme; parts: [string, Face[]][] }>());
+  const fixtureFaces = useMemo(() => {
+    const next = new Map<string, { el: MapElement; theme: MapTheme; parts: [string, Face[]][] }>();
+    const parts = new Map<string, Face[]>();
+    for (const el of elements) {
+      const old = fixtureCache.current.get(el.id);
+      const own = old && old.el === el && old.theme === theme ? old.parts : fixtureParts(el, theme);
+      next.set(el.id, { el, theme, parts: own });
+      for (const [key, faces] of own) parts.set(key, faces);
+    }
+    fixtureCache.current = next;
+    return parts;
+  }, [elements, theme]);
+  // the route is drawn over the shelves it passes, never behind them: a layer
+  // of its own, on top
   const routeFacesMemo = useMemo(() => (route && route.length > 1 ? routeFaces(route) : []), [route]);
-  // the classic engine's depth ordering: one tree per draw layer, kept for as
-  // long as that layer's faces are. A change to the stocking (a hover lifts one
-  // facing) re-orders the solids alone — never the floor, the grid or the
-  // decals, which on a big-box floor cost more than the fixtures do. WebGL
-  // needs none of it — the depth buffer does that job — so nothing is built
-  // while WebGL is drawing, and a switch back builds what is missing.
-  const bspLayers = useMemo(() => sceneLayers(sceneFaces, stockFacesList), [sceneFaces, stockFacesList]);
-  // Up to IDLE_BSP_FACES faces still to order are ordered now, in one go.
-  // Past that the work runs a slice at a time in idle time (idleWork.ts), and
-  // until it finishes the map goes on drawing the last trees that did: stale
-  // beats blank, and only a floor's very first frame has nothing to show. The
-  // editor is never made to wait — a dragged fixture must follow the pointer,
-  // and a build begun again on every pointer event would never finish.
-  const bspNow = useMemo<LayeredBSP[] | null>(
-    () => (glReady ? null : edit || unbuiltFaces(bspLayers) < IDLE_BSP_FACES ? buildLayeredBSP(bspLayers) : null),
-    [bspLayers, glReady, edit]
-  );
-  const [bspIdled, setBspIdled] = useState<LayeredBSP[] | null>(null);
-  // withdrawn on unmount and whenever the faces change: the next effect run asks for the work that is wanted now
-  useEffect(() => {
-    if (glReady || bspNow) return;
-    return runWhenIdle(buildLayeredBSPSteps(bspLayers), setBspIdled);
-  }, [bspLayers, glReady, bspNow]);
-  const sceneBSP = bspNow ?? bspIdled;
-  // WebGL on its way draws the map itself in a moment: then there is nothing to explain
-  const preparing = !glReady && !wantGl && sceneBSP === null;
 
   // observe container size
   useEffect(() => {
@@ -512,12 +492,11 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
     return targets;
   }, [stockPins, pins, focusPinId, focusPinIds, showItems, heavy, elements]);
 
-  /** One WebGL frame: the raster, then the overlay both engines share — labels,
-   *  markers, hit positions — on the transparent canvas above it. */
+  /** One frame: the raster, then the overlay over it — labels, markers, hit
+   *  positions — on the transparent canvas above. */
   drawRef.current = () => {
-    const scene = glRef.current;
     const canvas = canvasRef.current;
-    if (!scene || !canvas) return;
+    if (!canvas) return;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     if (canvas.width !== Math.round(size.w * dpr) || canvas.height !== Math.round(size.h * dpr)) {
       canvas.width = Math.round(size.w * dpr);
@@ -526,7 +505,8 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     const c = camRef.current;
-    scene.render(c, size.w, size.h, dpr);
+    const scene = glRef.current;
+    if (scene) scene.render(c, size.w, size.h, dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, size.w, size.h);
     hitsRef.current = drawOverlay(ctx, size.w, size.h, c, elements, {
@@ -535,46 +515,48 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
       routeStart: route && route.length > 1 ? route[0] : null,
       tripStops,
       theme,
-    }, theme);
-  };
-
-  // WebGL: the fixtures, their stocking and the route as geometry — replaced
-  // when the data behind them changes, never for a camera move
-  useEffect(() => {
-    const scene = glRef.current;
-    if (!glReady || !scene) return;
-    scene.setGeometry({ fixtures: sceneFaces, stock: stockFacesList, route: routeFacesMemo }, photos.current!.images);
-    requestDraw();
-  }, [glReady, sceneFaces, stockFacesList, routeFacesMemo, photoTick, requestDraw]);
-
-  // draw on every relevant change
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    if (glReady || !sceneBSP) {
-      requestDraw(); // the WebGL frame above; this canvas then carries only the overlay
-      return;
-    }
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    if (canvas.width !== Math.round(size.w * dpr) || canvas.height !== Math.round(size.h * dpr)) {
-      canvas.width = Math.round(size.w * dpr);
-      canvas.height = Math.round(size.h * dpr);
-    }
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    hitsRef.current = renderScene(ctx, size.w, size.h, cam, elements, {
-      bsp: sceneBSP,
-      images: photos.current!.images,
-      overlayFaces: routeFacesMemo,
-      pins: pins3d,
-      routeStart: route && route.length > 1 ? route[0] : null,
-      tripStops,
-      theme,
       selectedId: edit ? selectedId : null,
       hoverId: edit ? hoverPick : null,
+    }, theme);
+    // photos that arrived are drawn a frame's worth at a time: each frame draws more
+    if (scene && scene.setPhotos(photos.current!.images, requestDraw)) requestDraw();
+  };
+
+  // the floor, the fixtures, their stocking and the route as geometry — each
+  // handed over when the data behind it changes, and never for a camera move.
+  // The floor comes first: how big it is settles how the rest is chunked.
+  const layer = useCallback(
+    (hand: (scene: GlScene) => void) => {
+      if (!glReady || !glRef.current) return;
+      hand(glRef.current);
+      requestDraw();
+    },
+    [glReady, requestDraw]
+  );
+  useEffect(() => {
+    layer((scene) => scene.setGround(ground, floor.width_m, floor.height_m));
+  }, [layer, ground, floor]);
+  useEffect(() => {
+    layer((scene) => scene.setFixtures(fixtureFaces));
+  }, [layer, fixtureFaces]);
+  useEffect(() => {
+    layer((scene) => scene.setStock(stockParts, photoUrls));
+  }, [layer, stockParts, photoUrls]);
+  useEffect(() => {
+    layer((scene) => scene.setRoute(routeFacesMemo));
+  }, [layer, routeFacesMemo]);
+  // photos that have arrived are drawn at once — when they land, and when the
+  // stocking first names one that is already here: no facing shows bare that need not
+  useEffect(() => {
+    layer((scene) => {
+      if (scene.setPhotos(photos.current!.images, requestDraw)) requestDraw();
     });
-  }, [cam, size, floor, elements, route, routeFacesMemo, sceneBSP, theme, edit, selectedId, hoverPick, photoTick, glReady, pins3d, tripStops, requestDraw]);
+  }, [layer, stockParts, photoUrls, photoTick, requestDraw]);
+
+  // a frame for every change the camera or the overlay shows
+  useEffect(() => {
+    requestDraw();
+  }, [cam, size, elements, route, theme, edit, selectedId, hoverPick, glReady, glFailed, pins3d, tripStops, requestDraw]);
 
   // middle-click autoscroll guard — pointerdown preventDefault can't stop it
   useEffect(() => {
@@ -892,21 +874,18 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
 
   return (
     <>
-      {/* the WebGL raster, under the canvas above it once the engine is in;
-          the page's sky shows through where nothing is drawn */}
-      {wantGl && (
-        <canvas
-          ref={glCanvasRef}
-          className="map3d-gl"
-          aria-hidden="true"
-          style={{ background: `linear-gradient(${theme.skyTop}, ${theme.skyBottom})` }}
-        />
-      )}
+      {/* the WebGL raster, under the canvas above it; the page's sky shows through where nothing is drawn */}
+      <canvas
+        ref={glCanvasRef}
+        className="map3d-gl"
+        aria-hidden="true"
+        style={{ background: `linear-gradient(${theme.skyTop}, ${theme.skyBottom})` }}
+      />
       <canvas
         ref={canvasRef}
-        // which engine painted this canvas: 'classic', or 'webgl' once it
-        // carries only the overlay (labels, markers) above the raster
-        data-engine={glReady ? 'webgl' : 'classic'}
+        // 'loading' until three.js has drawn the raster; from then on 'webgl':
+        // this canvas carries only the overlay (labels, markers) above it
+        data-engine={glReady ? 'webgl' : 'loading'}
         onContextMenu={(e) => e.preventDefault()}
         style={{
           width: '100%', height: '100%', display: 'block', touchAction,
@@ -926,8 +905,6 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
         aria-label="3D store map"
       />
       {preparing && (
-        // a big floor is still being put in draw order for its very first
-        // frame — the one moment the classic engine has nothing to show
         <div
           className="map-hint"
           role="status"
