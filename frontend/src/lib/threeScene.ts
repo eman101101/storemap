@@ -759,8 +759,11 @@ interface Built {
   opaque: MeshData | null;
   faint: Map<number, MeshData>;
   pages: Map<number, MeshData>;
-  /** The chunk of floor it lies in: that of its first corner, however far it runs. */
-  chunk: string;
+  /** The corner its chunk is found from — that of its first face, however far
+   *  the part runs. Null when it has nothing to draw. The chunk is not kept
+   *  here: it is found again each time the layer is laid out, in whatever size
+   *  the floor is cut into by then. */
+  origin: { x: number; y: number } | null;
 }
 
 /**
@@ -819,10 +822,12 @@ class ChunkLayer {
     }
   }
 
-  resize(chunkM: number): void {
-    if (chunkM === this.chunkM) return;
+  /** The floor is cut differently: every chunk goes, to be laid out again in the new size. True when the size changed. */
+  resize(chunkM: number): boolean {
+    if (chunkM === this.chunkM) return false;
     this.chunkM = chunkM;
-    this.clear(); // the chunks are drawn from their own data: the next set of it lays them out anew
+    this.clear();
+    return true;
   }
 
   clear(): void {
@@ -939,6 +944,8 @@ export class GlScene {
   private stock: ChunkLayer;
   /** What each part was built into, by id — kept while that part's faces are the same array they were. */
   private built = { fixtures: new Map<string, Built>(), stock: new Map<string, Built>() };
+  /** The parts each layer was last given: what it is laid out again from when the floor is cut differently. */
+  private shown = { fixtures: null as Iterable<[string, Face[]]> | null, stock: null as Iterable<[string, Face[]]> | null };
   private shownPhotos: Set<string> = new Set();
   private floor: { w: number; h: number } | null = null;
   private sized = { w: 0, h: 0, dpr: 0 };
@@ -965,16 +972,28 @@ export class GlScene {
 
   /**
    * The floor slab, its grid and how big the floor is — which settles how the
-   * other layers are cut into chunks.
+   * other layers are cut into chunks. When that changes, the fixtures and the
+   * stocking are laid out again in the new chunks from the parts they were
+   * last given: nothing else hands them over for a floor of another size, and
+   * they are not built again to do it.
    */
   setGround(faces: Face[], widthM: number, heightM: number): void {
     if (!this.floor || this.floor.w !== widthM || this.floor.h !== heightM) {
       this.floor = { w: widthM, h: heightM };
       const size = chunkSizeFor(widthM, heightM);
-      this.fixtures.resize(size);
+      const refit = this.fixtures.resize(size);
       this.stock.resize(size);
+      if (refit) {
+        if (this.shown.fixtures) this.syncParts(this.fixtures, this.built.fixtures, this.shown.fixtures, false);
+        if (this.shown.stock) this.syncParts(this.stock, this.built.stock, this.shown.stock, true);
+      }
     }
     this.ground.set(faces);
+  }
+
+  /** A layer's parts, kept for the next time the layer has to be laid out again. */
+  private static keep(parts: Iterable<[string, Face[]]>): Iterable<[string, Face[]]> {
+    return parts instanceof Map ? parts : [...parts]; // a Map can be walked again; anything else may be a one-way iterator
   }
 
   /**
@@ -984,6 +1003,7 @@ export class GlScene {
    * on the GPU: moving one shelf costs that shelf.
    */
   setFixtures(parts: Iterable<[string, Face[]]>): void {
+    this.shown.fixtures = GlScene.keep(parts);
     this.syncParts(this.fixtures, this.built.fixtures, parts, false);
   }
 
@@ -1002,6 +1022,7 @@ export class GlScene {
       this.shownPhotos = photos;
       if (this.atlas.claim(photos)) this.built.stock.clear();
     }
+    this.shown.stock = GlScene.keep(parts);
     this.syncParts(this.stock, this.built.stock, parts, true);
   }
 
@@ -1057,11 +1078,12 @@ export class GlScene {
       shown.add(id);
       let part = kept.get(id);
       if (!part || part.faces !== faces) {
-        part = this.buildPart(faces, photos, layer.chunkM);
+        part = this.buildPart(faces, photos);
         kept.set(id, part);
       }
-      if (!part.chunk) continue;
-      const chunk = chunks.get(part.chunk) ?? newChunk();
+      if (!part.origin) continue;
+      const key = chunkKey(part.origin.x, part.origin.y, layer.chunkM);
+      const chunk = chunks.get(key) ?? newChunk();
       if (part.opaque) {
         chunk.signature.push(part.opaque);
         chunk.opaque.push(part.opaque);
@@ -1074,14 +1096,14 @@ export class GlScene {
         chunk.signature.push(data);
         addFace(chunk.photos, page, data);
       }
-      chunks.set(part.chunk, chunk);
+      chunks.set(key, chunk);
     }
     for (const id of kept.keys()) if (!shown.has(id)) kept.delete(id);
     layer.sync(chunks);
   }
 
   /** One part's faces, sorted by what they are drawn with: solid, see-through, or a page of photos. */
-  private buildPart(faces: Face[], photos: boolean, chunkM: number): Built {
+  private buildPart(faces: Face[], photos: boolean): Built {
     const solid: Face[] = [];
     const faint = new Map<number, Face[]>();
     const pages = new Map<number, Face[]>();
@@ -1092,14 +1114,14 @@ export class GlScene {
       else if ((f.alpha ?? 1) < 1) addFace(faint, f.alpha!, f);
       else solid.push(f);
     }
-    const part: Built = { faces, opaque: buildMesh(solid), faint: new Map(), pages: new Map(), chunk: '' };
+    const part: Built = { faces, opaque: buildMesh(solid), faint: new Map(), pages: new Map(), origin: null };
     for (const [alpha, list] of faint) {
       const data = buildMesh(list);
       if (data) part.faint.set(alpha, data);
     }
     for (const [page, list] of pages) part.pages.set(page, buildMesh(list, (f) => this.atlas.rect(f.photo!))!);
     const first = faces[0]?.pts[0];
-    if (part.opaque || part.faint.size || part.pages.size) part.chunk = first ? chunkKey(first.x, first.y, chunkM) : '';
+    if (first && (part.opaque || part.faint.size || part.pages.size)) part.origin = first;
     return part;
   }
 }
