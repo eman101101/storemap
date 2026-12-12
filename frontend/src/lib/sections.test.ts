@@ -4,7 +4,7 @@ import { describe, it, expect } from 'vitest';
 import { buildSections, searchSections, type Box, type Section } from './sections';
 import { parseElement } from '../types';
 import type { MapElement, MapElementRow } from '../types';
-import type { MapPin } from '../components/MapCanvas';
+import type { MapPin } from '../types';
 import type { RectGeom } from '../types';
 
 const row = (o: Partial<MapElementRow>) => parseElement({ floor_id: 'f1', color: '', meta: '', z_index: 1, ...o } as MapElementRow);

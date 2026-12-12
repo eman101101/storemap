@@ -10,10 +10,8 @@
  * The dump has to fit one invocation of that cron — on the Free plan's limits,
  * the owner's plan being unknown: 50 queries to D1, 128 MB of memory. So it is
  * planned before a row is read (three queries say what every table holds), then
- * read as at most 40 batches, none heavier than 8 MiB or holding more than
- * 20,000 rows. D1 counts a batch as one query, so the pages of a dozen narrow
- * tables are one query, and a 240,000-row store takes about fifteen. What does
- * not fit is left out and named in the manifest; nothing is guessed at.
+ * read in a budget of batches (DumpLimits, below). What does not fit is left
+ * out and named in the manifest; nothing is guessed at.
  *
  * A dump holds what D1 holds — app_settings, with the session secret and the
  * Shopify credential key, among it. Treat a dump exactly like the database.
@@ -34,7 +32,8 @@ export interface BackupManifest {
 export interface DumpLimits {
   /** Read batches. The schema and the plan take three queries; these are the
    *  rest of the 50 D1 answers an invocation on the Free plan gets — and a
-   *  batch is one of them, whatever it carries. */
+   *  batch is one of them, whatever it carries. So the pages of a dozen narrow
+   *  tables go as one, and a 240,000-row store takes about fifteen. */
   readBudget: number;
   /** A read batch never weighs more than this, plus the one row that crossed
    *  a boundary: well under D1's 50 MB result cap, and a small share of the

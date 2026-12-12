@@ -7,9 +7,9 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), 'VITE_');
 
   // Stamped into every build. A public store map is asked for under it (see
-  // api.publicStore): the offline service worker keeps maps for 30 days and
-  // shows the saved one first, so without the stamp the first visit after a
-  // deploy would get the previous build's map — another layout, other shelf ids.
+  // api.publicStore): the offline service worker saves a map under its address,
+  // so without the stamp a visit with no signal after a deploy would fall back
+  // to the previous build's map — another layout, other shelf ids.
   //
   // A build that names its stamp (npm run deploy in worker/, and CI, pass the
   // commit as VITE_BUILD_ID) makes the very same files as any other build of
@@ -27,6 +27,10 @@ export default defineConfig(({ mode }) => {
     },
     server: {
       port: 5173,
+      // the code the page shares with the Worker is kept at the repo's root
+      // (shared/), outside this package: a dev server may only serve from
+      // inside the package unless it is told otherwise
+      fs: { allow: ['..'] },
       proxy: {
         '/api': 'http://localhost:8787',
         '/uploads': 'http://localhost:8787',

@@ -6,7 +6,7 @@
  */
 import type { MapElement, Product, ProductLocation, RectGeom } from '../types';
 import type { WorldPt } from './geometry';
-import { metaOf } from '../types';
+import { metaOf, asNumber, metaNumber } from '../types';
 
 export interface ShelfPin {
   location: ProductLocation;
@@ -205,7 +205,7 @@ export function computeShelfLayout(shelf: MapElement, pins: ShelfPin[]): ShelfLa
     return {
       product,
       locationId: location.id,
-      u: Math.min(1, Math.max(0, typeof meta.u === 'number' ? meta.u : local.x / physWidth)),
+      u: Math.min(1, Math.max(0, metaNumber(meta, 'u', local.x / physWidth))),
       level,
       // per-item width (meta.w, set in the planogram editor) wins over the
       // shelf-wide default
@@ -416,8 +416,8 @@ export function facingFootprints(
     const m = metaOf(l);
     return {
       u: worldToShelfLocal(r, l).x / r.w,
-      w: (typeof m.w === 'number' ? m.w : defaultW) / r.w,
-      level: typeof m.shelf_level === 'number' ? m.shelf_level : 1,
+      w: (metaNumber(m, 'w', defaultW)) / r.w,
+      level: metaNumber(m, 'shelf_level', 1),
     };
   });
 }
@@ -447,13 +447,13 @@ export function findFreeFacingU(
 }
 
 function clampInt(v: unknown, min: number, max: number): number | null {
-  const n = Number(v);
-  if (!Number.isFinite(n)) return null;
+  const n = asNumber(v);
+  if (n === undefined) return null;
   return Math.min(max, Math.max(min, Math.round(n)));
 }
 
 function clampNum(v: unknown, min: number, max: number): number | null {
-  const n = Number(v);
-  if (!Number.isFinite(n)) return null;
+  const n = asNumber(v);
+  if (n === undefined) return null;
   return Math.min(max, Math.max(min, n));
 }

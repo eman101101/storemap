@@ -5,28 +5,27 @@ import MapCanvas from './MapCanvas';
 import { shelfContaining } from '../lib/departments';
 import Map3D from './Map3D';
 import ShelfDetail from './ShelfDetail';
-import SearchBox, { searchHits, type SearchHit } from './SearchBox';
+import SearchBox, { searchHits } from './SearchBox';
+import { useShelfWindow } from './useShelfWindow';
+import { useTrip } from './useTrip';
 import { BlockText } from './GridHero';
 import { CameraPad, CameraToggle, ZoomPad, copyToClipboard } from './ui';
 import type {
-  Floor, MapElement, Product, ProductLocation, PublicStorePayload, SearchResult, ShelfWindowSlot,
+  Floor, MapElement, Product, ProductLocation, PublicStorePayload, SearchHit, SearchResult, ShelfWindowSlot,
 } from '../types';
-import { parseElement, locationFlags, groupDisplayName, metaOf, isShelfRect } from '../types';
+import { parseElement, locationFlags, groupDisplayName, metaOf, metaString, isShelfRect } from '../types';
 import type { Viewport, WorldPt } from '../lib/geometry';
-import { buildNavGrid, computeRoute, computeTrip, pickStartPoint, WALK_M_PER_MIN, type NavGrid, type TourStop } from '../lib/navgrid';
+import { buildNavGrid, computeRoute, pickStartPoint, WALK_M_PER_MIN, type NavGrid } from '../lib/navgrid';
 import { buildSections, searchSections, type Box, type Section } from '../lib/sections';
 import { computeShelfLayout } from '../lib/shelfLayout';
-import {
-  addWindow, closestFacing, facingPlace, missingStretches, openStrip, shelfFacings, stripColumns, whereOnShelf, windowFor,
-  type ShelfStrip,
-} from '../lib/shelfWindow';
+import { closestFacing, facingPlace, shelfFacings, whereOnShelf } from '../lib/shelfWindow';
 import { buildGroupPins } from '../lib/itemGroups';
 import { BROWSE_ROWS, browseHits, mergePage, moreToSee, searchesOnServer } from '../lib/productPage';
 import { parseListParam, listUrl, linesToList, fuzzyMatch } from '../lib/shopList';
 import { formatStoreHours } from '../lib/storeHours';
 import { getViewPref, setViewPref, getStockingPref, setStockingPref, STOCKING_EVENT, type StockingPref } from '../lib/prefs';
 import { HEAVY_PINS } from '../lib/stocking';
-import { fitCamera, MODERN_THEME, DARK_THEME, DIST_MIN, DIST_MAX, type Camera3D } from '../lib/render3d';
+import { fitCamera, cameraStep, MODERN_THEME, DARK_THEME, type Camera3D } from '../lib/render3d';
 import { useAuth } from '../contexts';
 import { useTheme } from '../theme';
 import ThemeSettings from './ThemeSettings';
@@ -129,19 +128,11 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   // planogram straight away (the fixture) or to route the shopper to one item
   // of it (the pin); the shopper asked for the group, not for an item.
   const [groupSheetId, setGroupSheetId] = useState<string | null>(null);
-  // a store with a loaded catalogue keeps its generated SKUs on the server:
+  // A store with a loaded catalogue keeps its generated SKUs on the server:
   // the search goes there, and a shelf's planogram is fetched a stretch at a
-  // time, as the shopper scrolls the shelf (loadWindow / seeStretch below)
-  const [shelfWin, setShelfWin] = useState<{ shelfId: string; openAt: number | null; strip: ShelfStrip | null; loading: boolean } | null>(null);
-  /** what has been fetched of each shelf asked for, so one opened again starts where it was left */
-  const strips = useRef(new Map<string, ShelfStrip>());
-  /** the stretch of the open shelf on screen, margin and all: what is fetched around */
-  const winWant = useRef<{ shelfId: string; from: number; to: number } | null>(null);
-  /** one window at a time. A scroll asks for a new stretch every frame, and each answer says what is still missing. */
-  const winBusy = useRef(false);
-  /** after a window that could not be fetched, the moment asking may resume — a scroll must not hammer a server that is down */
-  const winRetryAt = useRef(0);
-  const WIN_RETRY_MS = 4000;
+  // time, as the shopper scrolls the shelf (useShelfWindow).
+  const shelfWindow = useShelfWindow(data?.store.slug ?? null);
+  const { open: shelfWin } = shelfWindow;
   /** where a catalogue item faces, as the server said it (an item picked twice is not asked twice) */
   const facingsOf = useRef(new Map<string, ShelfWindowSlot[]>());
   /** the catalogue items the shopper has been sent to — each one's pin on the map */
@@ -156,8 +147,6 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   // the store opens in 3D unless this device chose 2D (Account → Settings)
   const [view3d, setView3d] = useState(() => getViewPref() === '3d');
   const [route, setRoute] = useState<FloorRoute | null>(null);
-  // multi-stop trip: ordered stops + routed legs
-  const [trip, setTrip] = useState<{ product: Product; loc: ProductLocation }[]>([]);
   // a section picked in the search — an aisle, a department, an area, a shelf group: its shelves light
   // up on the map, the walk is drawn to it and its shelf groups are listed in a card
   const [section, setSection] = useState<Section | null>(null);
@@ -262,6 +251,13 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
     listSeeded.current = false;
     reportOpened.current = false;
   }
+  /** The focus, the facing to send to and the trip as they are at the moment
+   *  an effect runs (each is assigned below, where it is made). The link's
+   *  two effects read them through here: keyed on the store and on the link
+   *  alone, they do not run again each time the map changes under them. */
+  const focusResultRef = useRef<(target: SearchHit | Product, facing?: ProductLocation) => void>(() => {});
+  const addToTripRef = useRef<(product: Product, facing?: ProductLocation) => void>(() => {});
+  const nearestFacingRef = useRef<<T extends { location: ProductLocation }>(facings: T[]) => T | undefined>(() => undefined);
   useEffect(() => {
     if (!data || deepLinked.current) return;
     const p = params.get('p');
@@ -272,7 +268,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
     const product = data.products.find((x) => x.id === p || x.name === p);
     if (product) {
       deepLinked.current = true;
-      focusResult(product);
+      focusResultRef.current(product);
       return;
     }
     // an item the payload did not carry (a catalogue's, or one past the map's
@@ -282,12 +278,12 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
     api.publicProduct(data.store.slug, p)
       .then(({ product: found }) => {
         deepLinked.current = true;
-        focusResult({ product: found, located: true, focusId: null, sub: [] });
+        focusResultRef.current({ product: found, located: true, focusId: null, sub: [] });
       })
       .catch(() => {
         deepLinked.current = true;
       });
-  }, [data, params]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [data, params, slug]);
 
   // /s/:slug?list=<id,name,…> — a shopping list in the link routes the shopper
   // through every item as one trip. Payload items resolve at once; catalogue
@@ -298,7 +294,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
     if (!data || listSeeded.current || !list) return;
     listSeeded.current = true;
     const entries = parseListParam(list, data.products);
-    entries.filter((e) => e.found).forEach((e) => e.product && addToTrip(e.product));
+    entries.filter((e) => e.found).forEach((e) => e.product && addToTripRef.current(e.product));
     const misses = entries.filter((e) => !e.found).map((e) => e.raw);
     setListMisses(misses);
     // a store that keeps items on the server (a catalogue's, or all past the
@@ -310,15 +306,15 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
         api.publicProduct(data.store.slug, raw)
           .then(({ product, facings }) => {
             facingsOf.current.set(product.id, facings);
-            const chosen = nearestFacing(facings);
+            const chosen = nearestFacingRef.current(facings);
             if (!chosen) return; // the item is stocked nowhere on the map
-            addToTrip(product, chosen.location);
+            addToTripRef.current(product, chosen.location);
             setListMisses((m) => m.filter((x) => x !== raw));
           })
           .catch(() => { /* genuinely not in the store — it stays in the misses */ });
       });
     }
-  }, [data, params]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [data, params]);
 
   // /s/:slug?p=<id>&report=1 — the shopper asked to report, was sent to sign
   // in, and came back to the same URL. The ?p= effect has already latched by
@@ -357,7 +353,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
     } else if (e.key === '3') {
       switchView(true);
     } else if (e.key === 'Escape') {
-      setTrip([]);
+      trip.clear();
       clearRoute();
     }
   };
@@ -427,8 +423,8 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   // The shelf a group pin belongs to: the persisted meta.shelfId wins; seeded
   // and legacy pins carry none, so fall back to the shelf the pin sits on.
   const shelfIdOfPin = (loc: { x: number; y: number; floor_id: string; meta?: string | null }): string | null => {
-    const sid = metaOf(loc).shelfId; // absent: the pin's position decides
-    if (typeof sid === 'string' && sid) return sid;
+    const sid = metaString(metaOf(loc), 'shelfId', ''); // absent: the pin's position decides
+    if (sid) return sid;
     return shelfContaining(loc.x, loc.y, elements.filter((e) => e.floor_id === loc.floor_id));
   };
 
@@ -522,16 +518,25 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   const hits = !paged || hasSearch ? (isRemote ? remoteHits : localHits) : browse;
   const matching = useMemo(() => hits.map((h) => h.product), [hits]);
   const productIds = useMemo(() => new Set(matching.map((p) => p.id)), [matching]);
+  // E3: the nav grid only changes with the fixtures — build it once, reuse for
+  // every route/trip computation on this floor.
+  const navGrid = useMemo<NavGrid | null>(
+    () => (floor ? buildNavGrid(floor, elements.filter((e) => e.floor_id === floor.id)) : null),
+    [floor, elements]
+  );
+  // multi-stop trip: the shopper's stops, and the walk between them
+  const trip = useTrip({ floor, elements, navGrid });
+
   // the map preview stays clean — items appear only while searching, and the
   // selected item's pin remains afterwards
   const searchedPins: Pin[] = useMemo(() => {
     if (!data || !floor) return [];
-    const tripIds = trip.map((t) => t.product.id);
+    const tripIds = trip.stops.map((t) => t.product.id);
     const wanted = hasSearch
       ? productIds
       : focusProduct
         ? new Set([focusProduct.id, ...tripIds])
-        : trip.length
+        : trip.stops.length
           ? new Set(tripIds)
           : null;
     if (!wanted) return [];
@@ -560,7 +565,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
       }
     }
     return out;
-  }, [data, floor, productIds, hasSearch, focusProduct, remotePins, trip, groupPins]);
+  }, [data, floor, productIds, hasSearch, focusProduct, remotePins, trip.stops, groupPins]);
 
   // the loaded items by id — every pin looks its item up here: a store that
   // pages grows with every page, and a lookup each stays cheap where a search
@@ -583,19 +588,24 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   }, [data, productById, ownFloorId]);
   /** The pins of some shelves — each one's own group pin (a shelf with none of
    *  its own: its first plain facing), at most one per shelf. */
-  const groupPinsOf = (shelfIds: string[]): Pin[] => {
-    const wanted = new Set(shelfIds);
-    const byShelf = new Map<string, Pin>();
-    for (const p of ownPins) {
-      if (locationFlags(p.location).groupOnly) continue;
-      const shelfId = groupPins.shelfIdOf(p.location);
-      if (!shelfId || !wanted.has(shelfId)) continue;
-      const seen = byShelf.get(shelfId);
-      if (!seen || locationFlags(p.location).groupPin) byShelf.set(shelfId, p);
-    }
-    return [...byShelf.values()];
-  };
-  const sectionPins = useMemo(() => (section ? groupPinsOf(section.shelfIds) : []), [section?.key, ownPins, groupPins]); // eslint-disable-line react-hooks/exhaustive-deps
+  const groupPinsOf = useCallback(
+    (shelfIds: string[]): Pin[] => {
+      const wanted = new Set(shelfIds);
+      const byShelf = new Map<string, Pin>();
+      for (const p of ownPins) {
+        if (locationFlags(p.location).groupOnly) continue;
+        const shelfId = groupPins.shelfIdOf(p.location);
+        if (!shelfId || !wanted.has(shelfId)) continue;
+        const seen = byShelf.get(shelfId);
+        if (!seen || locationFlags(p.location).groupPin) byShelf.set(shelfId, p);
+      }
+      return [...byShelf.values()];
+    },
+    [ownPins, groupPins]
+  );
+  // A section picked again is kept as the object it already was (focusSection),
+  // so this is rebuilt only for another section, or when the floor's pins are.
+  const sectionPins = useMemo(() => (section ? groupPinsOf(section.shelfIds) : []), [section, groupPinsOf]);
   // while a section is showing and nothing is being searched, the maps carry its shelves' pins
   const pins: Pin[] = useMemo(() => (!hasSearch && section ? sectionPins : searchedPins), [hasSearch, section, sectionPins, searchedPins]);
   // …and its shelves are outlined
@@ -611,16 +621,18 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   const sections = useMemo(() => (floor ? buildSections(floorEls, ownPins) : []), [floor, floorEls, ownPins]);
   const sectionHits = useMemo(() => searchSections(sections, search), [sections, search]);
 
-  const shelfById = (id: string | null | undefined): MapElement | null =>
-    (id ? elements.find((e) => e.id === id && e.type === 'shelf') ?? null : null);
-
-  const selectedShelf = useMemo(() => shelfById(shelfPopupId), [shelfPopupId, elements]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shelfById = useCallback(
+    (id: string | null | undefined): MapElement | null =>
+      (id ? elements.find((e) => e.id === id && e.type === 'shelf') ?? null : null),
+    [elements]
+  );
+  const selectedShelf = useMemo(() => shelfById(shelfPopupId), [shelfPopupId, shelfById]);
   // the group whose card is showing
-  const groupSheet = useMemo(() => shelfById(groupSheetId), [groupSheetId, elements]); // eslint-disable-line react-hooks/exhaustive-deps
+  const groupSheet = useMemo(() => shelfById(groupSheetId), [groupSheetId, shelfById]);
   // the shelf the item in the sheet was sent to — powers the sheet's "View shelf" button
   const sheetShelf = useMemo(
     () => (sentTo && sentTo.productId === sheetProduct?.id ? shelfById(sentTo.shelfId) : null),
-    [sentTo, sheetProduct?.id, elements] // eslint-disable-line react-hooks/exhaustive-deps
+    [sentTo, sheetProduct?.id, shelfById]
   );
   // …and the sheet says where on that shelf to look, in the words of the planogram
   const sheetPlace = useMemo(() => {
@@ -633,67 +645,14 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
       text: `in ${groupDisplayName(shelf) ?? 'its shelf'} · ${whereOnShelf(sentTo.u, sentTo.level ?? 1, computeShelfLayout(shelf, [])?.levels ?? 1)}`,
       more: n > 0 ? ` · also in ${n} other ${n === 1 ? 'place' : 'places'} — this is the closest` : '',
     };
-  }, [sentTo, sheetProduct?.id, elements]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sentTo, sheetProduct?.id, shelfById]);
 
   const activeRoute = route && floor && route.floorId === floor.id ? route : null;
   const walkMin = activeRoute ? Math.max(1, Math.round(activeRoute.distanceM / WALK_M_PER_MIN)) : 0;
 
-  // E3: the nav grid only changes with the fixtures — build it once, reuse for
-  // every route/trip computation on this floor.
-  const navGrid = useMemo<NavGrid | null>(
-    () => (floor ? buildNavGrid(floor, elements.filter((e) => e.floor_id === floor.id)) : null),
-    [floor, elements]
-  );
-
-  // ---- multi-stop trip: route every leg, order stops greedily, describe turns ----
-  const tripResult = useMemo(() => {
-    if (!data || !floor || trip.length < 1) return null;
-    const stops: TourStop[] = trip
-      .filter((t) => t.loc.floor_id === floor.id)
-      .map((t) => ({ productId: t.product.id, name: t.product.name, point: { x: t.loc.x, y: t.loc.y } }));
-    if (!stops.length) return null;
-    const tour = computeTrip(floor, elements.filter((e) => e.floor_id === floor.id), stops, {}, navGrid ?? undefined);
-    if (!tour) return null;
-    // wayfinding text per leg: compass word + distance + nearest shelf label
-    const legs = tour.legs.map((leg, i) => {
-      const a = leg[0];
-      const b = leg[leg.length - 1];
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const dist = Math.round(Math.hypot(dx, dy));
-      const dirs = ['east', 'south-east', 'south', 'south-west', 'west', 'north-west', 'north', 'north-east'];
-      const ang = Math.atan2(-dy, dx); // screen y-down → compass
-      const word = dirs[Math.round(((ang / Math.PI) * 4 + 8)) % 8];
-      const mid = leg[Math.floor(leg.length / 2)];
-      let near = '';
-      let nd = 6;
-      for (const el of elements) {
-        if (el.type !== 'shelf' || !el.label) continue;
-        const r = el.geom as { x: number; y: number; w?: number; h?: number };
-        const cx = r.x + (r.w ?? 0) / 2;
-        const cy = r.y + (r.h ?? 0) / 2;
-        const d = Math.hypot(cx - mid.x, cy - mid.y);
-        if (d < nd) {
-          nd = d;
-          near = el.label.split('·')[0].trim();
-        }
-      }
-      return {
-        productId: tour.order[i].productId,
-        to: tour.order[i].name,
-        text: `${dist > 0 ? dist + ' m ' : ''}${word}${near ? ` past ${near}` : ''}`,
-      };
-    });
-    return { tour, legs };
-  }, [data, floor, trip, elements, navGrid]);
-  const tripLegsFlat = useMemo(
-    () => (tripResult ? tripResult.tour.legs.flat() : null),
-    [tripResult]
-  );
-
   // live announcement for screen readers (A3/G1): route/trip state as text
-  const liveMessage = tripResult
-    ? `Trip with ${tripResult.tour.order.length} stops, ${Math.round(tripResult.tour.totalM)} meters total, about ${Math.max(1, Math.round(tripResult.tour.totalM / WALK_M_PER_MIN))} minutes.`
+  const liveMessage = trip.result
+    ? `Trip with ${trip.result.tour.order.length} stops, ${Math.round(trip.result.tour.totalM)} meters total, about ${Math.max(1, Math.round(trip.result.tour.totalM / WALK_M_PER_MIN))} minutes.`
     : activeRoute
       ? `Route to ${section?.name ?? focusProduct?.name ?? 'item'}: ${Math.round(activeRoute.distanceM)} meters, about ${walkMin} minute${walkMin === 1 ? '' : 's'}.`
       : '';
@@ -833,6 +792,9 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
 
   /** A catalogue item (not in the payload): the server says where it faces,
    *  then it lands on the map like any item. */
+  nearestFacingRef.current = nearestFacing;
+  focusResultRef.current = focusResult;
+
   const focusRemote = async (product: Product, picked: ProductLocation | null): Promise<void> => {
     if (!data) return;
     const seq = ++focusSeq.current;
@@ -881,7 +843,8 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
     setFocusProduct(null);
     setHighlightFacingId(null);
     setSentTo(null);
-    setSection(picked);
+    // the same section again is left as the object it was: nothing downstream is rebuilt for it
+    setSection((current) => (current?.key === picked.key ? current : picked));
     const middle = { x: (picked.box.x0 + picked.box.x1) / 2, y: (picked.box.y0 + picked.box.y1) / 2 };
     // the shelves nearest the entrance the shopper is taken to come from — of
     // those, the one with the shortest walk is where the route ends
@@ -908,84 +871,17 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
     setRoute(best.route ? { floorId: floor.id, points: best.route.points, distanceM: best.route.distanceM } : null);
   };
 
-  /**
-   * Fetch what is missing of the stretch of shelf on screen — one window at a
-   * time, and only what is missing: each answer is folded into the shelf's
-   * strip and this runs again, until the stretch is covered. A scroll asks
-   * for a new stretch every frame; the ask in hand is let finish first.
-   */
-  const pumpWindow = useCallback(() => {
-    const want = winWant.current;
-    if (winBusy.current || !data || !want) return;
-    const { shelfId } = want;
-    const strip = strips.current.get(shelfId);
-    const gap = (strip ? missingStretches(strip.loaded, want.from, want.to) : [[want.from, want.to] as [number, number]])[0];
-    if (!gap || Date.now() < winRetryAt.current) return;
-    // the widest window there is: it covers what is missing and what a scroll
-    // is about to reach, laid onward from what the shelf already has
-    const ask = windowFor(gap[0], gap[1], strip?.loaded, stripColumns(strip));
-    winBusy.current = true;
-    setShelfWin((s) => (s?.shelfId === shelfId ? { ...s, loading: true } : s));
-    api.shelfWindow(data.store.slug, shelfId, ask.u, ask.each)
-      .then((win) => {
-        // kept for its own shelf, whatever is open now: one switched away from mid-fetch has it when it comes back
-        strips.current.set(shelfId, addWindow(strips.current.get(shelfId) ?? openStrip(win), win));
-        setShelfWin((s) => (s?.shelfId === shelfId ? { ...s, strip: strips.current.get(shelfId) ?? null, loading: false } : s));
-      })
-      .catch(() => {
-        // keep what the shelf already shows; a first window that cannot be
-        // fetched leaves the store's own facings, and the planogram says so
-        winRetryAt.current = Date.now() + WIN_RETRY_MS;
-        setShelfWin((s) => (s?.shelfId === shelfId ? { ...s, loading: false } : s));
-      })
-      .finally(() => {
-        winBusy.current = false;
-        pumpWindow();
-      });
-  }, [data]);
-
-  /**
-   * Have a shelf's planogram around a place (0..1 from its left end) — that
-   * of the item the shopper is being sent to, or the left end. Its first
-   * window is fetched there; from then on what is fetched is whatever of the
-   * shelf the planogram scrolls to (seeStretch).
-   */
-  const loadWindow = (shelfId: string, u: number | null | undefined) => {
-    if (!data) return;
-    const at = Math.min(1, Math.max(0, u ?? 0));
-    winRetryAt.current = 0; // a shelf asked for afresh is asked for now, whatever went before
-    winWant.current = { shelfId, from: at, to: at };
-    const openAt = u == null ? null : at;
-    setShelfWin((s) =>
-      s?.shelfId === shelfId ? { ...s, openAt } : { shelfId, openAt, strip: strips.current.get(shelfId) ?? null, loading: true }
-    );
-    pumpWindow();
-  };
-
-  /** The planogram has scrolled: fetch what is missing of the stretch now on
-   *  screen. The same function from render to render, so the planogram reports
-   *  a stretch only when it changes. */
-  const shelfAskedFor = shelfWin?.shelfId ?? null;
-  const seeStretch = useCallback(
-    (from: number, to: number) => {
-      if (!shelfAskedFor) return;
-      winWant.current = { shelfId: shelfAskedFor, from, to };
-      pumpWindow();
-    },
-    [shelfAskedFor, pumpWindow]
-  );
-
   /** Close the planogram: nothing is on screen to fetch for. */
   const closeShelf = () => {
     setShelfPopupId(null);
-    winWant.current = null;
+    shelfWindow.stop();
   };
 
   /** Open a shelf's planogram — for a catalogue store around `u`, by default
    *  around the item the shopper is being sent to if it is on this shelf. */
   const openShelf = (shelfId: string, u?: number | null) => {
     setGroupSheetId(null);
-    if (isCatalog) loadWindow(shelfId, u ?? (sentTo?.shelfId === shelfId ? sentTo.u : null));
+    if (isCatalog) shelfWindow.load(shelfId, u ?? (sentTo?.shelfId === shelfId ? sentTo.u : null));
     setShelfPopupId(shelfId);
   };
 
@@ -994,7 +890,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   const tapShelf = (shelfId: string) => {
     setSheetProduct(null);
     setGroupSheetId(shelfId);
-    if (isCatalog) loadWindow(shelfId, sentTo?.shelfId === shelfId ? sentTo.u : null);
+    if (isCatalog) shelfWindow.load(shelfId, sentTo?.shelfId === shelfId ? sentTo.u : null);
   };
 
   const onPinTap = (productId: string) => {
@@ -1015,25 +911,9 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
     if (p) focusResult(p);
   };
 
-    if (error) {
-    return (
-      <main className="viewer-error">
-        <div className="empty-state card">
-          <h3>Store not found</h3>
-          <p>This store doesn't exist or isn't published yet.</p>
-          <Link className="btn" to="/">StoreMap home</Link>
-        </div>
-      </main>
-    );
-  }
-  if (!data || !floor) {
-    return (
-      <main className="viewer-loading" role="status">
-        <p className="muted">Loading map…</p>
-      </main>
-    );
-  }
-
+  // Declared above the early returns on purpose: the keyboard handler (onKeyRef
+  // above) is re-bound on every render, the "Store not found" screen included,
+  // and Escape clears the route there too.
   const clearRoute = () => {
     setSection(null);
     setRoute(null);
@@ -1042,6 +922,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
     setHighlightFacingId(null);
     setSentTo(null);
     setSheetProduct(null);
+    trip.clear();
   };
 
   /** Add an item as the next trip stop (A1). `facing` is one the shopper
@@ -1061,9 +942,29 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
         : null;
     if (!loc) return;
     if (notInPayload) setRemotePins((list) => (list.some((x) => x.product.id === product.id) ? list : [...list, { location: loc, product }]));
-    setTrip((t) => (t.some((x) => x.product.id === product.id) ? t : [...t, { product, loc }]));
+    trip.add(product, loc);
     setSheetProduct(null);
   };
+  addToTripRef.current = addToTrip;
+
+    if (error) {
+    return (
+      <main className="viewer-error">
+        <div className="empty-state card">
+          <h3>Store not found</h3>
+          <p>This store doesn't exist or isn't published yet.</p>
+          <Link className="btn" to="/">StoreMap home</Link>
+        </div>
+      </main>
+    );
+  }
+  if (!data || !floor) {
+    return (
+      <main className="viewer-loading" role="status">
+        <p className="muted">Loading map…</p>
+      </main>
+    );
+  }
 
   /**
    * "Show more" under the list of a store too big for its map: the next of
@@ -1119,7 +1020,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   // ---- list tools (handlers; their state lives with the other list state above) ----
   const copyListLink = async () => {
     if (!slug) return; // the editor preview has no public link
-    const url = listUrl(window.location.origin, slug, trip.map((t) => t.product.id));
+    const url = listUrl(window.location.origin, slug, trip.stops.map((t) => t.product.id));
     if (await copyToClipboard(url)) {
       setListCopied(true);
       setTimeout(() => setListCopied(false), 1500);
@@ -1139,21 +1040,8 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   /** One camera-pad tap = one smooth glide (~0.45 s); per-frame eased chunks
    *  sum to 1, so a pan covers ~18% of the view and a zoom step is ×0.78. */
   const cam3dMove = (dirX: number, dirY: number, zoom: number, dt: number) => {
-    setCam3d((c) => {
-      const base = c ?? fitCamera(floor, aspect);
-      const next = { ...base };
-      if (zoom) next.dist = Math.min(DIST_MAX, Math.max(DIST_MIN, next.dist * Math.exp(-0.25 * zoom * dt)));
-      if (dirX || dirY) {
-        const step = next.dist * 0.18 * dt;
-        const rx = Math.cos(next.yaw);
-        const ry = -Math.sin(next.yaw);
-        const ux = Math.sin(next.yaw);
-        const uy = Math.cos(next.yaw);
-        next.tx = next.tx + (rx * dirX - ux * dirY) * step;
-        next.ty = next.ty + (ry * dirX - uy * dirY) * step;
-      }
-      return next;
-    });
+    // a camera not set yet adopts Map3D's default view on its first move
+    setCam3d((c) => cameraStep(c ?? fitCamera(floor, aspect), dirX, dirY, zoom, dt));
   };
 
   // a search with several hits, or a browsed category, is a GROUP — light up
@@ -1207,8 +1095,8 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
               pins={pins}
               focusPinId={focusPinLocationId}
               focusPinIds={groupPinIds}
-              route={tripLegsFlat ?? activeRoute?.points ?? null}
-              tripStops={tripResult ? tripResult.tour.order : undefined}
+              route={trip.line ?? activeRoute?.points ?? null}
+              tripStops={trip.result ? trip.result.tour.order : undefined}
               stockPins={floorPins}
               fullStocking={stocking === 'all'}
               camera={cam3d}
@@ -1231,8 +1119,8 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
             focusPinId={focusPinLocationId}
             highlightElementIds={sectionHighlight}
             focus={focusCmd ?? undefined}
-            route={tripLegsFlat ?? activeRoute?.points ?? null}
-            tripStops={tripResult ? tripResult.tour.order : undefined}
+            route={trip.line ?? activeRoute?.points ?? null}
+            tripStops={trip.result ? trip.result.tour.order : undefined}
             onElementClick={(el) => el.type === 'shelf' && tapShelf(el.id)}
             onPinClick={onPinTap}
             zoomCommand={zoomCmd ?? undefined}
@@ -1462,18 +1350,18 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
               stacked above it. One positioned wrapper: the note follows the
               panel's height, so the two never overlap. */}
           <div className="trip-stack">
-          {trip.length > 0 && (
+          {trip.stops.length > 0 && (
             <div className="trip-panel card">
               <div className="row-between" style={{ marginBottom: 4 }}>
                 <b>
-                  Trip · {trip.length} stop{trip.length === 1 ? '' : 's'}
-                  {tripResult ? ` · ${Math.round(tripResult.tour.totalM)} m · ≈${Math.max(1, Math.round(tripResult.tour.totalM / WALK_M_PER_MIN))} min` : ''}
+                  Trip · {trip.stops.length} stop{trip.stops.length === 1 ? '' : 's'}
+                  {trip.result ? ` · ${Math.round(trip.result.tour.totalM)} m · ≈${Math.max(1, Math.round(trip.result.tour.totalM / WALK_M_PER_MIN))} min` : ''}
                 </b>
-                <button className="route-badge-x" onClick={() => setTrip([])} aria-label="Clear trip">✕</button>
+                <button className="route-badge-x" onClick={trip.clear} aria-label="Clear trip">✕</button>
               </div>
-              {tripResult ? (
+              {trip.result ? (
                 <ol className="trip-steps">
-                  {tripResult.legs.map((leg, i) => (
+                  {trip.result.legs.map((leg, i) => (
                     <li key={i}>
                       <span className="step-n">{i + 1}</span>
                       <span className="step-text">
@@ -1483,7 +1371,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
                       <button
                         className="route-badge-x"
                         aria-label={`Remove ${leg.to}`}
-                        onClick={() => setTrip((t) => t.filter((x) => x.product.id !== leg.productId))}
+                        onClick={() => trip.remove(leg.productId)}
                       >
                         ✕
                       </button>
@@ -1523,7 +1411,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
               )}
             </div>
           )}
-          {listMisses.length > 0 && trip.length > 0 && (
+          {listMisses.length > 0 && trip.stops.length > 0 && (
             <div className="trip-misses card" role="status">
               <b>Not in this store ({listMisses.length})</b>
               <p className="muted" style={{ fontSize: 12.5, margin: '4px 0 0' }}>
@@ -1565,7 +1453,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
             windowLoading={isCatalog && shelfWin?.shelfId === selectedShelf.id && shelfWin.loading}
             openAt={shelfWin?.shelfId === selectedShelf.id ? shelfWin.openAt : null}
             // …which is asked for around whatever of the shelf is on screen
-            onVisibleStretch={isCatalog ? seeStretch : undefined}
+            onVisibleStretch={isCatalog ? shelfWindow.seeStretch : undefined}
             elsewhere={elsewhereNote}
             // a catalogue shelf's planogram rings the item sent to, and only
             // that (the focused group's pin is no item of the planogram)

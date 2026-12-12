@@ -5,7 +5,7 @@
 import { useCallback, useRef, useState } from 'react';
 import type { EditorApi } from '../../localStore';
 import type { Floor, MapElement, ProductLocation } from '../../types';
-import { locationFlags, metaOf } from '../../types';
+import { locationFlags, metaOf, metaNumber } from '../../types';
 import type { WorldPt } from '../../lib/geometry';
 
 /** One queued pin save: `locationId` set means "move this pin", unset means "a new pin". */
@@ -131,8 +131,8 @@ export function usePinStore({ apix, floor, floorElements }: {
     apix.setProductLocation(heir.product_id, {
       floor_id: heir.floor_id, locationId: heir.id, x: heir.x, y: heir.y, shelfId,
       groupPin: true, groupOnly: false,
-      pinW: typeof m.pinW === 'number' ? m.pinW : 3,
-      pinH: typeof m.pinH === 'number' ? m.pinH : 0.3,
+      pinW: metaNumber(m, 'pinW', 3),
+      pinH: metaNumber(m, 'pinH', 0.3),
     })
       .then(({ location }) => setLocations((prev) => prev.map((l) => (l.id === location.id ? location : l))))
       .catch(() => { /* surface via save state */ });
@@ -177,9 +177,10 @@ export function usePinStore({ apix, floor, floorElements }: {
   }, [apix]);
 
   /** Build a pin save that MOVES the existing pin (locationId) and carries its
-   *  planogram placement forward — the server rebuilds meta from the fields we
-   *  send, so a save without them would erase shelf_level / facing width and
-   *  a save without locationId would INSERT a duplicate pin. */
+   *  planogram placement forward. `locationId` is what makes the server move
+   *  the pin — without it, it would INSERT a second one; the placement and
+   *  size are sent along so that the save changes where the pin stands and
+   *  nothing else about it. */
   const pinSaveFrom = useCallback(
     (loc: ProductLocation, x: number, y: number, shelfId?: string): PinSave => {
       const m = metaOf(loc);
@@ -189,10 +190,10 @@ export function usePinStore({ apix, floor, floorElements }: {
         x, y,
         floorId: loc.floor_id,
         shelfId: shelfId ?? ownerOf(loc) ?? metaOwnerOf(loc) ?? undefined,
-        ...(typeof m.shelf_level === 'number' ? { shelfLevel: m.shelf_level } : {}),
-        ...(typeof m.w === 'number' ? { facingW: m.w } : {}),
-        ...(typeof m.pinW === 'number' ? { pinW: m.pinW } : {}),
-        ...(typeof m.pinH === 'number' ? { pinH: m.pinH } : {}),
+        shelfLevel: metaNumber(m, 'shelf_level'),
+        facingW: metaNumber(m, 'w'),
+        pinW: metaNumber(m, 'pinW'),
+        pinH: metaNumber(m, 'pinH'),
       };
     },
     [ownerOf, metaOwnerOf]
@@ -208,15 +209,15 @@ export function usePinStore({ apix, floor, floorElements }: {
     const cur = locations.find((l) => l.id === locationId);
     const toShelfId = shelfIdAtPoint({ x, y }, floorElements);
     stampOwner(locationId, toShelfId);
-    // the server rebuilds meta from the fields we send — carry the pin's
-    // planogram placement + size forward so a drag doesn't erase them
+    // carry the pin's planogram placement and size along: the drag changes
+    // where the pin stands, and nothing else about it
     const m = cur ? metaOf(cur) : {};
     apix.setProductLocation(productId, {
       floor_id: floor.id, locationId, x, y, shelfId: toShelfId ?? undefined,
-      ...(typeof m.shelf_level === 'number' ? { shelfLevel: m.shelf_level } : {}),
-      ...(typeof m.w === 'number' ? { facingW: m.w } : {}),
-      ...(typeof m.pinW === 'number' ? { pinW: m.pinW } : {}),
-      ...(typeof m.pinH === 'number' ? { pinH: m.pinH } : {}),
+      shelfLevel: metaNumber(m, 'shelf_level'),
+      facingW: metaNumber(m, 'w'),
+      pinW: metaNumber(m, 'pinW'),
+      pinH: metaNumber(m, 'pinH'),
     })
       .then(({ location }) => setLocations((prev) => prev.map((l) => (l.id === locationId ? location : l))))
       .catch(() => { /* keep the optimistic position; the badge shows save state */ });
@@ -229,8 +230,8 @@ export function usePinStore({ apix, floor, floorElements }: {
     schedulePinSaves([{
       productId: loc.product_id, locationId: loc.id, x: loc.x, y: loc.y, floorId: loc.floor_id,
       shelfId: ownerOf(loc) ?? undefined,
-      ...(typeof m.shelf_level === 'number' ? { shelfLevel: m.shelf_level } : {}),
-      ...(typeof m.w === 'number' ? { facingW: m.w } : {}),
+      shelfLevel: metaNumber(m, 'shelf_level'),
+      facingW: metaNumber(m, 'w'),
       pinW, pinH,
     }]);
   }, [schedulePinSaves, ownerOf]);
@@ -238,10 +239,10 @@ export function usePinStore({ apix, floor, floorElements }: {
   /** One-shot pin save: optimistic state, then the API (moves this exact pin). */
   const persistPinUpdate = useCallback((loc: ProductLocation, patch: PinPatch) => {
     const meta = metaOf(loc);
-    const shelfLevel = patch.shelfLevel ?? (typeof meta.shelf_level === 'number' ? meta.shelf_level : undefined);
-    const facingW = patch.facingW ?? (typeof meta.w === 'number' ? meta.w : undefined);
-    const pinW = patch.pinW ?? (typeof meta.pinW === 'number' ? meta.pinW : undefined);
-    const pinH = patch.pinH ?? (typeof meta.pinH === 'number' ? meta.pinH : undefined);
+    const shelfLevel = patch.shelfLevel ?? (metaNumber(meta, 'shelf_level', undefined));
+    const facingW = patch.facingW ?? (metaNumber(meta, 'w', undefined));
+    const pinW = patch.pinW ?? (metaNumber(meta, 'pinW', undefined));
+    const pinH = patch.pinH ?? (metaNumber(meta, 'pinH', undefined));
     setLocations((prev) =>
       prev.map((l) => {
         if (l.id !== loc.id) return l;

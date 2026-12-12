@@ -6,7 +6,7 @@ import { type Face, boxFaces, shelfFaces } from './faces';
 import { MODERN_THEME, type MapTheme, TYPE_COLOR, scaleColor } from './mapColors';
 import { type WorldPt, polyPoints, rectCorners } from './geometry';
 import { MAX_SHELF_HEIGHT, MIN_SHELF_HEIGHT, shelfLevels } from './shelfLayout';
-import { type Floor, type MapElement, metaOf } from '../types';
+import { type Floor, type MapElement, metaOf, metaNumber } from '../types';
 
 /** Height each element type is extruded to, in meters. */
 
@@ -23,8 +23,8 @@ const TYPE_HEIGHT: Record<string, number> = {
  * to 1.5 m — a typical grocery gondola runs 1.2–1.8 m, wall units to ~2.4 m.
  */
 export function elementHeight(el: MapElement): number {
-  const v = Number(metaOf(el).height);
-  if (Number.isFinite(v)) return Math.min(MAX_SHELF_HEIGHT, Math.max(MIN_SHELF_HEIGHT, v));
+  const v = metaNumber(metaOf(el), 'height');
+  if (v !== undefined) return Math.min(MAX_SHELF_HEIGHT, Math.max(MIN_SHELF_HEIGHT, v));
   return TYPE_HEIGHT[el.type] ?? 0; // the type default
 }
 

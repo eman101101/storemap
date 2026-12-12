@@ -388,9 +388,9 @@ describe('the Photo plan', () => {
     const checkout = await alice.json('/api/auth/plan/checkout', { method: 'POST', headers: JSONH, body: JSON.stringify({}) });
     expect(checkout.url).toContain('checkout.stripe.com');
 
-    // another account cannot confirm Alice's checkout
+    // another account cannot confirm Alice's checkout — refused as not theirs (403), not as a failed call
     const stolen = await bob.fetch('/api/auth/plan/confirm', { method: 'POST', headers: JSONH, body: JSON.stringify({ sessionId: 'cs_test_abcdefghijklmnop' }) });
-    expect(stolen.status).toBe(400);
+    expect(stolen.status).toBe(403);
 
     const confirmed = await alice.fetch('/api/auth/plan/confirm', { method: 'POST', headers: JSONH, body: JSON.stringify({ sessionId: 'cs_test_abcdefghijklmnop' }) });
     expect(confirmed.status).toBe(200);

@@ -6,7 +6,7 @@ import type { Floor, MapElement } from '../types';
  *  from, picking and the overlay. The raster itself (threeScene.ts) has its
  *  own tests and the browser journeys in e2e/. */
 import {
-  type Camera3D, project, fitCamera,
+  type Camera3D, project, fitCamera, cameraStep,
   screenToWorldFloor, DIST_MIN, DIST_MAX, distMaxFor,
 } from './camera3d';
 import { groundFaces, fixtureParts, elementHeight } from './sceneBuild';
@@ -534,6 +534,16 @@ describe('elementHeight (meta.height override)', () => {
     expect(elementHeight({ ...base, meta: '{"height":9}' })).toBeCloseTo(3);
     expect(elementHeight({ ...base, meta: '{"height":0.05}' })).toBeCloseTo(0.3);
   });
+  it('a null, a blank or a true is no override: the type keeps its default height, not the minimum', () => {
+    const base = el('shelf', 'rect', { x: 0, y: 0, w: 2, h: 1, rot: 0 });
+    for (const meta of ['{"height":null}', '{"height":""}', '{"height":"tall"}', '{"height":true}']) {
+      expect(elementHeight({ ...base, meta }), meta).toBeCloseTo(1.5);
+    }
+    // a zero is an override like any other: clamped to the minimum
+    expect(elementHeight({ ...base, meta: '{"height":0}' })).toBeCloseTo(0.3);
+    // and a number kept as text reads as one
+    expect(elementHeight({ ...base, meta: '{"height":"2.2"}' })).toBeCloseTo(2.2);
+  });
 });
 
 describe('shelfFaces — painted rows', () => {
@@ -816,5 +826,48 @@ describe('photos on the 3D facings', () => {
     expect(faces.every((f) => f.photo === '/media/cola.jpg')).toBe(true);
     const bare = stockFaces([{ x: 5, y: 6, nx: 0, ny: -1, color: '#cc0000' }]);
     expect(bare.every((f) => f.photo === undefined)).toBe(true);
+  });
+});
+
+describe('cameraStep — one press of the camera pad', () => {
+  const cam = (over: Partial<Camera3D> = {}): Camera3D => ({ yaw: 0, pitch: 0.9, dist: 20, tx: 5, ty: -3, ...over } as Camera3D);
+  // where the target is, to a micron
+  const at = (c: Camera3D) => [c.tx, c.ty].map((v) => Math.round(v * 1e6) / 1e6);
+
+  it('changes nothing when nothing is pressed', () => {
+    expect(cameraStep(cam(), 0, 0, 0, 0.5)).toEqual(cam());
+  });
+
+  it('moves the target across the ground by a step that follows the distance — the same part of the screen however far back the camera is', () => {
+    const near = cameraStep(cam({ dist: 10 }), 1, 0, 0, 1);
+    const far = cameraStep(cam({ dist: 20 }), 1, 0, 0, 1);
+    // at yaw 0, screen-right on the ground is +x
+    expect(at(near)).toEqual([5 + 10 * 0.18, -3]);
+    expect(at(far)).toEqual([5 + 20 * 0.18, -3]);
+  });
+
+  it('turns with the camera: what is right on the screen is right on the ground from where the camera stands', () => {
+    // a quarter turn: screen-right on the ground is now -y
+    const turned = cameraStep(cam({ yaw: Math.PI / 2 }), 1, 0, 0, 1);
+    expect(at(turned)).toEqual([5, -3 - 20 * 0.18]);
+    // and up on the screen is screen-right from before the turn
+    const up = cameraStep(cam({ yaw: Math.PI / 2 }), 0, 1, 0, 1);
+    expect(up.tx).toBeCloseTo(5 - 20 * 0.18);
+    expect(up.ty).toBe(-3);
+  });
+
+  it('zooms in for a positive step and out for a negative one, and never past the clamps', () => {
+    expect(cameraStep(cam(), 0, 0, 1, 2).dist).toBeCloseTo(20 * Math.exp(-0.5));
+    expect(cameraStep(cam(), 0, 0, -1, 2).dist).toBeCloseTo(20 * Math.exp(0.5));
+    expect(cameraStep(cam({ dist: 3 }), 0, 0, 5, 10).dist).toBe(DIST_MIN);
+    expect(cameraStep(cam({ dist: 150 }), 0, 0, -5, 10).dist).toBe(DIST_MAX);
+    // a zoom moves the target by the zoomed distance: the step is taken after it
+    const both = cameraStep(cam(), 1, 0, 4, 1);
+    expect(both.dist).toBeCloseTo(20 * Math.exp(-1));
+    expect(both.tx).toBeCloseTo(5 + 20 * Math.exp(-1) * 0.18);
+  });
+
+  it('keeps the rest of the camera as it was', () => {
+    expect(cameraStep(cam(), 1, 1, 0, 1)).toMatchObject({ yaw: 0, pitch: 0.9 });
   });
 });

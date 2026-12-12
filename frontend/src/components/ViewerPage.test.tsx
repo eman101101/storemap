@@ -366,3 +366,32 @@ describe('a shelf of a store with a loaded catalogue: one planogram, scrolled al
     }
   });
 });
+
+describe('the keyboard shortcuts where there is no map', () => {
+  function mount() {
+    const auth: AuthCtx = { user: null, providers: { hanko: false }, loading: false, refresh: async () => {} };
+    render(
+      <AuthContext.Provider value={auth}>
+        <MemoryRouter initialEntries={['/s/no-such-store']}>
+          <Routes>
+            <Route path="/s/:slug" element={<ViewerPage />} />
+          </Routes>
+        </MemoryRouter>
+      </AuthContext.Provider>
+    );
+  }
+
+  it('Escape on "Store not found" throws nothing', async () => {
+    publicStore.mockRejectedValue(new ApiError(404, 'Store not found'));
+    // what the browser would have reported: an error that reaches the window
+    const uncaught: unknown[] = [];
+    window.addEventListener('error', (event) => uncaught.push((event as ErrorEvent).error));
+    mount();
+    await screen.findByRole('heading', { name: 'Store not found' });
+    act(() => {
+      fireEvent.keyDown(window, { key: 'Escape' });
+    });
+    expect(screen.getByRole('heading', { name: 'Store not found' })).toBeInTheDocument();
+    expect(uncaught).toEqual([]);
+  });
+});

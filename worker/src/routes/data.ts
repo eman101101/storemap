@@ -3,7 +3,7 @@ import { Hono, type Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import type { AuthedEnv, Env } from '../config';
 import { all, first, type D1Row } from '../db';
-import { json, badRequest, jsonBody, rateLimit } from '../http';
+import { json, badRequest, jsonBody, rateLimit, fail } from '../http';
 import { ownedStore } from '../ownership';
 import { requireAuth } from '../session';
 import { sentText } from '../validate';
@@ -155,7 +155,7 @@ v1.use('*', async (c, next) => {
   const store = await storeForApiKey(c.env, keyFromHeaders(c.req.header('authorization'), c.req.header('x-api-key')));
   if (!store) {
     c.header('WWW-Authenticate', 'Bearer realm="stocktrack-v1"');
-    return json(c, 401, { error: 'A valid API key is required (Authorization: Bearer skm_…)' });
+    return fail(c, 401, 'A valid API key is required (Authorization: Bearer skm_…)');
   }
   c.set('store', store);
   await next();
@@ -228,7 +228,13 @@ async function resolveProduct(c: Context<V1Env>, env: Env): Promise<{ productId:
   if (body.product_id) row = await first(env, 'SELECT id FROM products WHERE id = ? AND store_id = ?', String(body.product_id), storeId);
   if (!row && body.sku) row = await first(env, 'SELECT id FROM products WHERE store_id = ? AND sku = ?', storeId, String(body.sku));
   if (!row && body.barcode) row = await first(env, 'SELECT id FROM products WHERE store_id = ? AND barcode = ?', storeId, String(body.barcode));
-  if (!row) throw new HTTPException(400, { message: 'Unknown product: pass product_id, sku or barcode' });
+  if (!row) {
+    // Nothing named a product: the request is wrong, and is told what to pass.
+    // Something did, and the store has no such product: it is not there — the
+    // 404 every other route gives a product it cannot find.
+    if (!body.product_id && !body.sku && !body.barcode) throw new HTTPException(400, { message: 'Unknown product: pass product_id, sku or barcode' });
+    throw new HTTPException(404, { message: 'Unknown product: no product of this store has that product_id, sku or barcode' });
+  }
   return { productId: String(row.id), body };
 }
 

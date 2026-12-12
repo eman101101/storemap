@@ -1,3 +1,6 @@
+// The activity log's actions are listed once for both packages, in shared/.
+import type { AuditAction } from '../../shared/auditActions';
+
 /** Shared types mirroring the backend API rows. */
 
 export interface User {
@@ -252,6 +255,12 @@ export interface ProductLocation {
   shelfId?: string | null;
 }
 
+/** A product's pin on the map: where it stands, and the item it stands for. */
+export interface MapPin {
+  location: ProductLocation;
+  product: Product;
+}
+
 /** Group-model flags on a location's meta — one `groupPin` per shelf group
  *  (the titled map pin, sized to the group) and `groupOnly` on planogram-only
  *  facings that never draw as pins. The whole app keys off these two flags. */
@@ -291,15 +300,8 @@ export interface StoreMember {
   invited_by_name?: string | null;
 }
 
-/** Every action the activity log records. The same names, in the same order,
- *  as the Worker's AUDIT_ACTIONS (worker/src/audit.ts) — keep the two alike. */
-export const AUDIT_ACTIONS = [
-  'member.invite', 'member.role', 'member.remove', 'member.join',
-  'store.delete', 'store.duplicate', 'store.import',
-  'shopify.connect', 'shopify.disconnect', 'shopify.sync',
-  'apikey.create', 'apikey.revoke',
-] as const;
-export type AuditAction = (typeof AUDIT_ACTIONS)[number];
+/** Every action the activity log records — the list the Worker writes is the one this shows (shared/auditActions.ts, which both compile). */
+export type { AuditAction };
 
 /** One entry of a store's activity log (GET /api/stores/:id/audit). */
 export interface AuditEntry {
@@ -421,6 +423,20 @@ export interface HitFacing {
   u: number | null;
 }
 
+/** One search result. `sub` is the grey line under the name. */
+export interface SearchHit {
+  product: Product;
+  /** the item is on the map (false = listed as out of stock) */
+  located: boolean;
+  /** the map pin a pick routes to (the item's group pin), null if none */
+  focusId: string | null;
+  /** where the item faces when the payload did not carry it (a catalogue item
+   *  found by the server): its shelf and, for a generated item, its level and
+   *  place along the shelf */
+  facing?: HitFacing | null;
+  sub: string[];
+}
+
 export interface SearchResult {
   id: string;
   name: string;
@@ -511,9 +527,12 @@ export interface ElementMeta {
 }
 
 /** What a pin's `meta` holds: where it stands on its shelf, how big its marker
- *  is on the map, and its role in the group model. The server rebuilds this
- *  from the fields an edit sends (never merge into it client-side), and
- *  writes the group flags as 1 — read them as truthy. */
+ *  is on the map, and its role in the group model. Only the server writes it
+ *  (worker/src/routes/catalog.ts): from the fields an edit sends — a new pin's
+ *  from exactly those, a moved pin's with them laid over what it already had,
+ *  so a plain drag keeps its planogram row, size and group flags. An edit sends
+ *  fields (`shelfLevel`, `facingW`…), never a meta string of its own. The group
+ *  flags are stored as 1 — read them as truthy (locationFlags does). */
 export interface LocationMeta {
   /** the shelf the user pinned it to (mirrors the row's top-level `shelfId`) */
   shelfId?: string;
@@ -549,7 +568,61 @@ export function metaOf(row: { meta?: string | null }): Record<string, unknown> {
   }
 }
 
+/**
+ * A stored value as a number, or undefined when it is not one: a number is
+ * taken as it is, one kept as text ("2", from an older write) is read as one,
+ * and anything else — null, a blank, a boolean, an object — is not. (Read the
+ * plain way, `Number(null)` is 0: a null passes for a real zero, and an
+ * override of 0 clamps to the minimum where the type's default was meant.)
+ */
+export function asNumber(raw: unknown): number | undefined {
+  const value = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN;
+  return Number.isFinite(value) ? value : undefined;
+}
+
+/**
+ * A meta value as a number — or `fallback` when it is not one. The interfaces
+ * above say what each key holds, but what a row was actually given is never
+ * checked against them, so every number in a meta is read through here.
+ */
+export function metaNumber(meta: Record<string, unknown>, key: string): number | undefined;
+export function metaNumber<T>(meta: Record<string, unknown>, key: string, fallback: T): number | T;
+export function metaNumber(meta: Record<string, unknown>, key: string, fallback?: unknown): unknown {
+  return asNumber(meta[key]) ?? fallback;
+}
+
+/** A meta value as text — `fallback` when it is missing, blank, or not a string. */
+export function metaString<T>(meta: Record<string, unknown>, key: string, fallback: T): string | T {
+  const raw = meta[key];
+  return typeof raw === 'string' && raw.trim() !== '' ? raw : fallback;
+}
+
 /** Per-element label hide (meta.labelHidden, the panel's Hide label toggle). */
 export function labelHidden(el: MapElement): boolean {
   return metaOf(el).labelHidden === true;
+}
+
+/** The scale a map label is drawn at (meta.labelScale, the panel's S / M / L): 1 unless a number is stored. */
+export function labelScaleOf(el: MapElement): number {
+  return metaNumber(metaOf(el), 'labelScale', 1);
+}
+
+/** Whether the planner locked the element (meta.locked, the outline's padlock): it cannot be dragged. */
+export function elementLocked(el: MapElement): boolean {
+  return metaOf(el).locked === true;
+}
+
+/** Whether a group's own name label is hidden on the map (meta.groupLabelHidden on the shelf that holds the
+ *  group). It is the group's own toggle, separate from the shelf's label (labelHidden). */
+export function groupLabelHidden(shelf: MapElement): boolean {
+  return metaOf(shelf).groupLabelHidden === true;
+}
+
+/** A pin's marker as its meta sets it, in metres (meta.pinW by meta.pinH) — undefined unless both are numbers,
+ *  where each map draws the pin its own default size. */
+export function pinMarkerOf(loc: ProductLocation): { w: number; h: number } | undefined {
+  const m = metaOf(loc);
+  const w = metaNumber(m, 'pinW');
+  const h = metaNumber(m, 'pinH');
+  return w !== undefined && h !== undefined ? { w, h } : undefined;
 }

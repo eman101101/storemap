@@ -1,12 +1,13 @@
 /** Auth routes (Hanko sign-in, session, the Photo plan). */
 import { Hono } from 'hono';
+import type { Context } from 'hono';
 import type { AppEnv, Env } from '../config';
 import { providersConfigured } from '../config';
 import { verifyOidcToken } from '../crypto';
-import { json, rateLimit } from '../http';
+import { json, rateLimit, badRequest, fail } from '../http';
 import { issueSession, clearSession, endSession, upsertUser, currentUser, requireAuth, type UserRow } from '../session';
 import { getCookie } from 'hono/cookie';
-import { createPlanCheckout, confirmPlanCheckout, setPlanCancellation, createPortalSession, planStatus } from '../stripe';
+import { createPlanCheckout, confirmPlanCheckout, setPlanCancellation, createPortalSession, planStatus, PlanError } from '../stripe';
 import { FREE_PHOTO_BYTES } from '../photos';
 
 const app = new Hono<AppEnv>();
@@ -36,10 +37,10 @@ function hostOf(url: string): string {
 app.post('/hanko', hankoLimiter, async (c) => {
   const env = c.env;
   const cfg = c.get('config');
-  if (!providersConfigured(cfg).hanko) return json(c, 403, { error: 'Hanko sign-in is not configured on this server.' });
+  if (!providersConfigured(cfg).hanko) return fail(c, 403, 'Hanko sign-in is not configured on this server.');
   const body = await c.req.json().catch(() => ({}) as { token?: string });
   const token = getCookie(c, 'hanko') || String(body?.token || '');
-  if (!token) return json(c, 400, { error: 'No sign-in token was provided.' });
+  if (!token) return badRequest(c, 'No sign-in token was provided.');
   try {
     const claims = await verifyOidcToken(token, {
       jwksUrl: `${cfg.hanko.apiUrl}/.well-known/jwks.json`,
@@ -63,7 +64,7 @@ app.post('/hanko', hankoLimiter, async (c) => {
     return json(c, 200, { user: { id: user.id, email: user.email, name: user.name } });
   } catch (err) {
     console.error('Hanko sign-in failed:', (err as Error).message);
-    return json(c, 401, { error: 'Sign-in could not be verified. Please try again.' });
+    return fail(c, 401, 'Sign-in could not be verified. Please try again.');
   }
 });
 
@@ -86,62 +87,73 @@ app.get('/me', async (c) => {
 
 const planLimiter = rateLimit({ binding: 'RL_STRICT', windowMs: 60_000, max: 20 });
 
+/**
+ * The answer when a plan call throws. What the call says of this request or
+ * account is the browser's to know (a PlanError carries its status: another
+ * account's checkout, a payment not completed…). A call that failed is not:
+ * its detail goes to the operator's log, and the browser is told `again`.
+ */
+function planFailure(c: Context, what: string, err: unknown, again: string): Response {
+  if (err instanceof PlanError) return fail(c, err.status, err.message);
+  console.error(`Photo plan ${what} failed:`, (err as Error).message);
+  return fail(c, 502, again);
+}
+
 /** Start the subscription: the Stripe Checkout URL to send the browser to. */
 app.post('/plan/checkout', planLimiter, requireAuth, async (c) => {
   const env = c.env as Env;
   const cfg = c.get('config');
-  if (!cfg.stripe.enabled) return json(c, 400, { error: 'The Photo plan is not for sale on this instance' });
+  if (!cfg.stripe.enabled) return badRequest(c, 'The Photo plan is not for sale on this instance');
   const u = c.get('user') as UserRow;
-  if (u.photo_plan_active) return json(c, 409, { error: 'This account is already on the Photo plan', photo_plan: planStatus(u) });
+  if (u.photo_plan_active) return fail(c, 409, 'This account is already on the Photo plan', { photo_plan: planStatus(u) });
   const body = await c.req.json().catch(() => ({}) as { returnPath?: unknown });
   try {
     const session = await createPlanCheckout(env, cfg.publicBaseUrl, { user: u, returnPath: body?.returnPath });
     return json(c, 200, { url: session.url, sessionId: session.id });
   } catch (err) {
     // a misconfigured Price lands here too — the detail is for the operator's log
-    console.error('Photo plan checkout failed:', (err as Error).message);
-    return json(c, 502, { error: 'Checkout could not be started. Please try again in a moment.' });
+    return planFailure(c, 'checkout', err, 'Checkout could not be started. Please try again in a moment.');
   }
 });
 
 /** The browser is back from Stripe: confirm the session and turn the plan on. */
 app.post('/plan/confirm', planLimiter, requireAuth, async (c) => {
   const env = c.env as Env;
+  const cfg = c.get('config');
+  if (!cfg.stripe.enabled) return badRequest(c, 'The Photo plan is not for sale on this instance');
   const u = c.get('user') as UserRow;
   const body = await c.req.json().catch(() => ({}) as { sessionId?: unknown });
   const sessionId = String(body?.sessionId || '').trim();
-  if (!sessionId) return json(c, 400, { error: 'sessionId is required' });
+  if (!sessionId) return badRequest(c, 'sessionId is required');
   try {
     const plan = await confirmPlanCheckout(env, u.id, sessionId);
     return json(c, 200, { ok: true, photo_plan: plan });
   } catch (err) {
-    return json(c, 400, { error: (err as Error).message || 'Could not confirm the subscription' });
+    return planFailure(c, 'confirm', err, 'Could not confirm the subscription just now. Please try again in a moment.');
   }
 });
 
 /** Cancel at the end of the period already paid for. Nothing is deleted. */
 app.post('/plan/cancel', planLimiter, requireAuth, async (c) => {
   const u = c.get('user') as UserRow;
-  if (!u.photo_plan_active) return json(c, 409, { error: 'This account is not on the Photo plan' });
+  if (!u.photo_plan_active) return fail(c, 409, 'This account is not on the Photo plan');
   try {
     const plan = await setPlanCancellation(c.env, u, true);
     return json(c, 200, { ok: true, photo_plan: plan });
   } catch (err) {
-    console.error('Photo plan cancel failed:', (err as Error).message);
-    return json(c, 502, { error: 'Could not cancel just now. Please try again.' });
+    return planFailure(c, 'cancel', err, 'Could not cancel just now. Please try again.');
   }
 });
 
 /** Take a cancellation back. */
 app.post('/plan/resume', planLimiter, requireAuth, async (c) => {
   const u = c.get('user') as UserRow;
-  if (!u.photo_plan_active) return json(c, 409, { error: 'This account is not on the Photo plan' });
+  if (!u.photo_plan_active) return fail(c, 409, 'This account is not on the Photo plan');
   try {
     const plan = await setPlanCancellation(c.env as Env, u, false);
     return json(c, 200, { ok: true, photo_plan: plan });
   } catch (err) {
-    console.error('Photo plan resume failed:', (err as Error).message);
-    return json(c, 502, { error: 'Could not update just now. Please try again.' });
+    return planFailure(c, 'resume', err, 'Could not update just now. Please try again.');
   }
 });
 
@@ -150,10 +162,10 @@ app.post('/plan/resume', planLimiter, requireAuth, async (c) => {
 app.post('/plan/portal', planLimiter, requireAuth, async (c) => {
   const env = c.env as Env;
   const cfg = c.get('config');
-  if (!cfg.stripe.enabled) return json(c, 400, { error: 'The Photo plan is not for sale on this instance' });
+  if (!cfg.stripe.enabled) return badRequest(c, 'The Photo plan is not for sale on this instance');
   const u = c.get('user') as UserRow;
   // never through Checkout: there is no Stripe customer for a portal to open on
-  if (!u.stripe_customer_id) return json(c, 409, { error: 'This account has no billing history' });
+  if (!u.stripe_customer_id) return fail(c, 409, 'This account has no billing history');
   const body = await c.req.json().catch(() => ({}) as { returnPath?: unknown });
   try {
     const session = await createPortalSession(env, cfg.publicBaseUrl, { user: u, returnPath: body?.returnPath });
@@ -166,7 +178,7 @@ app.post('/plan/portal', planLimiter, requireAuth, async (c) => {
       ? ' — activate and configure the Customer Portal at https://dashboard.stripe.com/settings/billing/portal (in the mode this key is for); no redeploy is needed'
       : '';
     console.error(`Photo plan portal failed: ${detail}${fix}`);
-    return json(c, 502, { error: 'Could not open the payment pages just now. Please try again in a moment.' });
+    return fail(c, 502, 'Could not open the payment pages just now. Please try again in a moment.');
   }
 });
 

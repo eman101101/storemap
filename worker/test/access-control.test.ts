@@ -173,8 +173,9 @@ describe('stock, API keys and CSV', () => {
       expect(await outcome(layout, method, path, body), `${method} ${path}`).toEqual({ status: 404, body: { error: 'Store not found' } });
     }
     expect(await outcome(stock, 'GET', `/api/stores/${store.id}/stock`)).toEqual({ status: 200, body: { stock: [], movements: [] } });
+    // a product the store does not have is "not there" (404), as it is on every route that names one; a field that is not a number is the request's fault (400)
     expect(await outcome(stock, 'POST', `/api/stores/${store.id}/stock/adjust`, { product_id: 'nope', delta: 1 })).toEqual({
-      status: 400,
+      status: 404,
       body: { error: 'Product not found' },
     });
     expect(await outcome(stock, 'POST', `/api/stores/${store.id}/stock/adjust`, { delta: 'a lot' })).toEqual({ status: 400, body: { error: 'delta must be a number' } });
@@ -219,9 +220,13 @@ describe('stock, API keys and CSV', () => {
     expect(await refused.json()).toEqual({ error: 'A valid API key is required (Authorization: Bearer skm_…)' });
     expect((await api.anon.fetch('/api/v1/store', { headers: keyHeaders })).status).toBe(200);
 
+    // a product the store does not have is not there; a call that names no product at all is told what to pass
     const unknown = await api.anon.fetch('/api/v1/stock/adjust', { method: 'POST', headers: { ...JSONH, ...keyHeaders }, body: JSON.stringify({ sku: 'nope', delta: 1 }) });
-    expect(unknown.status).toBe(400);
-    expect(await unknown.json()).toEqual({ error: 'Unknown product: pass product_id, sku or barcode' });
+    expect(unknown.status).toBe(404);
+    expect(await unknown.json()).toEqual({ error: 'Unknown product: no product of this store has that product_id, sku or barcode' });
+    const nameless = await api.anon.fetch('/api/v1/stock/adjust', { method: 'POST', headers: { ...JSONH, ...keyHeaders }, body: JSON.stringify({ delta: 1 }) });
+    expect(nameless.status).toBe(400);
+    expect(await nameless.json()).toEqual({ error: 'Unknown product: pass product_id, sku or barcode' });
     expect(await (await api.anon.fetch('/api/v1/products', { method: 'POST', headers: keyHeaders, body: 'not json' })).json()).toEqual({ error: 'JSON body required' });
   });
 });

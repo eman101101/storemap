@@ -8,7 +8,8 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import type { Env } from '../src/config';
 import { migrate } from '../src/migrate';
 import { sqliteEnv, insertUser } from './helpers/d1';
-import { AUDIT_ACTIONS, recordAudit, listAudit } from '../src/audit';
+import { recordAudit, listAudit } from '../src/audit';
+import { AUDIT_ACTIONS } from '../../shared/auditActions';
 
 afterEach(() => vi.restoreAllMocks());
 

@@ -190,6 +190,13 @@ mails the owner when a renewal fails. As far as this pass knows neither has
 been switched for item.place, and the portal link has never run against real
 Stripe.
 
+`/plan/confirm` answers by what went wrong when the browser comes back
+([how a request is refused](#how-a-request-is-refused)): 400 when the plan is
+not for sale or the session id cannot be one, **403** for another account's
+checkout, **409** when the payment has not completed yet, and **502** when the
+call to Stripe failed — the person gets one plain sentence and Stripe's
+wording goes to the log (`PlanError` in `src/stripe.ts` says which is which).
+
 What is metered (`src/photos.ts`): a product's **original** photo only, charged
 to the uploading account at upload, by the stored bytes. Crops (`image-crop`)
 are free but need an original; floor backgrounds and store logos are not
@@ -295,10 +302,34 @@ hours old (`BACKUP_EVERY_MS`), so a missed run catches up the next hour.
   The dumps hold the database only: uploaded images live in R2 alone, and R2 has
   no bucket versioning, so an image that is deleted has no second copy.
 
+## How a request is refused
+
+Every error answer is `{ error: what happened }`, and every one is made by
+`src/http.ts`: a handler returns `badRequest`, `notFound` or `fail`; a guard
+throws an `HTTPException`, which `handleError` renders through `fail` too. One
+status to a meaning:
+
+| Status | Meaning |
+| --- | --- |
+| 400 | The request itself is wrong — a field missing or malformed. |
+| 401 | Not signed in, or no valid key. |
+| 402 | Payment needed (the photo storage is full). |
+| 403 | Signed in, and not allowed. |
+| 404 | The thing named is not there for this caller — a stranger's is as good as missing, so its existence is not given away. |
+| 409 | Refused by a state it is in (already on the plan; not paid yet; a map changed under a cursor). |
+| 429 | Too many. |
+| 5xx | This side, or a service it depends on, failed: the caller is told to try again, never how it broke. |
+
+So a product a route cannot find is a 404 everywhere — the catalogue, the
+stock routes (`/api/stores/:id/stock/adjust|set`) and the key-authenticated
+API alike (`/api/v1/stock/*`: a call that names no product at all is a 400 and
+is told what to pass).
+
 ## Error tracking
 
 `src/errors.ts` reports an error to Sentry or GlitchTip, in
-Sentry's event format and with no SDK. Opt-in: with no `SENTRY_DSN` nothing is
+Sentry's event format and with no SDK (what may be sent, and the envelope it
+travels in, are the page's too: `shared/report.ts`). Opt-in: with no `SENTRY_DSN` nothing is
 sent, and errors are only logged as before. `reportError` never throws and
 never holds a request up (`waitUntil`, a 10 s timeout), and sends at most 20
 reports a minute per isolate. It is called from `handleError` (the 500
@@ -321,23 +352,26 @@ The local run in full — what a fresh checkout gives you, hot reload, the
 # from the repo root (the wrangler.jsonc lives there)
 npm install --prefix worker && npm install --prefix frontend
 npm run build --prefix frontend                                  # the Worker serves frontend/dist
-npm run typecheck --prefix worker && npm run lint --prefix worker && npm test --prefix worker   # 475 tests — see Tests
+npm run typecheck --prefix worker && npm run lint --prefix worker && npm test --prefix worker   # 626 tests — see Tests
 cd worker && npm run dev            # = wrangler dev --config ../wrangler.jsonc
 # first request migrates: open http://localhost:8787
 ```
 
 ## Tests
 
-`npm test` in this directory runs **475 tests in 43 files** (Vitest):
+`npm test` in this directory runs **626 tests in 52 files** (Vitest):
 
-- **410 unit tests in 33 files**, over a D1 double backed by a real in-memory
+- **561 unit tests in 42 files**, over a D1 double backed by a real in-memory
   SQLite (`test/helpers/d1.ts`) — the Worker's SQL runs exactly as written.
   Crypto and sessions, Hanko and Access token verification, element
   validation, CSV, the photo meter, the Photo plan against a stand-in for
   Stripe's API, Shopify sync and webhooks, bootstrap, the stored demo photos,
   backups (a dump round-trips a database and
   the restore drill), the audit log, error reports, the deploy chain and the
-  source-map upload. The routes are tested in process through the real Hono
+  source-map upload; the search index and the public search, analytics,
+  geocoding, store ownership and verification, misplaced-item reports, the
+  response cache, and a transfer bundle's export and import, one database into
+  another. The routes are tested in process through the real Hono
   app (`test/helpers/api.ts`): who may do what, what each field accepts,
   deleting and duplicating a store, the public search and its limit, the
   public pager and its cursor, the CSV import's report, the cross-site check,
@@ -349,7 +383,7 @@ cd worker && npm run dev            # = wrangler dev --config ../wrangler.jsonc
   stand-in for Stripe's API, selected by `STRIPE_API_BASE`. They need
   `frontend/dist` built first.
 
-The same harness drives the Playwright suite in `e2e/` (10 journeys).
+The same harness drives the Playwright suite in `e2e/` (11 journeys).
 `npm run typecheck` (`tsc --noEmit`) is clean, and `npm run lint` (ESLint, flat
 config) reports no errors.
 

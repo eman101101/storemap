@@ -7,7 +7,7 @@ import { Hono, type Context } from 'hono';
 import { makeConfig, type AppEnv, type Env } from './config';
 import { bootstrap } from './migrate';
 import { attachUser, pruneSessions } from './session';
-import { json, handleError, csrfGuard } from './http';
+import { json, handleError, csrfGuard, notFound } from './http';
 import { reportError } from './errors';
 import { serveImage } from './storage';
 import { serveMedia } from './media';
@@ -109,7 +109,7 @@ app.route('/api', catalogRoutes);
 app.route('/api', memberRoutes); // members + invitations
 app.route('/api/uploads', uploadRoutes);
 
-app.all('/api/*', (c) => json(c, 404, { error: 'Unknown API endpoint' }));
+app.all('/api/*', (c) => notFound(c, 'Unknown API endpoint'));
 
 /* ---- Uploaded images from R2 ---- */
 app.get('/uploads/:name', async (c) => {

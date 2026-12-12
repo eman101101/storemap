@@ -40,7 +40,7 @@ app.post('/:storeId/stock/adjust', storeOf, async (c) => {
   const delta = Number(body?.delta);
   if (!Number.isFinite(delta)) return badRequest(c, 'delta must be a number');
   const level = await adjustStock(env, String(store.id), String(body?.product_id), delta, { reason: sentText(body?.reason), source: 'manual' });
-  if (!level) return badRequest(c, 'Product not found');
+  if (!level) return notFound(c, 'Product not found');
   return json(c, 200, { level });
 });
 
@@ -51,7 +51,7 @@ app.post('/:storeId/stock/set', storeOf, async (c) => {
   const quantity = Number(body?.quantity);
   if (!Number.isFinite(quantity) || quantity < 0) return badRequest(c, 'quantity must be a non-negative number');
   const level = await setStock(env, String(store.id), String(body?.product_id), quantity, { reason: sentText(body?.reason) || 'count', source: 'manual' });
-  if (!level) return badRequest(c, 'Product not found');
+  if (!level) return notFound(c, 'Product not found');
   return json(c, 200, { level });
 });
 

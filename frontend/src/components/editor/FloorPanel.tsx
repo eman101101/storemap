@@ -1,7 +1,7 @@
 /**
  * Map panel: the floor's properties.
  */
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { Floor } from '../../types';
 import { Field, Modal } from '../ui';
 import { WEEK_DAYS, type DayHours, type WeekDay, type WeekHours } from '../../lib/storeHours';
@@ -46,12 +46,15 @@ export function AddFloorButton({ storeId, onCreated }: { storeId: string; onCrea
 
 export function FloorPanel({
   floor, onUpdated,
-  bgOpacity, onBgOpacity, floorCount, onDeleted,
+  bgOpacity, onBgOpacity, onChoosePhoto, onRemovePhoto, floorCount, onDeleted,
 }: {
   floor: Floor;
   onUpdated: (f: Floor) => void;
   bgOpacity: number;
   onBgOpacity: (v: number) => void;
+  /** Opens the tracing dialog (B11) — for a floor with no photo yet, or to put another in its place. */
+  onChoosePhoto: () => void;
+  onRemovePhoto: () => void;
   /** Floors on this store — the last one can't be deleted. */
   floorCount: number;
   onDeleted: () => void;
@@ -61,11 +64,17 @@ export function FloorPanel({
   const [w, setW] = useState(String(floor.width_m));
   const [h, setH] = useState(String(floor.height_m));
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
+  // The form follows the floor it is given: when another floor is selected
+  // the fields take its values. On the floor's id alone, and while rendering —
+  // a save hands down the same floor with new values and must not overwrite
+  // what the owner is typing.
+  const [shownFloor, setShownFloor] = useState(floor.id);
+  if (floor.id !== shownFloor) {
+    setShownFloor(floor.id);
     setName(floor.name);
     setW(String(floor.width_m));
     setH(String(floor.height_m));
-  }, [floor.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }
 
   const saveProps = async () => {
     setBusy(true);
@@ -75,17 +84,6 @@ export function FloorPanel({
         width_m: Number(w) || floor.width_m,
         height_m: Number(h) || floor.height_m,
       });
-      onUpdated(f);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const uploadPlan = async (file: File) => {
-    setBusy(true);
-    try {
-      const { url } = await api.uploadImage(file, floor.store_id);
-      const { floor: f } = await api.updateFloor(floor.id, { background_url: url });
       onUpdated(f);
     } finally {
       setBusy(false);
@@ -111,37 +109,42 @@ export function FloorPanel({
       </div>
 
       <div className="panel-section">
-        <h4>Floor plan image (optional)</h4>
+        <h4>Floor plan photo</h4>
         {floor.background_url ? (
           <>
-            <img src={floor.background_url} alt="Floor plan" style={{ width: '100%', borderRadius: 8, border: '1px solid var(--line)', opacity: bgOpacity }} />
+            <img
+              className="plan-thumb"
+              src={floor.background_url}
+              alt="The floor plan this map is drawn over"
+              draggable={false}
+              onContextMenu={(e) => e.preventDefault()}
+              style={{ width: '100%', borderRadius: 8, border: '1px solid var(--line)', opacity: bgOpacity }}
+            />
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
-              <span className="muted" style={{ fontSize: 12 }}>Tracing opacity</span>
+              <span className="muted" style={{ fontSize: 12 }}>How much shows</span>
               <input
-                type="range" min={0.1} max={1} step={0.05} value={bgOpacity}
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={bgOpacity}
+                aria-label="How much of the photo shows"
                 onChange={(e) => onBgOpacity(Number(e.target.value))}
                 style={{ flex: 1 }}
               />
             </div>
             <div className="stack" style={{ marginTop: 8 }}>
-              <label className="btn sm">
-                Replace image
-                <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden onChange={(e) => e.target.files?.[0] && uploadPlan(e.target.files[0])} />
-              </label>
-              <button className="btn sm" onClick={async () => onUpdated((await api.updateFloor(floor.id, { background_url: '' })).floor)}>
-                Remove image
-              </button>
+              <button className="btn sm" onClick={onChoosePhoto}>Replace photo</button>
+              <button className="btn sm" onClick={onRemovePhoto}>Remove photo</button>
             </div>
           </>
         ) : (
           <>
             <p className="muted" style={{ fontSize: 13, marginTop: 0 }}>
-              Upload an existing floor plan to trace over — then hide it when done.
+              A photo of your floor plan goes under the map to draw over. It is straightened to the plan's
+              corners, and an empty floor takes the plan's shape.
             </p>
-            <label className="btn block">
-              {busy ? 'Uploading…' : 'Upload floor plan image'}
-              <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden onChange={(e) => e.target.files?.[0] && uploadPlan(e.target.files[0])} />
-            </label>
+            <button className="btn block" onClick={onChoosePhoto}>Trace a photo…</button>
           </>
         )}
       </div>

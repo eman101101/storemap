@@ -7,47 +7,10 @@
  *   npm run deploy                  build the SPA, then upload it and the Worker
  *   npm run deploy -- --dry-run     the whole chain, but nothing is deployed
  *
- * In order:
- *   1. Name the release: the full commit sha.
- *   2. Build the SPA, with VITE_RELEASE (the release, baked into the bundle)
- *      and VITE_SOURCEMAPS=1. Source maps are off by default (vite.config.ts):
- *      only this build and CI's ask for them.
- *   3. With SENTRY_AUTH_TOKEN set: build the Worker bundle locally
- *      (`wrangler deploy --dry-run --outdir`) to get its source map, then
- *      upload the maps (scripts/upload-sourcemaps.mjs). A failure there
- *      warns and goes on: it must never stop a deploy.
- *   4. Delete every *.map from frontend/dist, so the source is never
- *      published. (Step 2 asked for them, hidden, for step 3 — with or
- *      without the token, so that the build is always CI's.)
- *   5. `wrangler deploy`, with the same release baked into the Worker
- *      (`--define __RELEASE__`). In --dry-run this last command is
- *      `wrangler deploy --dry-run`, which touches nothing remote.
- *
- * With no tracker variables set, this is the two commands it always was — the
- * SPA build, then wrangler deploy — plus the release.
- *
- * THE STAMP. A build is stamped (__BUILD_ID__ in vite.config.ts) so that the
- * offline service worker, which keeps maps for 30 days, cannot answer with an
- * earlier build's. The stamp protects against a change of code, and nothing
- * else: identical code means identical layouts. So a CLEAN tree names its
- * stamp — VITE_BUILD_ID is the release — and the build becomes reproducible:
- * every build of a commit makes the very same files, which is what lets the
- * maps CI uploaded for that commit (ci.yml, "Source maps") fit this deploy.
- * A tree with uncommitted changes is no commit's code: its stamp stays the
- * build time, as it always was, and only maps uploaded from this machine
- * fit it. (A redeploy of the same commit therefore keeps its stamp: the code
- * did not change.)
- *
- * THE DSN. The SPA bundle embeds the DSN the SPA reports to
- * (VITE_SENTRY_DSN, read by lib/reporter.ts): with one, without one, and with
- * an empty one are three different bundles. So CI must be given the same
- * value a deploy of that commit is given — the repository variable
- * VITE_SENTRY_DSN, or a committed frontend/.env.production, which both read.
- *
- * NOT VERIFIED: that a GitHub runner and this machine build byte-identical
- * bundles from one commit. Only that two builds on one machine do. If a
- * deploy's frames stay unresolved, compare the file names the CI step printed
- * with the release's artifacts in the tracker.
+ * Five steps, each explained where it runs below: name the release, build the
+ * SPA, upload the source maps, take the maps out of what will be published,
+ * deploy. With no tracker variables set, this is the two commands it always
+ * was — the SPA build, then wrangler deploy — plus the release.
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -105,19 +68,37 @@ export async function deploy({ argv = process.argv.slice(2), env = process.env, 
   log(`Release ${release}${clean ? '' : ' (with uncommitted changes)'}${dryRun ? '  — dry run' : ''}`);
   const define = `__RELEASE__:"${release}"`;
 
-  // 2. The SPA. A clean tree names its stamp (see the head of this file).
+  // THE STAMP. A build is stamped (__BUILD_ID__ in vite.config.ts) so that the
+  // offline service worker, which saves a map under its address, cannot answer
+  // with an earlier build's. The stamp protects against a change of code, and
+  // nothing else: identical code means identical layouts. So a CLEAN tree names
+  // its stamp — VITE_BUILD_ID is the release — and the build becomes
+  // reproducible: every build of a commit makes the very same files, which is
+  // what lets the maps CI uploaded for that commit (ci.yml, "Source maps") fit
+  // this deploy. A tree with uncommitted changes is no commit's code: its stamp
+  // stays the build time, as it always was, and only maps uploaded from this
+  // machine fit it. (A redeploy of the same commit keeps its stamp: the code
+  // did not change.)
+  //
+  // NOT VERIFIED: that a GitHub runner and this machine build byte-identical
+  // bundles from one commit. Only that two builds on one machine do. If a
+  // deploy's frames stay unresolved, compare the file names the CI step printed
+  // with the release's artifacts in the tracker.
   const stamp = {};
   if (clean) stamp.VITE_BUILD_ID = release;
   else if (head.status === 0) warn('deploy: uncommitted changes — this build is stamped with the build time, so source maps uploaded elsewhere (CI) will not fit it.');
-  // The bundle embeds the DSN the SPA reports to: a build with one is a
-  // different bundle from a build without (other file names), so CI must be
-  // given the very same value — its VITE_SENTRY_DSN variable — or the maps it
-  // uploaded will not fit this build. An empty one is left out: it too would
-  // build something else.
+  // THE DSN. The bundle embeds the DSN the SPA reports to (VITE_SENTRY_DSN,
+  // read by lib/reporter.ts). With one, without one, and with an empty one are
+  // three different bundles (other file names), so CI must be given the very
+  // same value a deploy of that commit is given — the repository variable
+  // VITE_SENTRY_DSN, or a committed frontend/.env.production, which both read —
+  // or the maps it uploaded will not fit this build. An empty one is left out.
   const { VITE_SENTRY_DSN: dsn, ...rest } = env;
-  // Maps are off by default (vite.config.ts). This build asks for them with or
-  // without the token: what is deployed is then always the very build CI
-  // uploaded maps for, and step 4 takes them out before anything is shipped.
+  // 2. The SPA, built with VITE_RELEASE (the release, baked into the bundle)
+  // and VITE_SOURCEMAPS=1. Source maps are off by default (vite.config.ts):
+  // only this build and CI's ask for them — with or without the token, so
+  // that what is deployed is always the very build CI uploaded maps for.
+  // Step 4 takes the maps out before anything is shipped.
   const buildEnv = { ...rest, VITE_RELEASE: release, VITE_SOURCEMAPS: '1', ...stamp, ...(dsn ? { VITE_SENTRY_DSN: dsn } : {}) };
   if (dsn) log(`The SPA reports to the tracker: CI must be given this very same DSN (its VITE_SENTRY_DSN), or the maps it uploaded will not fit this build.`);
   log(`Building the SPA (frontend/)…`);

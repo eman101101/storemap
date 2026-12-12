@@ -3,7 +3,7 @@
  */
 import { useState } from 'react';
 import type { MapElement, Product, ProductLocation } from '../../types';
-import { groupDisplayName, metaOf } from '../../types';
+import { groupDisplayName, groupLabelHidden as groupNameHidden, locationFlags, metaOf, metaNumber } from '../../types';
 import { MAX_PIN_LENGTH } from '../../lib/shelfLayout';
 
 function ItemsOnShelf({
@@ -79,13 +79,13 @@ export function PinPanel({
   onClose: () => void;
 }) {
   const m = metaOf(location);
-  const w = typeof m.pinW === 'number' ? m.pinW : 0.5;
-  const h = typeof m.pinH === 'number' ? m.pinH : 0.2;
+  const w = metaNumber(m, 'pinW', 0.5);
+  const h = metaNumber(m, 'pinH', 0.2);
   // a group pin represents its group: the heading is the GROUP (the user-
   // named shelf label) and the items — including the product behind the pin —
   // live in the searchable list below
-  const isGroupPin = !!m.groupPin;
-  const groupLabelHidden = ownerShelf ? metaOf(ownerShelf).groupLabelHidden === true : false;
+  const isGroupPin = locationFlags(location).groupPin;
+  const nameHidden = !!ownerShelf && groupNameHidden(ownerShelf);
   return (
     <div className="panel-section">
       <div className="row-between">
@@ -149,12 +149,12 @@ export function PinPanel({
           {onHideLabel && (
             <button
               type="button"
-              className={`btn sm ${groupLabelHidden ? 'active' : ''}`}
-              aria-pressed={groupLabelHidden}
+              className={`btn sm ${nameHidden ? 'active' : ''}`}
+              aria-pressed={nameHidden}
               title="Hide or show this group's name label on the map — separate from the shelf's own label toggle"
               onClick={onHideLabel}
             >
-              {groupLabelHidden ? '👁 Show label on map' : '🚫 Hide label on map'}
+              {nameHidden ? '👁 Show label on map' : '🚫 Hide label on map'}
             </button>
           )}
         </div>

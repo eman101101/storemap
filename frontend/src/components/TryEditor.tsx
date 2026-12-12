@@ -19,12 +19,15 @@ export default function TryEditor() {
   // a brand-new blank map offers the starter-skeleton choice once
   const [startDone, setStartDone] = useState(false);
   const [startOffer, setStartOffer] = useState(false);
+  // “From a photo” on the start screen: the editor opens the tracing dialog (B11)
+  const [fromPhoto, setFromPhoto] = useState(false);
 
   useEffect(() => {
     let live = true;
     setSession(null);
     setError('');
     setStartDone(false);
+    setFromPhoto(false);
     const key = !slug ? 'blank' : slug;
     // a map previously saved on this device wins over a fresh start — the
     // starter-skeleton choice only appears on a genuinely new blank map
@@ -95,7 +98,9 @@ export default function TryEditor() {
     return <main className="viewer-loading"><p className="muted">Preparing your sandbox…</p></main>;
   }
   // starting a brand-new map: offer a starter skeleton (walls + blank shelf
-  // rows with aisle labels) or a fully blank floor — only on a fresh start
+  // rows with aisle labels) or a fully blank floor — only on a fresh start. A
+  // third way in is a photo of the floor plan: the editor opens with its
+  // tracing dialog (B11)
   const showStart = slug === 'blank' && startOffer && !startDone;
   if (showStart) {
     return (
@@ -104,13 +109,19 @@ export default function TryEditor() {
           <div className="empty-art" aria-hidden>🧭</div>
           <h2 style={{ margin: '0 0 6px' }}>Start your map</h2>
           <p style={{ margin: '0 0 16px' }}>
-            Begin with a blank floor, or drop in a starter skeleton — outer walls, an entrance and
-            blank shelf rows with aisle labels you can reshape and rename.
+            Begin with a photo of your floor plan to draw over, a blank floor, or drop in a starter skeleton — outer
+            walls, an entrance and blank shelf rows with aisle labels you can reshape and rename.
           </p>
           <div className="hero-actions" style={{ justifyContent: 'center' }}>
             <button className="btn" onClick={() => setStartDone(true)}>Blank map</button>
             <button
               className="btn primary"
+              onClick={() => { setStartDone(true); setFromPhoto(true); }}
+            >
+              📷 From a photo
+            </button>
+            <button
+              className="btn"
               onClick={async () => {
                 const full = await session.storeFull();
                 const floor = full.floors[0];
@@ -138,7 +149,7 @@ export default function TryEditor() {
           ⚠ This browser can't save your map (storage is full or blocked) — keep editing, then use Export to keep your work.
         </div>
       )}
-      <EditorPage tryMode session={session} />
+      <EditorPage tryMode session={session} askForPhoto={fromPhoto} />
     </>
   );
 }

@@ -7,27 +7,13 @@
  * and what happens when a result is picked.
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { HitFacing, PublicStorePayload } from '../types';
+import type { PublicStorePayload, SearchHit } from '../types';
 import type { GroupPins } from '../lib/itemGroups';
 import { SECTION_KIND, type Section } from '../lib/sections';
 
 /** One row of the results dropdown: a place in the store, or an item. */
 type Row = { kind: 'section'; section: Section } | { kind: 'hit'; hit: SearchHit };
 const pickable = (row: Row) => row.kind === 'section' || row.hit.located;
-
-/** One search result. `sub` is the grey line under the name. */
-export interface SearchHit {
-  product: PublicStorePayload['products'][number];
-  /** the item is on the map (false = listed as out of stock) */
-  located: boolean;
-  /** the map pin a pick routes to (the item's group pin), null if none */
-  focusId: string | null;
-  /** where the item faces when the payload did not carry it (a catalogue item
-   *  found by the server): its shelf and, for a generated item, its level and
-   *  place along the shelf */
-  facing?: HitFacing | null;
-  sub: string[];
-}
 
 /** Products matching a query, best first (shortest names first — "Milk"
  *  before "Organic Whole Milk 1L Family Pack"), each with where it sits:

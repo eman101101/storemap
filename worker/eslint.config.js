@@ -1,4 +1,8 @@
 // ESLint for the Worker: the recommended TypeScript rules.
+//
+// It lints the code the Worker shares with the page too (shared/, at the
+// repo's root): `npm run lint` runs this config a second time from up there,
+// because ESLint only reaches files inside the folder it is run from.
 import js from '@eslint/js';
 import { defineConfig, globalIgnores } from 'eslint/config';
 import globals from 'globals';

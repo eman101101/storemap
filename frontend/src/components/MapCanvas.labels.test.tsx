@@ -2,7 +2,8 @@
  *  rules a floor of vertical gondolas needs to stay readable. */
 import { describe, it, expect, beforeAll } from 'vitest';
 import { render } from '@testing-library/react';
-import MapCanvas, { readingAngle, shelfTitle } from './MapCanvas';
+import MapCanvas from './MapCanvas';
+import { readingAngle, shelfTitle } from '../lib/mapLabels';
 import { inkOn } from '../lib/mapColors';
 import { parseElement } from '../types';
 import type { Floor, MapElement, Product, ProductLocation } from '../types';

@@ -1,10 +1,10 @@
 /** The shopper search shared by the store view and the homepage hero. */
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
-import SearchBox, { searchHits, type SearchHit } from './SearchBox';
+import SearchBox, { searchHits } from './SearchBox';
 import { buildGroupPins } from '../lib/itemGroups';
 import { parseElement } from '../types';
-import type { PublicStorePayload, ProductLocation } from '../types';
+import type { PublicStorePayload, ProductLocation, SearchHit } from '../types';
 import type { Section } from '../lib/sections';
 
 /* one shelf group: a titled map pin + two planogram-only items, plus an item

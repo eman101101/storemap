@@ -5,13 +5,13 @@ import { useEffect, useRef } from 'react';
 import { TYPE_COLOR } from '../../lib/mapColors';
 import type { Floor, MapElement, PolyGeom, Product } from '../../types';
 import { placeGlyph, AISLE_ICON_CHOICES } from '../../lib/placeSymbols';
-import { isShelfRect, metaOf, withGeom, type ElementBase } from '../../types';
-import { bboxOf, elementPoints, translateElement } from '../../lib/geometry';
+import { asNumber, elementLocked, isShelfRect, labelHidden, labelScaleOf, metaOf, metaString, withGeom, type ElementBase } from '../../types';
+import { bboxOf, elementPoints, oneTurn, translateElement } from '../../lib/geometry';
 import { Field } from '../ui';
 
-/** A number field's value from the meta: a number (or a digit string as
- *  seeded), else empty. */
-const fieldValue = (v: unknown): string | number => (typeof v === 'number' || typeof v === 'string' ? v : '');
+/** A number field's value from the meta: the number stored (a digit string
+ *  read as one), else empty. */
+const fieldValue = (v: unknown): string | number => asNumber(v) ?? '';
 
 /** The same element half a metre down and right — what a duplicate is built
  *  from. It keeps its kind: a rect stays a rect. */
@@ -96,16 +96,15 @@ export function ElementPanel({
   // an aisle's icon: the user's pick (meta.icon) standing in front of the
   // name on the map, in the 3D disc, in hover cards and in search rows. Empty
   // = Auto — a glyph the label matches ("Dairy" → 🥛), or the plain disc.
-  const pickedIcon = el.type === 'aisle' ? metaOf(el).icon : undefined;
-  const aisleIcon = typeof pickedIcon === 'string' ? pickedIcon : undefined;
+  const aisleIcon = el.type === 'aisle' ? metaString(metaOf(el), 'icon', undefined) : undefined;
   const setAisleIcon = (icon?: string) =>
     patch({ meta: JSON.stringify({ ...metaOf(el), icon }) });
   const autoIcon = el.type === 'aisle' ? placeGlyph('aisle', el.label) : null;
   // label text scale + per-element hide: stored on the element meta, read by
   // both renderers
   const labelMeta = el.label ? metaOf(el) : null;
-  const labelScale = Number(labelMeta?.labelScale) || 1;
-  const labelHidden = labelMeta?.labelHidden === true;
+  const labelScale = labelMeta ? labelScaleOf(el) : 1;
+  const hidden = !!labelMeta && labelHidden(el);
   const setLabelScale = (v: number) =>
     patch({ meta: JSON.stringify({ ...metaOf(el), labelScale: v }) });
   return (
@@ -133,10 +132,10 @@ export function ElementPanel({
               </div>
               <button
                 type="button"
-                className={`btn sm ${labelHidden ? 'active' : ''}`}
-                aria-pressed={labelHidden}
+                className={`btn sm ${hidden ? 'active' : ''}`}
+                aria-pressed={hidden}
                 title="Hide this element's own label on the map (2D and 3D) — a group pin's name label has its own toggle in the pin panel"
-                onClick={() => patch({ meta: JSON.stringify({ ...metaOf(el), labelHidden: labelHidden ? undefined : true }) })}
+                onClick={() => patch({ meta: JSON.stringify({ ...metaOf(el), labelHidden: hidden ? undefined : true }) })}
               >
                 Hide label
               </button>
@@ -241,14 +240,14 @@ export function ElementPanel({
             {el.shape === 'rect' && (() => {
               const g = el.geom;
               const setRot = (rot: number) =>
-                replace(withGeom(el, { ...g, rot: ((Math.round(rot) % 360) + 360) % 360 }));
+                replace(withGeom(el, { ...g, rot: oneTurn(rot) }));
               return (
                 <div className="field-row" style={{ marginTop: 8 }}>
                   <Field label="Rotation (°)">
                     <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                       <input
                         className="input" type="number" step={5} min={-360} max={360}
-                        value={Math.round(((g.rot % 360) + 360) % 360)}
+                        value={oneTurn(g.rot)}
                         onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) setRot(v); }}
                       />
                       <button className="btn sm" title="Rotate 90° counter-clockwise" onClick={() => setRot(g.rot - 90)}>↺</button>
@@ -343,9 +342,7 @@ export function ElementPanel({
           const g = el.geom;
           if (g.w < 0.3 || g.h < 0.3) warns.push('Very small — may be hard to tap on phones');
         }
-        try {
-          if (metaOf(el).locked) warns.push('Locked: unlock in the Outline list to drag it');
-        } catch { /* ignore */ }
+        if (elementLocked(el)) warns.push('Locked: unlock in the Outline list to drag it');
         return warns.length ? (
           <div className="panel-section">
             {warns.map((w) => (

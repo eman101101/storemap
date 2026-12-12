@@ -15,7 +15,7 @@ const inviterOf = (m: StoreMember) => m.invited_by_name || (m.invited_by ? 'a re
 const named = (detail: string) => detail.replace(/ \([^()]*\)$/, '');
 
 /** One entry of the log as a sentence: who did what. `detail` is read in the
- *  shape its action keeps it (the Worker's AUDIT_ACTIONS, in types.ts, says which). */
+ *  shape its action keeps it (shared/auditActions.ts, which lists them, says which). */
 function auditLine(e: AuditEntry): string {
   const who = e.actor_name;
   const member = e.target_name || 'a removed account';

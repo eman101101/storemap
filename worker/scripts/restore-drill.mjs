@@ -3,39 +3,9 @@
  * Restore drill: put a backup into a database that is not the real one, and
  * prove that every table came back to the count its manifest promised. A
  * backup no one has ever restored is a hope, not a backup: run this after the
- * first one is written, and now and then after that. Run from worker/:
- *
- *   node scripts/restore-drill.mjs --file dump.sql.gz
- *       A dump in hand.
- *   node scripts/restore-drill.mjs --remote --key backups/storemap-<timestamp>.sql.gz
- *       One still in the real bucket: fetched, then the same drill. The key is
- *       in the line the Worker logs when it writes a backup. (`--bucket` names
- *       another bucket; the default is storemap-media.)
- *   --keep
- *       Leave the temporary directory — the restored database in it — where
- *       the last line of the run says.
- *
- * WHAT IT TOUCHES. One temporary directory, in the system's temp folder: a
- * config written for the occasion (one D1 binding, a made-up id), the dump,
- * and the throwaway local D1 the two are restored into. It is removed at the
- * end. With --remote, one read of the real bucket — the only command in here
- * that carries that flag — and nothing is ever written to the bucket. The real
- * database is not touched, nor the deployed Worker.
- *
- * THE RESTORE is the operator's own command, run locally, against that
- * throwaway database:
- *
- *   npx wrangler d1 execute <database> --local --file dump.sql
- *
- * so what is drilled is wrangler's splitting and batching of the dump, the
- * same a restore by hand gets. To restore for real, it is the same command
- * with --remote, on the repository's own config — after reading what a dump
- * does (src/backup.ts): it replaces every table it names.
- *
- * THE COUNTS. A dump ends with its manifest: when it was taken, how many rows
- * of each table it holds, and what it left out. After the restore every table
- * is counted and set beside the manifest's number, and the exit is 0 only if
- * they all agree and no foreign key points at a row that is not there.
+ * first one is written, and now and then after that. Run from worker/ —
+ * `--help` prints the arguments — with a dump in hand (--file), or one still
+ * in the bucket (--remote --key). What it touches is said with restoreDrill().
  */
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -110,6 +80,15 @@ function manifestOf(sql) {
   }
 }
 
+/**
+ * WHAT IT TOUCHES. One temporary directory, in the system's temp folder: a
+ * config written for the occasion (one D1 binding, a made-up id), the dump,
+ * and the throwaway local D1 the two are restored into. It is removed at the
+ * end (--keep leaves it where the last line of the run says). With --remote,
+ * one read of the real bucket — the only command in here that carries that
+ * flag — and nothing is ever written to the bucket. The real database is not
+ * touched, nor the deployed Worker.
+ */
 export async function restoreDrill({
   argv = process.argv.slice(2),
   env = process.env,
@@ -134,7 +113,9 @@ export async function restoreDrill({
   if (opts.key && !opts.remote) return refuse('--key is the name of an object in the bucket: it needs --remote, which reads the real bucket');
   if (opts.remote && !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(opts.key)) return refuse('--key is not an object name');
 
-  // 1. The dump: from a file, or read out of the bucket.
+  // 1. The dump: from a file, or read out of the bucket. A key is in the line
+  //    the Worker logs when it writes a backup; --bucket names another bucket
+  //    than the default, storemap-media.
   let zipped;
   let source = opts.file;
   if (opts.remote) {
@@ -168,7 +149,14 @@ export async function restoreDrill({
   }
   const counts = Object.keys(manifest.counts);
 
-  // 2. Into a throwaway database, by the operator's own command.
+  // 2. Into a throwaway database, by the operator's own command, run locally:
+  //
+  //      npx wrangler d1 execute <database> --local --file dump.sql
+  //
+  //    so what is drilled is wrangler's splitting and batching of the dump, the
+  //    same a restore by hand gets. To restore for real, it is the same command
+  //    with --remote, on the repository's own config — after reading what a
+  //    dump does (src/backup.ts): it replaces every table it names.
   const dir = fs.mkdtempSync(path.join(tmp, 'storemap-restore-drill-'));
   try {
     const config = path.join(dir, 'wrangler.jsonc');
@@ -189,8 +177,10 @@ export async function restoreDrill({
     log(summary?.trim() ?? 'the dump was applied');
     const restoreMs = Date.now() - started;
 
-    // 3. Every table counted where it stands, next to what the manifest promised.
-    //    One statement: D1 allows five terms in a compound SELECT, and there are more tables than that.
+    // 3. Every table counted where it stands, next to what the manifest
+    //    promised. The exit is 0 only if they all agree and no foreign key
+    //    points at a row that is not there. One statement: D1 allows five terms
+    //    in a compound SELECT, and there are more tables than that.
     const probe = `SELECT ${counts.map((table, i) => `(SELECT COUNT(*) FROM "${table.replaceAll('"', '""')}") AS "n${i}"`).join(', ')}; PRAGMA foreign_key_check;`;
     const checked = await run(process.execPath, [...local, '--command', probe, '--json'], { cwd: dir, env, capture: true });
     let answers;

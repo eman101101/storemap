@@ -501,3 +501,190 @@ test('uploads: a flat logo goes out as a traced SVG and a photo as AVIF — and 
     expect(width).toBeGreaterThan(0);
   }
 });
+
+test("floor plan photo: a plan photographed on a desk goes under an empty floor, straightened — and the floor takes its shape", async ({ page }) => {
+  // the suite's account, signed in by its session cookie (see beforeAll); a
+  // store of its own, with nothing drawn on it yet
+  await page.context().addCookies([{ name: 'st_session', value: owner.token, url: server.origin }]);
+  const H = { 'content-type': 'application/json' };
+  const { store } = await owner.json('/api/stores', { method: 'POST', headers: H, body: JSON.stringify({ name: 'Photo Mart' }) });
+  const before = await owner.json(`/api/stores/${store.id}/full`);
+  const floorId: string = before.floors[0].id;
+  await page.goto(at(`/dashboard/stores/${store.id}`));
+  // the first-run tour covers the editor until it is skipped (as in the
+  // editor journey above); what it leaves is an empty floor saying how to begin
+  const skipTour = page.getByRole('button', { name: 'Skip tour' });
+  await expect(skipTour).toBeVisible({ timeout: 10_000 });
+  await skipTour.click();
+  const offer = page.getByRole('group', { name: 'Begin your map' });
+  await expect(offer).toBeVisible();
+  await offer.getByRole('button', { name: 'Trace a photo' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Trace a photo' });
+  await expect(dialog).toBeVisible();
+
+  // the photo is drawn in the page — no image fixtures in the repo: a floor
+  // plan on a sheet, on a desk, seen from above one corner, so the sheet is a
+  // trapezium in it. QUAD is the sheet's corners in the photo's 1600 × 1200 px
+  const QUAD = [[330, 150], [1370, 210], [1290, 1010], [250, 930]];
+  const png = await page.evaluate((quad: number[][]) => {
+    const plan = document.createElement('canvas');
+    plan.width = 900;
+    plan.height = 600;
+    const p = plan.getContext('2d')!;
+    p.fillStyle = '#fffdf7';
+    p.fillRect(0, 0, 900, 600);
+    p.strokeStyle = '#222';
+    p.lineWidth = 6;
+    p.strokeRect(8, 8, 884, 584);
+    p.fillStyle = '#c9d8c3';
+    p.strokeStyle = '#34502f';
+    for (const [x, y, w, h] of [[50, 70, 220, 40], [380, 300, 200, 44], [650, 70, 190, 44], [650, 410, 190, 44]]) {
+      p.fillRect(x, y, w, h);
+      p.strokeRect(x, y, w, h);
+    }
+    const photo = document.createElement('canvas');
+    photo.width = 1600;
+    photo.height = 1200;
+    const c = photo.getContext('2d')!;
+    c.fillStyle = '#8a6a48'; // the desk
+    c.fillRect(0, 0, 1600, 1200);
+    const [p0, p1, p2, p3] = quad;
+    // each half of the sheet as its own affine triangle of the plan
+    c.save();
+    c.beginPath(); c.moveTo(p0[0], p0[1]); c.lineTo(p1[0], p1[1]); c.lineTo(p3[0], p3[1]); c.closePath(); c.clip();
+    c.setTransform((p1[0] - p0[0]) / 900, (p1[1] - p0[1]) / 900, (p3[0] - p0[0]) / 600, (p3[1] - p0[1]) / 600, p0[0], p0[1]);
+    c.drawImage(plan, 0, 0);
+    c.restore();
+    c.save();
+    c.beginPath(); c.moveTo(p1[0], p1[1]); c.lineTo(p2[0], p2[1]); c.lineTo(p3[0], p3[1]); c.closePath(); c.clip();
+    c.setTransform(-(p3[0] - p1[0]) / 900, -(p3[1] - p1[1]) / 900, (p2[0] - p1[0]) / 600, (p2[1] - p1[1]) / 600, p3[0], p3[1]);
+    c.drawImage(plan, 0, 0);
+    c.restore();
+    return photo.toDataURL('image/png').split(',')[1];
+  }, QUAD);
+  await dialog.locator('input[type=file]').setInputFiles({ name: 'plan.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+  const shown = (await page.locator('.plan-stage img').boundingBox())!;
+  // each corner handle dragged onto a corner of the sheet
+  for (let i = 0; i < 4; i++) {
+    const handle = (await page.locator(`.plan-corner[data-corner="${i}"]`).boundingBox())!;
+    await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(shown.x + (QUAD[i][0] / 1600) * shown.width, shown.y + (QUAD[i][1] / 1200) * shown.height, { steps: 8 });
+    await page.mouse.up();
+  }
+  // the plan looked at straight on: each of its sides the average of the two
+  // that run the same way — as wide as the floor, and as deep as that says
+  const side = (a: number[], b: number[]) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const plan = { w: (side(QUAD[0], QUAD[1]) + side(QUAD[3], QUAD[2])) / 2, h: (side(QUAD[0], QUAD[3]) + side(QUAD[1], QUAD[2])) / 2 };
+  const width: number = before.floors[0].width_m;
+  const height = Math.round((width * plan.h / plan.w) * 10) / 10;
+  await expect(dialog.getByText(/The floor takes the photo's shape/)).toContainText(`${width} m × ${height} m`);
+
+  // traced: the plan alone is uploaded, and goes under the floor with the floor's new size
+  const uploaded = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/uploads' && r.request().method() === 'POST');
+  const patched = page.waitForResponse((r) => new URL(r.url()).pathname === `/api/floors/${floorId}` && r.request().method() === 'PATCH');
+  await dialog.getByRole('button', { name: 'Trace over it' }).click();
+  const uploadRes = await uploaded;
+  expect(uploadRes.status()).toBe(201);
+  const url = (await uploadRes.json()).url as string;
+  expect(url).toMatch(/^\/uploads\/.+\.(avif|svg|webp)$/);
+  expect((await patched).status()).toBe(200);
+  await expect(dialog).toHaveCount(0);
+  const bar = page.getByRole('group', { name: 'Floor plan photo' });
+  await expect(bar).toBeVisible();
+
+  // the floor is the plan's shape, and the photo is stretched to exactly it
+  const after = await owner.json(`/api/stores/${store.id}/full`);
+  expect(after.floors[0]).toMatchObject({ width_m: width, height_m: height, background_url: url });
+  const photo = page.locator('.map-wrap > svg image');
+  await expect(photo).toHaveAttribute('href', url);
+  await expect(photo).toHaveAttribute('width', String(width));
+  await expect(photo).toHaveAttribute('height', String(height));
+
+  // what was uploaded is the plan alone, straightened to its corners — in
+  // whichever format the upload kept it. Read off what the browser decodes:
+  // the sheet is as wide and deep as the plan; a shelf drawn at one place in
+  // the plan is still its colour at that place; the desk is nowhere on it
+  const read = await page.evaluate(async (u: string) => {
+    const img = new Image();
+    img.src = u;
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = img.naturalWidth;
+    c.height = img.naturalHeight;
+    const ctx = c.getContext('2d')!;
+    ctx.drawImage(img, 0, 0);
+    const at = (fx: number, fy: number) => Array.from(ctx.getImageData(Math.floor(c.width * fx), Math.floor(c.height * fy), 1, 1).data);
+    // the middle of the plan's first shelf (50, 70, 220 × 40 of its 900 × 600), and four places that are bare paper
+    return { w: c.width, h: c.height, shelf: at(160 / 900, 90 / 600), paper: [at(0.04, 0.5), at(0.5, 0.04), at(0.5, 0.9), at(0.96, 0.5)] };
+  }, url);
+  expect(read.w / read.h).toBeCloseTo(plan.w / plan.h, 1);
+  const near = (px: number[], want: number[], by: number) => px.slice(0, 3).every((v, i) => Math.abs(v - want[i]) < by);
+  expect(near(read.shelf, [201, 216, 195], 40)).toBe(true);
+  for (const px of read.paper) {
+    // paper: light, or left out by the trace (transparent) — never the desk
+    expect(px[3] < 100 || px.slice(0, 3).every((v) => v > 200)).toBe(true);
+  }
+  // hidden, it is not drawn at all; shown again, it is back as it was
+  await bar.getByRole('button', { name: 'Hide' }).click();
+  await expect(photo).toHaveCount(0);
+  await bar.getByRole('button', { name: 'Show' }).click();
+  await expect(photo).toHaveAttribute('href', url);
+
+  // taken off for good: asked first, and the upload goes with it
+  page.once('dialog', (d) => void d.accept());
+  const removed = page.waitForResponse((r) => new URL(r.url()).pathname === `/api/floors/${floorId}` && r.request().method() === 'PATCH');
+  await bar.getByRole('button', { name: 'Remove' }).click();
+  expect((await removed).status()).toBe(200);
+  await expect(bar).toHaveCount(0);
+  await expect(photo).toHaveCount(0);
+  expect((await owner.json(`/api/stores/${store.id}/full`)).floors[0].background_url).toBe('');
+  expect((await page.request.get(at(url))).status()).not.toBe(200);
+  // the floor is empty again, and says how to begin
+  await expect(offer).toBeVisible();
+});
+
+test('offline: a returning shopper gets the map as it is now — and, with no signal, the one that was saved', async ({ page, context }) => {
+  // Only a production build registers the service worker, and the suite runs
+  // the built SPA; every journey has a browser profile of its own.
+  const DATA_CACHE = 'storemap-data-v2';
+  /** What the service worker has kept of this store's map: the store's name in it, or null if nothing is kept. */
+  const savedName = () =>
+    page.evaluate(async ([cacheName, slugAt]) => {
+      const cache = await caches.open(cacheName);
+      const hit = (await cache.keys()).find((r) => r.url.includes(`/api/public/stores/${slugAt}`));
+      const body = hit ? await (await cache.match(hit))?.json() : null;
+      return (body?.store?.name as string | undefined) ?? null;
+    }, [DATA_CACHE, slug] as const);
+  const rename = (name: string) => owner.fetch(`/api/stores/${storeId}`, { method: 'PATCH', headers: H, body: JSON.stringify({ name }) });
+  const H = { 'content-type': 'application/json' };
+
+  await page.goto(at(`/s/${slug}`));
+  await expect(page.locator('.store-pill')).toContainText('E2E Mart', { timeout: 10_000 });
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.reload();
+  // the page is the worker's now, and the map it was shown has been kept — for a time with no signal
+  await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller?.scriptURL ?? '')).toContain('/sw.js');
+  await expect.poll(savedName).toBe('E2E Mart');
+
+  try {
+    // The owner renames the store. The copy that was saved still says the old
+    // name; the page a shopper comes back to must not.
+    const renamed = await rename('E2E Mart Riverside');
+    if (renamed.status !== 200) throw new Error(`rename failed: ${renamed.status} ${await renamed.text()}`);
+    expect(await savedName()).toBe('E2E Mart');
+    await page.reload();
+    await expect(page.locator('.store-pill')).toContainText('E2E Mart Riverside', { timeout: 10_000 });
+    // …and that visit kept the map as it is now
+    await expect.poll(savedName).toBe('E2E Mart Riverside');
+
+    // with no signal at all, what was saved is what opens: the page and its map
+    await context.setOffline(true);
+    await page.reload();
+    await expect(page.locator('.store-pill')).toContainText('E2E Mart Riverside', { timeout: 10_000 });
+    await expect(page.locator('.viewer-map')).toBeVisible();
+  } finally {
+    await context.setOffline(false);
+    await rename('E2E Mart'); // the suite's other journeys know the store by this name
+  }
+});

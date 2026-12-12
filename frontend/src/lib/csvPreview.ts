@@ -2,37 +2,21 @@
  * The CSV import's preview, and how a file too big for one request is carried —
  * pure functions over the text.
  *
- * The parser and the header aliases MIRROR the server's (worker/src/csv.ts).
- * The two are separate packages and cannot share code, so a change to one has
- * to be made in the other. The preview is only as honest as that mirror, and the
- * row numbers in the server's report only line up with these rows because both
- * drop the same blank rows.
+ * The file is read by the parser the server imports it with (shared/csv.ts):
+ * one parser for both, so the preview is honest and the row numbers in the
+ * server's report line up with the rows the owner saw.
  */
+import { CSV_FIELDS, csvHeader, csvRecords, type CsvField } from '../../../shared/csv';
 
 /** The most lines one request may carry, the header among them (the server's cap). */
-export const MAX_CSV_ROWS = 5000;
+export { MAX_CSV_ROWS } from '../../../shared/csv';
+export type { CsvField } from '../../../shared/csv';
 
 /** Rows of data per request once a file needs more than one; the header rides on each. */
 export const CHUNK_ROWS = 2000;
 
-/** What a column can feed. */
-export type CsvField = 'name' | 'sku' | 'barcode' | 'brand' | 'price' | 'quantity';
-
-/** Each field and the headers that feed it, in the order the server tries them (rowsFromCsv). */
-const FIELDS: [CsvField, string[]][] = [
-  ['sku', ['sku', 'item_code']],
-  ['barcode', ['barcode', 'upc', 'ean']],
-  ['name', ['name', 'product_name', 'title']],
-  ['brand', ['brand', 'manufacturer']],
-  ['price', ['price', 'rrp']],
-  ['quantity', ['quantity', 'stock']],
-];
-
 const ALIAS_TO_FIELD = new Map<string, { field: CsvField; rank: number }>();
-for (const [field, aliases] of FIELDS) aliases.forEach((alias, rank) => ALIAS_TO_FIELD.set(alias, { field, rank }));
-
-/** A header as the server reads it: lowercase, its spaces folded to underscores. (trim() also takes off a UTF-8 byte-order mark.) */
-const normalize = (header: string) => header.trim().toLowerCase().replace(/\s+/g, '_');
+for (const [field, aliases] of CSV_FIELDS) aliases.forEach((alias, rank) => ALIAS_TO_FIELD.set(alias, { field, rank }));
 
 /**
  * The file as rows of cells — its header first. Cells are trimmed as the server
@@ -40,37 +24,7 @@ const normalize = (header: string) => header.trim().toLowerCase().replace(/\s+/g
  * server drops it. A header with nothing under it is no file.
  */
 export function parseCsv(text: string): string[][] {
-  const records: string[][] = [];
-  let row: string[] = [];
-  let field = '';
-  let inQuotes = false;
-  const push = () => {
-    if (row.some((f) => f.trim() !== '')) records.push(row.map((f) => f.trim()));
-  };
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (inQuotes) {
-      if (c === '"') {
-        if (text[i + 1] === '"') {
-          field += '"';
-          i++;
-        } else inQuotes = false;
-      } else field += c;
-    } else if (c === '"') {
-      inQuotes = true;
-    } else if (c === ',') {
-      row.push(field);
-      field = '';
-    } else if (c === '\n' || c === '\r') {
-      if (c === '\r' && text[i + 1] === '\n') i++;
-      row.push(field);
-      field = '';
-      push();
-      row = [];
-    } else field += c;
-  }
-  row.push(field);
-  push();
+  const records = csvRecords(text);
   if (records.length < 2) return [];
   // a short row's missing cells are blank, as the server reads them
   const width = records[0].length;
@@ -94,7 +48,7 @@ export interface ColumnMap {
 
 /** Every header of a file, and what the server does with it. */
 export function mapColumns(header: string[]): ColumnMap[] {
-  const of = (h: string) => ALIAS_TO_FIELD.get(normalize(h));
+  const of = (h: string) => ALIAS_TO_FIELD.get(csvHeader(h));
   // for each field, the rank of the header the server tries first
   const first = new Map<CsvField, number>();
   for (const h of header) {

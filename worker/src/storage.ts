@@ -7,7 +7,9 @@
  * stop). While tripped, images serve a labeled placeholder and uploads are
  * refused; the rest of the site keeps working.
  */
+import type { Context } from 'hono';
 import type { Env } from './config';
+import { fail } from './http';
 
 /* ---- What the bytes are: the one gate every stored image passes ---- */
 
@@ -340,9 +342,20 @@ export function mediaPlaceholder(): Response {
   });
 }
 
+/** The day's media budget is spent: saveImage throws it, and a route that saves answers with mediaBudgetSpent. */
+export class MediaBudgetSpent extends Error {
+  constructor() {
+    super('R2_DAILY_BUDGET_REACHED');
+  }
+}
+
+/** The answer to an upload while the day's media budget is spent: uploads pause until tomorrow, and the browser is told to try then. */
+export const mediaBudgetSpent = (c: Context): Response =>
+  fail(c, 503, 'Daily media budget reached — uploads pause until tomorrow.', { retry: true });
+
 /** Persist an image buffer. Returns the public URL path (`/uploads/<name>`). */
 export async function saveImage(env: Env, buf: Uint8Array, ext: string): Promise<{ name: string; url: string }> {
-  if (!(await r2BudgetOk(env))) throw new Error('R2_DAILY_BUDGET_REACHED');
+  if (!(await r2BudgetOk(env))) throw new MediaBudgetSpent();
   const name = `${crypto.randomUUID()}${ext}`;
   await env.MEDIA.put(`uploads/${name}`, buf as unknown as ArrayBuffer);
   return { name, url: `/uploads/${name}` };

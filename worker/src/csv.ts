@@ -1,65 +1,12 @@
 /**
- * Minimal RFC-4180-ish CSV interchange.
- *
- * The frontend is a separate package and cannot import this file, so it keeps a
- * mirror of the parser and of the header aliases (frontend/src/lib/csvPreview.ts)
- * for its import preview. A change to either must be made in both.
+ * Minimal RFC-4180-ish CSV interchange. The parser is shared with the page's
+ * import preview (shared/csv.ts), so the preview and the import read a file
+ * the same way.
  */
+import { parseCsv, valueFor } from '../../shared/csv';
 
-interface CsvRow {
-  [key: string]: string;
-}
-
-/** Cap on imported rows — a runaway paste must not hammer D1 for minutes. */
-export const MAX_CSV_ROWS = 5000;
-
-export function parseCsv(text: unknown): CsvRow[] {
-  const s = String(text ?? '');
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let field = '';
-  let inQuotes = false;
-  const pushRow = () => {
-    // a line with nothing but spaces between its commas is as blank as an empty one
-    if (!row.some((f) => f.trim() !== '')) return;
-    rows.push(row);
-    if (rows.length > MAX_CSV_ROWS) throw new Error(`CSV import is capped at ${MAX_CSV_ROWS} rows`);
-  };
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i];
-    if (inQuotes) {
-      if (c === '"') {
-        if (s[i + 1] === '"') {
-          field += '"';
-          i++;
-        } else inQuotes = false;
-      } else field += c;
-    } else if (c === '"') {
-      inQuotes = true;
-    } else if (c === ',') {
-      row.push(field);
-      field = '';
-    } else if (c === '\n' || c === '\r') {
-      if (c === '\r' && s[i + 1] === '\n') i++;
-      row.push(field);
-      field = '';
-      pushRow();
-      row = [];
-    } else field += c;
-  }
-  row.push(field);
-  pushRow();
-
-  if (rows.length < 2) return [];
-  // trim() also takes off the UTF-8 byte-order mark Excel puts before the
-  // first header — without that, "CSV UTF-8" files would lose their first column
-  const header = rows[0].map((h) => h.trim().toLowerCase().replace(/\s+/g, '_'));
-  return rows.slice(1).map((r) => {
-    const obj: CsvRow = {};
-    header.forEach((h, i) => (obj[h] = (r[i] ?? '').trim()));
-    return obj;
-  });
-}
+export { parseCsv, MAX_CSV_ROWS } from '../../shared/csv';
+export type { CsvRow } from '../../shared/csv';
 
 /** One cell as CSV writes it. A leading =+-@ would execute as a formula in
  *  Excel/Sheets — a quote in front keeps it plain text. */
@@ -76,20 +23,22 @@ export function toCsv(rows: Record<string, unknown>[]): string {
   return [cols.join(','), ...rows.map((r) => cols.map((c) => csvCell(r[c])).join(','))].join('\r\n');
 }
 
-/** Map tolerant CSV headers onto the common product shape. */
+/** A cell as a number: `none` when the cell is blank. A value that is not a number arrives as NaN: upsertProduct leaves it out, and the import reports the row (csvRowProblem). */
+const numberOr = (cell: string | undefined, none: number | null | undefined): number | null | undefined =>
+  cell === undefined ? none : Number(cell);
+
+/** Map tolerant CSV headers onto the common product shape: each field is read from the first of its headers (CSV_FIELDS, in shared/csv.ts) with something in its cell. */
 export function rowsFromCsv(text: unknown): Record<string, unknown>[] {
-  return parseCsv(text).map((r: Record<string, string>) => ({
-    sku: r.sku || r.SKU || r.item_code || '',
-    barcode: r.barcode || r.upc || r.ean || '',
-    name: r.name || r.product_name || r.title || '',
-    brand: r.brand || r.manufacturer || '',
-    // a value that is not a number arrives as NaN: upsertProduct leaves it out,
-    // and the import reports the row (csvRowProblem)
-    price: r.price != null && r.price !== '' ? Number(r.price) : r.rrp ? Number(r.rrp) : null,
+  return parseCsv(text).map((r) => ({
+    sku: valueFor(r, 'sku') ?? '',
+    barcode: valueFor(r, 'barcode') ?? '',
+    name: valueFor(r, 'name') ?? '',
+    brand: valueFor(r, 'brand') ?? '',
+    price: numberOr(valueFor(r, 'price'), null),
     // Stock is quantity's other name, and an empty cell means "no count" under
     // either. (It used to become 0 — a re-import zeroed every count the file
     // left blank.)
-    quantity: r.quantity != null && r.quantity !== '' ? Number(r.quantity) : r.stock ? Number(r.stock) : undefined,
+    quantity: numberOr(valueFor(r, 'quantity'), undefined),
   }));
 }
 

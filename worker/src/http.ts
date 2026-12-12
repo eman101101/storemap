@@ -20,11 +20,37 @@ export async function jsonBody(c: Context): Promise<Record<string, unknown>> {
 }
 
 export function badRequest(c: Context, message: string): Response {
-  return json(c, 400, { error: message });
+  return fail(c, 400, message);
 }
 
 export function notFound(c: Context, message = 'Not found'): Response {
-  return json(c, 404, { error: message });
+  return fail(c, 404, message);
+}
+
+/** The statuses an error answer goes out with. */
+export type ErrorStatus =
+  400 | 401 | 402 | 403 | 404 | 405 | 409 | 410 | 413 | 415 | 422 | 429 | 500 | 501 | 502 | 503 | 504;
+
+/**
+ * An error answer: `{ error: what happened }`, and whatever else the caller is
+ * told (`upgrade`, `stale`, `retry`…). Every one is made here — a handler
+ * returns badRequest, notFound or this; a guard throws an HTTPException, which
+ * handleError renders through the same function.
+ *
+ * One status to a meaning, so a caller can go on the code and not the words:
+ *  - 400  the request itself is wrong — a field missing or malformed;
+ *  - 401  not signed in, or no valid key;
+ *  - 402  payment needed (the photo storage is full);
+ *  - 403  signed in, and not allowed;
+ *  - 404  the thing named is not there for this caller — a stranger's is as
+ *         good as missing, so its existence is not given away;
+ *  - 409  refused by a state it is in (already on the plan; not paid yet);
+ *  - 429  too many;
+ *  - 5xx  this side, or a service it depends on, failed. The caller is told to
+ *         try again, never how it broke: that goes to the log.
+ */
+export function fail(c: Context, status: ErrorStatus, message: string, extra: Record<string, unknown> = {}): Response {
+  return json(c, status, { error: message, ...extra });
 }
 
 /** The standard reason phrase, for an HTTPException that carries no message of its own. */
@@ -45,10 +71,10 @@ const REASON: Partial<Record<ContentfulStatusCode, string>> = {
  * (errors.ts, when a DSN is configured); a refusal is not news.
  */
 export function handleError(err: Error, c: Context): Response {
-  if (err instanceof HTTPException) return json(c, err.status, { error: err.message || REASON[err.status] || `HTTP ${err.status}` });
+  if (err instanceof HTTPException) return fail(c, err.status as ErrorStatus, err.message || REASON[err.status] || `HTTP ${err.status}`);
   console.error(`Unhandled error (${c.req.method} ${c.req.path}):`, err);
   void reportError(err, { request: c }, c.env, executionCtxOf(c));
-  return json(c, 500, { error: 'Internal Server Error' });
+  return fail(c, 500, 'Internal Server Error');
 }
 
 export function slugify(text: unknown): string {
@@ -73,23 +99,11 @@ function originOf(url: string): string | null {
 
 /**
  * CSRF guard for the mutating /api routes — the ones a session cookie can
- * open. Such a request must prove it comes from the site itself, and the
- * proof is in two headers a browser sets and page script cannot forge:
- * `Sec-Fetch-Site` and `Origin`.
- *  - Carrying neither header is not a browser (curl, a script) and passes.
- *    That is the residual risk, in one sentence: a browser sets `Origin` on
- *    every such request and `Sec-Fetch-Site` on every secure one, and the
- *    SameSite=Lax cookie is not sent cross-site anyway.
- *  - `Sec-Fetch-Site: cross-site` is refused whatever else the request says.
- *  - An `Origin` must be the request's own origin or the configured
- *    PUBLIC_BASE_URL. This is what stops a sibling subdomain: its page is
- *    same-site, so the Lax cookie does go with the request.
- *  - A mismatching `Origin` still passes when the browser says `same-origin`:
- *    a reverse proxy or dev server in front can make the request URL's origin
- *    differ from the browser's, and the browser's own assertion is the
- *    stronger evidence (Vite's dev proxy forwards it untouched).
- *  - /api/webhooks/* is server-to-server, verified by signature, and /api/v1/*
- *    opens with an API key, not a cookie: the gate is not for them.
+ * open. Such a request must prove it comes from the site itself, and the proof
+ * is in two headers a browser sets and page script cannot forge:
+ * `Sec-Fetch-Site` and `Origin`. Each rule is said where it is applied.
+ * /api/webhooks/* is server-to-server, verified by signature, and /api/v1/*
+ * opens with an API key, not a cookie: the gate is not for them.
  */
 export async function csrfGuard(c: Context<AppEnv>, next: Next): Promise<Response | void> {
   const method = c.req.method;
@@ -97,16 +111,28 @@ export async function csrfGuard(c: Context<AppEnv>, next: Next): Promise<Respons
   const path = c.req.path;
   if (path.startsWith('/api/webhooks/') || path.startsWith('/api/v1/')) return next();
 
-  // what the browser says of the request, and where it says the request is from
+  // what the browser says of the request, and where it says the request is
+  // from. Carrying neither header is not a browser (curl, a script) and
+  // passes: the residual risk, in one sentence — a browser sets `Origin` on
+  // every such request and `Sec-Fetch-Site` on every secure one, and the
+  // SameSite=Lax cookie is not sent cross-site anyway.
   const fetchSite = c.req.header('sec-fetch-site');
   const origin = c.req.header('origin');
-  if (fetchSite === 'cross-site') return json(c, 403, { error: 'Cross-site request refused' });
+  // said to be cross-site: refused whatever else the request says
+  if (fetchSite === 'cross-site') return fail(c, 403, 'Cross-site request refused');
   if (origin !== undefined) {
+    // An `Origin` must be the request's own origin or the configured
+    // PUBLIC_BASE_URL. This is what stops a sibling subdomain: its page is
+    // same-site, so the Lax cookie does go with the request.
     const from = originOf(origin);
     const own = new URL(c.req.url).origin;
     const site = originOf(c.get('config').publicBaseUrl);
     const allowed = from !== null && (from === own || from === site);
-    if (!allowed && fetchSite !== 'same-origin') return json(c, 403, { error: 'Cross-site request refused' });
+    // A mismatching `Origin` still passes when the browser says `same-origin`:
+    // a reverse proxy or dev server in front can make the request URL's origin
+    // differ from the browser's, and the browser's own assertion is the
+    // stronger evidence (Vite's dev proxy forwards it untouched).
+    if (!allowed && fetchSite !== 'same-origin') return fail(c, 403, 'Cross-site request refused');
   }
   await next();
 }
@@ -126,7 +152,7 @@ export function rateLimit({ binding, max, windowMs = 60_000 }: { binding: string
   const hits = new Map<string, { count: number; reset: number }>();
   const tooMany = (c: Context, retryAfter: number) => {
     c.header('Retry-After', String(retryAfter));
-    return json(c, 429, { error: 'Too many requests' });
+    return fail(c, 429, 'Too many requests');
   };
   return async (c: Context, next: () => Promise<void>) => {
     const key =

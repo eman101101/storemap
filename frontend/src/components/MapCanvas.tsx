@@ -1,32 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Floor, MapElement, PolyGeom, Product, RectGeom, ProductLocation } from '../types';
-import { groupDisplayName, locationFlags, metaOf, withGeom, isPolyElement, isRectElement, type RectElement, isShelfRect } from '../types';
+import type { Floor, MapElement, MapPin, PolyGeom, Product, RectGeom, ProductLocation } from '../types';
+import { groupDisplayName, groupLabelHidden as groupNameHidden, labelHidden, labelScaleOf, locationFlags, metaOf, metaString, pinMarkerOf, isRectElement, isShelfRect } from '../types';
 import {
-  elementContains, elementPoints, fitViewport, handleCursor, polyPoints, polyMidpoint, rectCorners,
-  resizeRect, rotateRectTo, shelfAnchor, snap, snapPt, translateElement, focusZoom, sectionMinFrame,
+  elementPoints, fitViewport, handleCursor, polyPoints, polyMidpoint, rectCorners,
+  shelfAnchor, translateElement, focusZoom, sectionMinFrame,
   type FitInsets, type HandleType, type Viewport, type WorldPt,
 } from '../lib/geometry';
+import { TITLE_MIN_PX, acrossMiddle, labelOptions, pinTitleBox, readingAngle, shelfTitle, type TitleBox } from '../lib/mapLabels';
+import { layoutDeptBadges } from '../lib/deptBadges';
+import { zoomAbout } from '../lib/mapGestures';
 import { TYPE_COLOR, TYPE_STROKE, shade, inkOn } from '../lib/mapColors';
 import { productPhoto } from '../lib/productPhoto';
 import { aisleContents, aisleIcon, shelfContents } from '../lib/aisleInfo';
 import { placeGlyph } from '../lib/placeSymbols';
 import { shelfDepartments } from '../lib/departments';
 import { AisleTooltip } from './Map3D';
+import { TOOL_DEF, useMapGestures } from './useMapGestures';
 
 export type EditorTool = 'select' | 'shelf' | 'wall' | 'aisle' | 'entrance' | 'poi' | 'product';
-
-const TOOL_DEF: Record<Exclude<EditorTool, 'select' | 'product'>, { type: MapElement['type']; shape: MapElement['shape'] }> = {
-  shelf: { type: 'shelf', shape: 'rect' },
-  wall: { type: 'wall', shape: 'rect' },
-  aisle: { type: 'aisle', shape: 'rect' }, // placed as a reshaping labelled zone
-  entrance: { type: 'entrance', shape: 'point' },
-  poi: { type: 'poi', shape: 'point' },
-};
-
-export interface MapPin {
-  location: ProductLocation;
-  product: Product;
-}
 
 interface Props {
   floor: Floor;
@@ -95,20 +86,6 @@ interface Props {
   tripStops?: { productId: string; name: string; point: WorldPt }[];
 }
 
-type Interaction =
-  | { kind: 'pan'; start: WorldPt; vp: Viewport; moved: boolean }
-  | { kind: 'move'; id: string; start: WorldPt; orig: MapElement; moved: boolean; began: boolean }
-  | { kind: 'move-many'; ids: string[]; start: WorldPt; origs: MapElement[]; began: boolean }
-  | { kind: 'resize'; id: string; handle: HandleType; orig: RectGeom; began: boolean }
-  | { kind: 'rotate'; id: string; orig: RectGeom; began: boolean }
-  | { kind: 'draw-rect'; anchor: WorldPt }
-  | { kind: 'move-pin'; locationId: string; productId: string; moved: boolean; origX: number; origY: number }
-  // split-wall segment handles: drag an endpoint to reshape, drag the
-  // mid-handle to rotate the segment around its centre
-  | { kind: 'move-vertex'; id: string; index: number; moved: boolean; began: boolean }
-  | { kind: 'rotate-poly'; id: string; orig: PolyGeom; center: WorldPt; startAngle: number; moved: boolean; began: boolean }
-  | null;
-
 const isTypingTarget = (t: EventTarget | null) =>
   t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement;
 
@@ -128,19 +105,16 @@ export default function MapCanvas(props: Props) {
   /** Editor, product tool: the group (shelf) a click would join — hovering a
    *  shelf or one of its pins targets that shelf instead of creating an area. */
   const [placeHoverShelfId, setPlaceHoverShelfId] = useState<string | null>(null);
+  // hovering a group pin outlines its shelf — the click target preview
+  const [hoverGroupShelfId, setHoverGroupShelfId] = useState<string | null>(null);
 
   const svgRef = useRef<SVGSVGElement>(null);
   const [size, setSize] = useState({ w: 800, h: 600 });
   // latest viewport for the always-attached wheel listener (ref pattern, Map3D-style)
   const viewportRef = useRef(viewport);
   viewportRef.current = viewport;
-  const interaction = useRef<Interaction>(null);
-  const pointers = useRef(new Map<number, WorldPt>());
-  const pinch = useRef<{ dist: number; vp: Viewport; mid: WorldPt } | null>(null);
   const [draftRect, setDraftRect] = useState<RectGeom | null>(null);
-  const pendingPin = useRef<string | null>(null);
   const [cursorWorld, setCursorWorld] = useState<WorldPt | null>(null);
-  const drawing = useRef(false); // suppress click-commit right after a pinch
 
   // Observe container size for fit-to-screen math.
   useEffect(() => {
@@ -160,23 +134,30 @@ export default function MapCanvas(props: Props) {
     onViewport(fitViewport(floor.width_m, floor.height_m, size.w, size.h, fitProps?.pad, fitProps?.insets));
   }, [floor.width_m, floor.height_m, size.w, size.h, onViewport, fitProps?.pad, fitProps?.insets]);
 
+  // The fit runs for its triggers alone — the floor, the canvas's size, the
+  // fit signal — and takes `fit` through a ref as it stands when it fires: a
+  // parent re-render (a fresh onViewport), or another pad or insets, must not
+  // fit the floor again under a shopper who has panned or zoomed.
+  const fitRef = useRef(fit);
+  fitRef.current = fit;
   useEffect(() => {
-    fit();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    fitRef.current();
   }, [floor.id, size.w, size.h, fitSignal]);
 
   // the viewport is read through viewportRef at call time, so the wheel listener
   // and the zoom glide below never work from a stale one
   const zoomAt = useCallback((p: WorldPt, k: number) => {
     const vp = viewportRef.current;
-    const s = Math.min(60, Math.max(1.2, vp.scale * k));
-    const applied = s / vp.scale;
-    onViewport({
-      scale: s,
-      tx: p.x - (p.x - vp.tx) * applied,
-      ty: p.y - (p.y - vp.ty) * applied,
-    });
+    onViewport(zoomAbout(vp, p, Math.min(60, Math.max(1.2, vp.scale * k))));
   }, [onViewport]);
+
+  // A zoom command, a focus and a keypress each run for their own trigger
+  // alone — a command's seq, the selection, the elements. Everything else
+  // they use is taken through this ref as it stands when one fires or a key
+  // is struck: a parent re-render (a fresh onViewport, another fit) neither
+  // fires one again nor leaves one working from stale values.
+  const latest = useRef({ zoomCommand, focus, floor, size, fitProps, onViewport, zoomAt, onSelect, onElementsChange, onMultiSelect });
+  latest.current = { zoomCommand, focus, floor, size, fitProps, onViewport, zoomAt, onSelect, onElementsChange, onMultiSelect };
 
   // Wheel zoom (non-passive so preventDefault works).
   useEffect(() => {
@@ -198,6 +179,12 @@ export default function MapCanvas(props: Props) {
     if (!edit) return;
     const onKey = (e: KeyboardEvent) => {
       if (isTypingTarget(e.target)) return;
+      // the callbacks as they stand at the keypress: both callers pass inline
+      // ones, fresh on each of their renders, and the listener is not
+      // re-attached for a parent re-render alone
+      const { onSelect, onElementsChange, onMultiSelect } = latest.current;
+      const replaceElement = (next: MapElement, history: 'begin' | 'live' | 'push') =>
+        onElementsChange?.(elements.map((el) => (el.id === next.id ? next : el)), history);
       if (e.key === 'Escape') {
         onSelect?.(null);
       } else if ((e.key === 'Delete' || e.key === 'Backspace') && (selectedIds?.size ?? 0) > 1) {
@@ -237,15 +224,14 @@ export default function MapCanvas(props: Props) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [edit, selectedId, selectedIds, elements, grid]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const replaceElement = (next: MapElement, history: 'begin' | 'live' | 'push') => {
-    onElementsChange?.(elements.map((el) => (el.id === next.id ? next : el)), history);
-  };
+  }, [edit, selectedId, selectedIds, elements, grid]);
 
   // Programmatic zoom (pad buttons): one tap glides the zoom over ~0.25 s,
   // eased, centered on the current view — no jump.
   useEffect(() => {
+    // the command, the canvas it glides over and the zoom it uses, as they
+    // stand now: this runs for a new seq alone
+    const { zoomCommand, size, zoomAt } = latest.current;
     if (!zoomCommand || zoomCommand.k === 1) return;
     const start = performance.now();
     const DUR = 250;
@@ -263,11 +249,12 @@ export default function MapCanvas(props: Props) {
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [zoomCommand?.seq]);
 
   // Center + zoom on a world point (e.g. a tapped search result).
   useEffect(() => {
+    // as they stand when the focus arrives: this runs once, for its seq
+    const { focus, floor, size, fitProps, onViewport } = latest.current;
     if (!focus) return;
     if (focus.box) {
       // a section of the floor: frame it whole, in the room the controls and
@@ -290,7 +277,6 @@ export default function MapCanvas(props: Props) {
     }
     const s = focusZoom('pin', size.w / 22, fitViewport(floor.width_m, floor.height_m, size.w, size.h, fitProps?.pad, fitProps?.insets).scale);
     onViewport({ scale: s, tx: size.w / 2 - focus.x * s, ty: size.h / 2 - focus.y * s });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus?.seq]);
 
   const toWorld = (e: { clientX: number; clientY: number }): WorldPt => {
@@ -302,479 +288,9 @@ export default function MapCanvas(props: Props) {
     };
   };
 
-  const isLocked = (el: MapElement) => !!metaOf(el).locked;
-
-  const hitElement = (w: WorldPt): MapElement | null => {
-    const tol = Math.max(0.25, 7 / viewport.scale);
-    // points (entrances, exits, POIs) are tiny — they win over any large area
-    // drawn above them, or they could never be selected at all
-    for (let i = elements.length - 1; i >= 0; i--) {
-      const el = elements[i];
-      if (isLocked(el) || el.shape !== 'point') continue;
-      if (elementContains(el, w, tol * 2)) return el;
-    }
-    for (let i = elements.length - 1; i >= 0; i--) {
-      if (isLocked(elements[i])) continue; // B4: locked fixtures aren't selectable on the map
-      if (elementContains(elements[i], w, tol)) return elements[i];
-    }
-    return null;
-  };
-
-  const commitRect = (a: WorldPt, b: WorldPt) => {
-    let w = Math.abs(a.x - b.x);
-    let h = Math.abs(a.y - b.y);
-    if (w < 0.15 && h < 0.15) { w = 2; h = 1; } // quick click → default shelf size
-    else {
-      if (w < 0.15) w = 0.5;
-      if (h < 0.15) h = 0.5;
-    }
-    const def = TOOL_DEF[tool as keyof typeof TOOL_DEF];
-    const maxZ = elements.reduce((m, el) => Math.max(m, el.z_index), 0);
-    onAddElement?.({
-      id: crypto.randomUUID(),
-      floor_id: floor.id,
-      type: def.type,
-      shape: 'rect',
-      geom: { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w, h, rot: 0 },
-      label: def.type === 'aisle' ? 'Aisle' : '',
-      color: '',
-      meta: '{}',
-      z_index: maxZ + 1,
-    });
-  };
-
-  const addPointElement = (w: WorldPt) => {
-    const def = TOOL_DEF[tool as keyof typeof TOOL_DEF];
-    const maxZ = elements.reduce((m, el) => Math.max(m, el.z_index), 0);
-    onAddElement?.({
-      id: crypto.randomUUID(),
-      floor_id: floor.id,
-      type: def.type,
-      shape: 'point',
-      geom: { x: w.x, y: w.y },
-      label: def.type === 'poi' ? '' : 'Entrance',
-      color: '',
-      meta: '{}',
-      z_index: maxZ + 1,
-    });
-  };
-
-  const onPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
-    const svg = svgRef.current!;
-    try {
-      svg.setPointerCapture(e.pointerId);
-    } catch {
-      // synthetic/untracked pointer (e.g. automated events) — capture is best-effort
-    }
-    const pt = { x: e.clientX, y: e.clientY };
-    pointers.current.set(e.pointerId, pt);
-    // a press starts a gesture — hide hover cards until the pointer settles again
-    setHoverShelf(null);
-    setHoverGroupShelfId(null);
-    setHoverAisle(null);
-
-    // Two pointers → pinch zoom takes over (viewer and editor).
-    if (pointers.current.size === 2) {
-      const pts = [...pointers.current.values()];
-      const rect = svg.getBoundingClientRect();
-      const mid = { x: (pts[0].x + pts[1].x) / 2 - rect.left, y: (pts[0].y + pts[1].y) / 2 - rect.top };
-      pinch.current = {
-        dist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y),
-        vp: viewport,
-        mid,
-      };
-      // the pinch takes over — settle any in-progress fixture gesture exactly
-      // as a normal release would (final 'push': history entry, autosave, pin
-      // re-homing), or the editor stays stuck mid-gesture
-      const cur = interaction.current;
-      if (
-        cur &&
-        (cur.kind === 'move' || cur.kind === 'move-many' || cur.kind === 'resize' || cur.kind === 'rotate' ||
-          cur.kind === 'move-vertex' || cur.kind === 'rotate-poly') &&
-        cur.began
-      ) {
-        onElementsChange?.(elements, 'push', cur.kind === 'move-many' ? 'move' : cur.kind);
-      }
-      interaction.current = null;
-      setDraftRect(null);
-      return;
-    }
-    if (pointers.current.size > 1 || drawing.current) return;
-
-    // Viewer: one-finger / mouse drag pans. Locked edit: same — items are
-    // unselectable and unmovable while the lock is on.
-    if (!edit || locked) {
-      onSelect?.(null);
-      interaction.current = { kind: 'pan', start: pt, vp: viewport, moved: false };
-      return;
-    }
-
-    const w = toWorld(e);
-    const isPanButton = e.button === 1 || e.shiftKey;
-
-    // products pick filter: grab the nearest VISIBLE pin, never the fixtures
-    // under it — and never a hidden groupOnly facing (items have no pins).
-    // Hit against the rendered pin (anchor bar), not the raw location.
-    if (edit && tool === 'select' && pickFilter === 'products' && e.button === 0 && !isPanButton) {
-      const grabR = Math.max(0.5, 16 / viewport.scale);
-      let bestPin: MapPin | null = null;
-      let bestD = grabR;
-      for (const p of pins) {
-        if (!isPickablePin(p, showItems)) continue;
-        const d = pinHitDistance(p.location, w, pinAnchors.get(p.location.id));
-        if (d < bestD) {
-          bestD = d;
-          bestPin = p;
-        }
-      }
-      if (bestPin) {
-        onSelect?.(null);
-        setSelectedPinId(bestPin.location.id);
-        interaction.current = { kind: 'move-pin', locationId: bestPin.location.id, productId: bestPin.product.id, moved: false, origX: bestPin.location.x, origY: bestPin.location.y };
-        return;
-      }
-      interaction.current = { kind: 'pan', start: pt, vp: viewport, moved: false };
-      return;
-    }
-
-    if (tool === 'select') {
-      // handles take priority (they render above the selected element)
-      if (selectedId && e.button === 0) {
-        const target = e.target as Element;
-        const handleEl = target.closest('[data-handle]') as HTMLElement | null;
-        if (handleEl) {
-          const sel = elements.find((el) => el.id === selectedId);
-          if (sel?.shape === 'rect') {
-            const handle = handleEl.dataset.handle as HandleType | 'rot';
-            interaction.current =
-              handle === 'rot'
-                ? { kind: 'rotate', id: sel.id, orig: sel.geom, began: false }
-                : { kind: 'resize', id: sel.id, handle, orig: sel.geom, began: false };
-            return;
-          }
-          // split-wall segments: endpoint handles reshape, the mid-handle rotates
-          if (sel?.type === 'wall' && sel.shape === 'polyline') {
-            const pts = (sel.geom).slice();
-            const handle = handleEl.dataset.handle;
-            if (handle === 'rot') {
-              const center: WorldPt = {
-                x: (pts[0][0] + pts[pts.length - 1][0]) / 2,
-                y: (pts[0][1] + pts[pts.length - 1][1]) / 2,
-              };
-              interaction.current = {
-                kind: 'rotate-poly', id: sel.id, orig: (sel.geom).slice(), center,
-                startAngle: Math.atan2(w.y - center.y, w.x - center.x), moved: false, began: false,
-              };
-              return;
-            }
-            if (handle === 'p0' || handle === 'p1') {
-              interaction.current = {
-                kind: 'move-vertex', id: sel.id, index: handle === 'p0' ? 0 : pts.length - 1,
-                moved: false, began: false,
-              };
-              return;
-            }
-          }
-        }
-      }
-      if (isPanButton) {
-        interaction.current = { kind: 'pan', start: pt, vp: viewport, moved: false };
-        return;
-      }
-      // a click (no drag) straight on a product pin selects the product — even
-      // in the default Fixtures filter. Recorded as PENDING: if the pointer
-      // turns into a real element drag, the shelf wins and the pin selection
-      // is dropped.
-      pendingPin.current = null;
-      if (e.button === 0 && !isPanButton) {
-        const grabR = Math.max(0.5, 12 / viewport.scale);
-        let bestPin: MapPin | null = null;
-        let bestD = grabR;
-        for (const p of pins) {
-          // only pins that actually render — a hidden groupOnly facing must
-          // never swallow the click that was meant for the group pin.
-          // Measured against the rendered bar: a group pin is metres long and
-          // anchored to the shelf edge, so the raw location point misses it.
-          if (!isPickablePin(p, showItems)) continue;
-          const d = pinHitDistance(p.location, w, pinAnchors.get(p.location.id));
-          if (d < bestD) { bestD = d; bestPin = p; }
-        }
-        if (bestPin) pendingPin.current = bestPin.product.id;
-      }
-      const hit = hitElement(w);
-      if (hit && e.button === 0 && e.shiftKey && onMultiSelect) {
-        // B2: shift-click toggles membership in the multi-selection
-        const next = new Set(selectedIds ?? []);
-        if (next.has(hit.id)) next.delete(hit.id);
-        else next.add(hit.id);
-        onMultiSelect(next);
-        return;
-      }
-      if (hit && e.button === 0) {
-        onSelect?.(hit.id);
-        const group = (selectedIds?.size ?? 0) > 1 && selectedIds!.has(hit.id) ? selectedIds! : null;
-        if (group) {
-          interaction.current = {
-            kind: 'move-many',
-            ids: [...group],
-            start: w,
-            origs: elements.filter((el) => group.has(el.id)),
-            began: false,
-          };
-        } else {
-          interaction.current = { kind: 'move', id: hit.id, start: w, orig: hit, moved: false, began: false };
-        }
-      } else if (e.button === 0) {
-        interaction.current = { kind: 'pan', start: pt, vp: viewport, moved: false };
-      }
-      return;
-    }
-
-    if (tool === 'product') {
-      onPlaceProduct?.(snapPt(w, grid), placeHoverShelfId);
-      setPlaceHoverShelfId(null);
-      return;
-    }
-
-    const def = TOOL_DEF[tool as keyof typeof TOOL_DEF];
-    if (!def) return;
-
-    if (def.shape === 'point') {
-      addPointElement(snapPt(w, grid));
-      return;
-    }
-    if (def.shape === 'rect') {
-      const a = snapPt(w, grid);
-      interaction.current = { kind: 'draw-rect', anchor: a };
-      setDraftRect({ x: a.x, y: a.y, w: 0.01, h: 0.01, rot: 0 });
-      return;
-    }
-  };
-
-  const onPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    // Product placement hover: target the shelf under the pointer, or the
-    // group owning the nearest pin — the glow shows where a click will add.
-    // Pin proximity measures the rendered bar (see pinHitDistance).
-    if (edit && tool === 'product' && !interaction.current) {
-      const w = toWorld(e);
-      // the single-item ghost follows the pointer — tracked here alone, so no other tool re-renders on every move
-      if (placeMode === 'single') setCursorWorld(w);
-      const shelf = elements.find((el) => el.type === 'shelf' && elementContains(el, w, 0.15));
-      if (shelf) {
-        setPlaceHoverShelfId(shelf.id);
-      } else {
-        let best: { id: string; d: number } | null = null;
-        for (const pin of pins) {
-          if (!isPickablePin(pin, showItems)) continue;
-          const d = pinHitDistance(pin.location, w, pinAnchors.get(pin.location.id));
-          if (d < Math.max(0.5, 16 / viewport.scale) && (!best || d < best.d)) best = { id: pin.location.id, d };
-        }
-        const owner = best ? ownerOfPin?.(best.id) ?? null : null;
-        setPlaceHoverShelfId(owner);
-      }
-    } else if (placeHoverShelfId && tool !== 'product') {
-      setPlaceHoverShelfId(null);
-    }
-
-    // group-pin hover preview: outline the shelf the click would select —
-    // hit against the rendered bar so the whole visible pin previews, and
-    // resolve the owner shelf even when meta.shelfId is missing (seeded pins)
-    if (edit && tool === 'select' && !interaction.current) {
-      const hov = toWorld(e);
-      const grabR = Math.max(0.5, 12 / viewport.scale);
-      let hitPin: MapPin | null = null;
-      let hitD = grabR;
-      for (const p of pins) {
-        if (!isPickablePin(p, showItems)) continue;
-        const d = pinHitDistance(p.location, hov, pinAnchors.get(p.location.id));
-        if (d < hitD) { hitD = d; hitPin = p; }
-      }
-      let nextHover: string | null = null;
-      if (hitPin && locationFlags(hitPin.location).groupPin) {
-        nextHover = groupOwnerShelf(hitPin.location)?.id ?? null;
-      }
-      if (nextHover !== hoverGroupShelfId) setHoverGroupShelfId(nextHover);
-    } else if (hoverGroupShelfId && (interaction.current || tool !== 'select')) {
-      setHoverGroupShelfId(null);
-    }
-
-    const pt = { x: e.clientX, y: e.clientY };
-    if (pointers.current.has(e.pointerId)) pointers.current.set(e.pointerId, pt);
-    if (pinch.current && pointers.current.size === 2) {
-      const pts = [...pointers.current.values()];
-      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-      const start = pinch.current;
-      if (start.dist > 0) {
-        const s = Math.min(60, Math.max(1.2, (start.vp.scale * dist) / start.dist));
-        const applied = s / start.vp.scale;
-        onViewport({
-          scale: s,
-          tx: start.mid.x - (start.mid.x - start.vp.tx) * applied,
-          ty: start.mid.y - (start.mid.y - start.vp.ty) * applied,
-        });
-      }
-      return;
-    }
-
-    const it = interaction.current;
-    if (!it) return;
-    if (it.kind === 'pan') {
-      const dx = pt.x - it.start.x;
-      const dy = pt.y - it.start.y;
-      if (Math.abs(dx) + Math.abs(dy) > 4) it.moved = true;
-      onViewport({ ...it.vp, tx: it.vp.tx + dx, ty: it.vp.ty + dy });
-      return;
-    }
-    if (!edit) return;
-    const w = toWorld(e);
-    if (it.kind === 'move') {
-      it.moved = true;
-      let dx = snap(it.start.x + (w.x - it.start.x), grid) - it.start.x;
-      let dy = snap(it.start.y + (w.y - it.start.y), grid) - it.start.y;
-      // shelf-to-shelf snapping: edges/centers align with nearby shelves so
-      // rows butt together with no gap in the middle and facing rows line up
-      const el = it.orig;
-      if (isShelfRect(el)) {
-        const g = el.geom;
-        if (!g.rot) {
-          const SNAP = 0.3;
-          const mLeft = g.x + dx, mRight = g.x + g.w + dx, mCx = g.x + g.w / 2 + dx;
-          const mTop = g.y + dy, mBottom = g.y + g.h + dy, mCy = g.y + g.h / 2 + dy;
-          let bx: number | null = null, by: number | null = null;
-          for (const o of elements) {
-            if (o.id === el.id || o.type !== 'shelf' || o.shape !== 'rect') continue;
-            const og = o.geom;
-            if (og.rot) continue;
-            for (const t of [og.x, og.x + og.w, og.x + og.w / 2]) {
-              for (const m of [mLeft, mRight, mCx]) {
-                const d = t - m;
-                if (Math.abs(d) <= SNAP && (bx === null || Math.abs(d) < Math.abs(bx))) bx = d;
-              }
-            }
-            for (const t of [og.y, og.y + og.h, og.y + og.h / 2]) {
-              for (const m of [mTop, mBottom, mCy]) {
-                const d = t - m;
-                if (Math.abs(d) <= SNAP && (by === null || Math.abs(d) < Math.abs(by))) by = d;
-              }
-            }
-          }
-          if (bx != null) dx += bx;
-          if (by != null) dy += by;
-        }
-      }
-      replaceElement(translateElement(it.orig, dx, dy), it.began ? 'live' : 'begin');
-      it.began = true;
-    } else if (it.kind === 'move-pin') {
-      it.moved = true;
-      const snapped = snapPt(w, grid);
-      onPinMove?.(it.locationId, it.productId, snapped.x, snapped.y, false);
-    } else if (it.kind === 'move-many') {
-      const dx = snap(it.start.x + (w.x - it.start.x), grid) - it.start.x;
-      const dy = snap(it.start.y + (w.y - it.start.y), grid) - it.start.y;
-      const origById = new Map(it.origs.map((o) => [o.id, o]));
-      const next = elements.map((el) => (origById.has(el.id) ? translateElement(origById.get(el.id)!, dx, dy) : el));
-      onElementsChange?.(next, it.began ? 'live' : 'begin');
-      it.began = true;
-    } else if (it.kind === 'resize') {
-      // grid-snap the pointer only at axis-aligned rotations — at odd angles
-      // world snapping lands the local dimensions off-grid
-      const pt = it.orig.rot % 90 === 0 ? snapPt(w, grid) : w;
-      replaceElement(
-        withGeom(elements.find((el) => el.id === it.id)!, resizeRect(it.orig, it.handle, pt)),
-        it.began ? 'live' : 'begin'
-      );
-      it.began = true;
-    } else if (it.kind === 'rotate') {
-      const r = rotateRectTo(it.orig, w);
-      if (e.shiftKey) r.rot = Math.round(r.rot / 15) * 15;
-      replaceElement(withGeom(elements.find((el) => el.id === it.id)!, r), it.began ? 'live' : 'begin');
-      it.began = true;
-    } else if (it.kind === 'move-vertex') {
-      it.moved = true;
-      const snapped = snapPt(w, grid);
-      const next = elements.map((el) => {
-        if (el.id !== it.id || !isPolyElement(el)) return el;
-        const pts = el.geom.slice();
-        pts[it.index] = [snapped.x, snapped.y];
-        return withGeom(el, pts);
-      });
-      onElementsChange?.(next, it.began ? 'live' : 'begin');
-      it.began = true;
-    } else if (it.kind === 'rotate-poly') {
-      it.moved = true;
-      const ang = Math.atan2(w.y - it.center.y, w.x - it.center.x) - it.startAngle;
-      const cos = Math.cos(ang);
-      const sin = Math.sin(ang);
-      const next = elements.map((el) => {
-        if (el.id !== it.id) return el;
-        const pts = (it.orig as PolyGeom).map(([x, y]) => {
-          const dx = x - it.center.x;
-          const dy = y - it.center.y;
-          return [it.center.x + dx * cos - dy * sin, it.center.y + dx * sin + dy * cos] as [number, number];
-        });
-        return withGeom(el, pts);
-      });
-      onElementsChange?.(next, it.began ? 'live' : 'begin');
-      it.began = true;
-    } else if (it.kind === 'draw-rect') {
-      const a = it.anchor;
-      const b = snapPt(w, grid);
-      setDraftRect({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y), rot: 0 });
-    }
-  };
-
-  const endPointer = (e: React.PointerEvent<SVGSVGElement>) => {
-    pointers.current.delete(e.pointerId);
-    if (pointers.current.size < 2) {
-      if (pinch.current) {
-        pinch.current = null;
-        drawing.current = true;
-        setTimeout(() => (drawing.current = false), 250);
-      }
-    }
-    const it = interaction.current;
-    if (!it) return;
-    if (it.kind === 'draw-rect' && draftRect) {
-      commitRect(it.anchor, snapPt(toWorld(e), grid));
-      setDraftRect(null);
-    } else if (it.kind === 'move-pin') {
-      if (it.moved) {
-        const snapped = snapPt(toWorld(e), grid);
-        onPinMove?.(it.locationId, it.productId, snapped.x, snapped.y, true, { x: it.origX, y: it.origY });
-      } else {
-        onPinSelect?.(it.productId);
-      }
-    } else if (it.kind === 'pan' && !it.moved) {
-      if (edit) {
-        // a click on empty canvas deselects
-        onSelect?.(null);
-        if (pickFilter === 'products') setSelectedPinId(null);
-      } else {
-        // viewer tap: open the tapped element (e.g. a shelf's layout)
-        const hit = hitElement(toWorld(e));
-        if (hit) onElementClick?.(hit);
-      }
-    } else if (
-      (it.kind === 'move' || it.kind === 'move-many' || it.kind === 'resize' || it.kind === 'rotate' ||
-        it.kind === 'move-vertex' || it.kind === 'rotate-poly') &&
-      it.began
-    ) {
-      // fixture gestures end with a 'push' of the final state: history entry,
-      // autosave and pin re-homing all settle once, at release
-      onElementsChange?.(elements, 'push', it.kind === 'move-many' ? 'move' : it.kind);
-    }
-    // a still pointer that started on a pin = product select (works in any filter)
-    if (pendingPin.current) {
-      const startedGesture = it && it.kind !== 'pan';
-      const dragged = startedGesture && (it as { moved?: boolean }).moved;
-      if (!dragged) onPinSelect?.(pendingPin.current);
-      pendingPin.current = null;
-    }
-    interaction.current = null;
-  };
-
   const scale = viewport.scale;
   const floorEls = elements;
+  const photoShown = !!floor.background_url && bgOpacity > 0;
   const floorPins = useMemo(() => pins.filter((p) => p.location.floor_id === floor.id), [pins, floor.id]);
 
   // pins actually drawn: groups view keeps only the focused/selected pins;
@@ -791,7 +307,7 @@ export default function MapCanvas(props: Props) {
   const groupOnlyIds = useMemo(() => {
     const s = new Set<string>();
     for (const p of floorPins) {
-      if (metaOf(p.location).groupOnly) s.add(p.location.id);
+      if (locationFlags(p.location).groupOnly) s.add(p.location.id);
     }
     return s;
   }, [floorPins]);
@@ -851,8 +367,8 @@ export default function MapCanvas(props: Props) {
       const a = pinAnchors.get(p.location.id);
       let w = 0.5;
       let h = 0.2;
-      const pm = metaOf(p.location);
-      if (typeof pm.pinW === 'number' && typeof pm.pinH === 'number') { w = pm.pinW; h = pm.pinH; }
+      const size = pinMarkerOf(p.location);
+      if (size) { w = size.w; h = size.h; }
       out.push({
         key: p.location.id,
         x: a?.x ?? x,
@@ -886,15 +402,28 @@ export default function MapCanvas(props: Props) {
   // and legacy pins carry none, so fall back to the editor's derived owner
   // and then to the shelf the pin renders against.
   const groupOwnerShelf = useCallback((loc: ProductLocation): MapElement | null => {
-    let shelfId = metaOf(loc).shelfId ?? null;
-    if (typeof shelfId !== 'string' || !shelfId) shelfId = ownerOfPinRef.current?.(loc.id) ?? null;
-    if (typeof shelfId !== 'string' || !shelfId) shelfId = pinAnchors.get(loc.id)?.el.id ?? null;
-    return (typeof shelfId === 'string' && shelfById.get(shelfId)) || null;
+    let shelfId = metaString(metaOf(loc), 'shelfId', '');
+    if (!shelfId) shelfId = ownerOfPinRef.current?.(loc.id) ?? '';
+    if (!shelfId) shelfId = pinAnchors.get(loc.id)?.el.id ?? '';
+    return shelfById.get(shelfId) ?? null;
   }, [pinAnchors, shelfById]);
-  // a group pin's title is its GROUP's name — the owning shelf's group name
-  // (or label). meta.groupLabelHidden on the shelf hides JUST this pin title:
-  // it is independent of the shelf's own labelHidden (the element panel's
-  // "Hide label"), so hiding one never hides the other.
+
+  // the pointer gestures (useMapGestures): what a press, a drag and a release
+  // do. Each is handed what it reads as it stands in this render, as its
+  // handler always closed over it.
+  const { handlers: pointerHandlers, interaction } = useMapGestures({
+    svgRef, toWorld,
+    viewport, onViewport,
+    edit, locked, tool, grid, pickFilter, placeMode,
+    floorId: floor.id,
+    elements, pins, pinAnchors, showItems,
+    selectedId, selectedIds,
+    draftRect, placeHoverShelfId, hoverGroupShelfId,
+    ownerOfPin, groupOwnerShelf,
+    onSelect, onMultiSelect, onElementsChange, onAddElement, onPlaceProduct, onPinMove, onPinSelect, onElementClick,
+    setHoverShelf, setHoverAisle, setHoverGroupShelfId, setPlaceHoverShelfId, setSelectedPinId, setDraftRect, setCursorWorld,
+  });
+
   // is the shelf's own title on the map at this zoom?
   const titleOnShelf = useCallback((el: MapElement): boolean => {
     if (el.shape !== 'rect' || !el.label || !showLabels) return false;
@@ -902,22 +431,22 @@ export default function MapCanvas(props: Props) {
     if (o.hidden) return false;
     return shelfTitle(el.geom, el.label, o.px / scale, scale) !== 'hidden';
   }, [showLabels, scale]);
+  // a group pin's title is its GROUP's name — the owning shelf's group name
+  // (or label). meta.groupLabelHidden on the shelf hides JUST this pin title:
+  // it is independent of the shelf's own labelHidden (the element panel's
+  // "Hide label"), so hiding one never hides the other.
   const groupPinName = useCallback((loc: ProductLocation): string | undefined => {
     const el = groupOwnerShelf(loc);
-    if (!el) return undefined;
-    if (metaOf(el).groupLabelHidden === true) return undefined;
+    if (!el || groupNameHidden(el)) return undefined;
     const title = groupDisplayName(el) || undefined;
     // the shelf's own title is written along it and says the same: no second copy
     if (title && title === el.label && titleOnShelf(el)) return undefined;
     return title;
   }, [groupOwnerShelf, titleOnShelf]);
-  // two group titles closer than a text height — the two faces of a gondola,
-  // zoomed out — would lie over each other: the one further right or down
-  // gives way, as a shelf's own title does when the shelf is too thin for it
-  // …set as the shelf's own title is: along a long shelf it shrinks with the
-  // shelf's depth on screen and is not written once too small to read — so a
-  // floor zoomed out shows departments, in the editor as in the viewer, and
-  // zooming in brings the groups' names
+  // a group pin's title is set as the shelf's own title is: along a long shelf
+  // it shrinks with the shelf's depth on screen and is not written once too
+  // small to read — so a floor zoomed out shows departments, in the editor as
+  // in the viewer, and zooming in brings the groups' names
   const groupPinSpec = useCallback((loc: ProductLocation): { title: string; px: number } | undefined => {
     const title = groupPinName(loc);
     if (!title) return undefined;
@@ -929,6 +458,9 @@ export default function MapCanvas(props: Props) {
     const px = Math.min(13, across * scale * 0.72, (run * scale - 6) / (title.length * 0.56));
     return px < TITLE_MIN_PX ? undefined : { title, px };
   }, [groupPinName, groupOwnerShelf, scale]);
+  // two group titles closer than a text height — the two faces of a gondola,
+  // zoomed out — would lie over each other: the one further right or down
+  // gives way, as a shelf's own title does when the shelf is too thin for it
   const crowded = useMemo(() => {
     const kept: TitleBox[] = [];
     const out = new Set<string>();
@@ -950,173 +482,12 @@ export default function MapCanvas(props: Props) {
   const groupPinTitle = (loc: ProductLocation) => (crowded.has(loc.id) ? undefined : groupPinSpec(loc));
   // …and its colour follows the owning shelf's colour when the owner set one
   const groupPinColor = (loc: ProductLocation): string | undefined => groupOwnerShelf(loc)?.color || undefined;
-  // hovering a group pin outlines its shelf — the click target preview
-  const [hoverGroupShelfId, setHoverGroupShelfId] = useState<string | null>(null);
-  // department badges name the area each shelf belongs to — what a floor shows
-  // in place of group titles while it is zoomed out. A shelf gets none when
-  // its own title is on the map (that says more than its department), when a
-  // zone that names its department covers it, or when it stands directly
-  // beside or behind another of its department: a gondola's two faces of one
-  // department are named once.
-  // Where it is written depends on the shelf. An upright run (a gondola face)
-  // carries it ALONG the face — where that face's own title will be once the
-  // floor is zoomed in enough for it, turned the same way — set just beside
-  // the face when another stands back to back with it, so each side of an
-  // aisle reads its own department. (Under the run's end instead, a floor of
-  // gondolas gets lines of text wider than its aisles: legible at the full
-  // view, piled over each other and over the aisles' names a step further
-  // out.) Any other shelf — a wall run, a table — has it under its run.
-  const deptBadges = useMemo(() => {
-    if (!departments) return null;
-    // every area: one that names a department — by its label or by the department
-    // it records — speaks for the shelves inside it. (An area is often two
-    // rects, a tint and a named piece on open floor; the tint covers the shelves.)
-    const zones = floorEls.filter((e) => e.type === 'zone' && e.shape === 'rect');
-    type Box = { x0: number; x1: number; y0: number; y1: number };
-    interface Run extends Box { id: string; dept: string; gone: boolean; shiftX: number; upright: boolean }
-    const runs: Run[] = [];
-    for (const [id, dept] of departments) {
-      const el = shelfById.get(id);
-      if (!el || el.shape !== 'rect') continue;
-      const r = el.geom;
-      const center = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
-      if (dept === el.label || titleOnShelf(el)) continue;
-      if (zones.some((z) => (z.label === dept || zoneDepartment(z) === dept) && elementContains(z, center, 0))) continue;
-      const xs = rectCorners(r).map((p) => p.x);
-      const ys = rectCorners(r).map((p) => p.y);
-      // a long shelf runs along its width (a tall one, upward): upright when that is within 30° of vertical
-      const along = ((r.h > r.w ? r.rot + 90 : r.rot) * Math.PI) / 180;
-      runs.push({ id, dept, x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys), gone: false, shiftX: 0, upright: Math.abs(Math.sin(along)) > 0.87 });
-    }
-    // two runs of one department side by side (a gondola's two faces): the left
-    // one drops its badge and the right one centres over the pair
-    for (const a of runs) {
-      for (const b of runs) {
-        if (a === b || a.gone || b.gone || a.dept !== b.dept) continue;
-        if (b.x0 - a.x1 < -0.05 || b.x0 - a.x1 > 0.6) continue;
-        const sideBySide = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
-        if (sideBySide < 0.5 * Math.min(a.y1 - a.y0, b.y1 - b.y0)) continue;
-        a.gone = true;
-        b.shiftX = (a.x0 + a.x1 - b.x0 - b.x1) / 4;
-      }
-    }
-    // one department in rows set one behind another (within 4.5 m): the lower
-    // row drops its badge, so the upper one's sits in the gap between the pair
-    for (const a of runs) {
-      if (a.upright) continue; // an upright run's badge is on the run, not in the gap
-      for (const b of runs) {
-        if (a === b || a.gone || b.gone || a.dept !== b.dept) continue;
-        const shared = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
-        if (shared < 0.5 * Math.min(a.x1 - a.x0, b.x1 - b.x0)) continue;
-        if (a.y0 + a.y1 - (b.y0 + b.y1) > 0 && Math.hypot(a.x0 + a.x1 - b.x0 - b.x1, a.y0 + a.y1 - b.y0 - b.y1) < 9) { a.gone = true; break; }
-      }
-    }
-    const kept = runs.filter((x) => !x.gone);
-    const out: { id: string; dept: string; x: number; y: number; rotate: number; size: number }[] = [];
-
-    // ── upright runs: along the face ──
-    if (kept.some((k) => k.upright)) {
-      const boxOf = (el: RectElement): Box => {
-        const xs = rectCorners(el.geom).map((p) => p.x);
-        const ys = rectCorners(el.geom).map((p) => p.y);
-        return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
-      };
-      const uprightShelves = floorEls.filter(isShelfRect).map(boxOf);
-      // the aisles' own names, standing upright in the aisles between the runs
-      const aisleNames = floorEls.flatMap((el) => {
-        if (el.type !== 'aisle' || el.shape !== 'polyline' || !el.label || !showLabels) return [];
-        const pts = polyPoints(el);
-        const mid = pts.length >= 2 ? polyMidpoint(pts) : null;
-        if (!mid) return [];
-        const deg = (Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x) * 180) / Math.PI;
-        return Math.abs(Math.sin((deg * Math.PI) / 180)) > 0.87
-          ? [{ x: mid.x, y: mid.y, half: (el.label.length * 12.5 * 0.64) / 2 / scale }]
-          : [];
-      });
-      // a little smaller as the floor is zoomed out: a badge, the aisle's name
-      // and the next face's badge share the aisle's width
-      const widest = Math.min(11, Math.max(7.5, (11 * scale) / 13.2));
-      for (const run of kept) {
-        if (!run.upright) continue;
-        const runPx = (run.y1 - run.y0) * scale;
-        const size = Math.max(7.5, Math.min(widest, (runPx - 8) / (run.dept.length * 0.6)));
-        const half = ((run.dept.length * size * 0.6) / 2) / scale; // its length along the run
-        const axisX = (run.x0 + run.x1) / 2 + run.shiftX;
-        // beside its own face when another shelf stands back to back with it
-        let side = 0;
-        if (!run.shiftX) {
-          const backs = (b: Box, east: boolean) => {
-            const gap = east ? b.x0 - run.x1 : run.x0 - b.x1;
-            return gap >= -0.05 && gap <= 0.6 && Math.min(run.y1, b.y1) - Math.max(run.y0, b.y0) >= 0.5 * (run.y1 - run.y0);
-          };
-          const east = uprightShelves.some((b) => b !== run && backs(b, true));
-          const west = uprightShelves.some((b) => b !== run && backs(b, false));
-          side = east && !west ? -1 : west && !east ? 1 : 0;
-        }
-        const x = axisX + side * (((run.x1 - run.x0) / 2) + (size / 2 + 0.5) / scale);
-        // over the middle of the run, slid along it where an aisle's name stands there
-        const cy = (run.y0 + run.y1) / 2;
-        let y = cy;
-        for (const a of aisleNames) {
-          // the two columns of text: does this one reach the aisle's?
-          if (Math.abs(a.x - x) > ((size + 12.5) / 2 + 0.5) / scale) continue;
-          const need = half + a.half + 2 / scale;
-          if (Math.abs(y - a.y) >= need) continue;
-          const room = Math.max(0, (run.y1 - run.y0) / 2 - half) + 1.5; // may run a little past its own ends
-          y = Math.min(cy + room, Math.max(cy - room, a.y + (y >= a.y ? need : -need)));
-        }
-        out.push({ id: run.id, dept: run.dept, x, y, rotate: -90, size });
-      }
-    }
-
-    // ── every other shelf: under its run ──
-    // each badge sits under its run, clear of the ones already placed, of a
-    // shelf below it that is showing its own title (a table, a wall run) and of
-    // an area's name on the floor: over either it would blot that name out.
-    // Thin runs whose titles are not on the map at this zoom are not avoided:
-    // a badge is wider than its run, and the gondolas step along diagonally
-    // beside it, so avoiding them would push every badge below its whole row.
-    // does a line of text, `x0`..`x1` wide and centred on y, lie over this?
-    type Blocker = (x0: number, x1: number, y: number) => boolean;
-    const hits = (b: Box, x0: number, x1: number, y: number) => x1 > b.x0 && x0 < b.x1 && y + 6 / scale > b.y0 && y - 6 / scale < b.y1;
-    const named: Blocker[] = [];
-    for (const el of floorEls) {
-      if (isShelfRect(el) && titleOnShelf(el)) {
-        named.push(overRect(el.geom, 6 / scale));
-        continue;
-      }
-      // an area's name alone — not its whole floor — where ElementNode writes it:
-      // the centre of a rect, the centre of a polygon's vertices
-      if (el.type !== 'zone' || !showLabels || !el.label) continue;
-      let c: { x: number; y: number };
-      if (el.shape === 'rect') {
-        const r = el.geom;
-        c = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
-      } else if (el.shape === 'polygon') {
-        const pts = polyPoints(el);
-        c = pts.reduce((a, q) => ({ x: a.x + q.x / pts.length, y: a.y + q.y / pts.length }), { x: 0, y: 0 });
-      } else continue;
-      const half = (el.label.length * 3.2 + 3) / scale;
-      named.push((x0, x1, y) => hits({ x0: c.x - half, x1: c.x + half, y0: c.y - 7 / scale, y1: c.y + 7 / scale }, x0, x1, y));
-    }
-    const placed: Box[] = [];
-    for (const run of kept.filter((k) => !k.upright).sort((a, b) => a.y1 - b.y1 || a.x0 - b.x0)) {
-      const halfW = (run.dept.length * 3.2 + 3) / scale;
-      const x = (run.x0 + run.x1) / 2 + run.shiftX;
-      const start = run.y1 + 10 / scale;
-      const free = (y: number, aside: boolean) =>
-        !placed.some((p) => hits(p, x - halfW, x + halfW, y)) && (aside || !named.some((under) => under(x - halfW, x + halfW, y)));
-      // a clear spot within a few lines below; failing that, back under the run,
-      // clear of the other badges at least — a long shelf in the way must not
-      // carry the badge far from its own
-      let y = start;
-      while (y - start < (13 * 4) / scale && !free(y, false)) y += 13 / scale;
-      if (y - start >= (13 * 4) / scale) for (y = start; y - start < (13 * 10) / scale && !free(y, true); y += 13 / scale);
-      placed.push({ x0: x - halfW, x1: x + halfW, y0: y - 6 / scale, y1: y + 6 / scale });
-      out.push({ id: run.id, dept: run.dept, x, y, rotate: 0, size: 11 });
-    }
-    return out;
-  }, [departments, shelfById, floorEls, scale, showLabels, titleOnShelf]);
+  // where each of those is written on the map — and which shelves go without
+  // a badge — is worked out in lib/deptBadges
+  const deptBadges = useMemo(
+    () => layoutDeptBadges({ departments, elements: floorEls, scale, showLabels, titleOnShelf }),
+    [departments, floorEls, scale, showLabels, titleOnShelf]
+  );
 
   const sel = selectedId ? floorEls.find((el) => el.id === selectedId) : null;
 
@@ -1143,10 +514,7 @@ export default function MapCanvas(props: Props) {
     <>
       <svg
         ref={svgRef}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={endPointer}
-        onPointerCancel={endPointer}
+        {...pointerHandlers}
         onContextMenu={(e) => {
           e.preventDefault(); // the browser menu breaks gesture state here
           onMapContextMenu?.(
@@ -1167,7 +535,9 @@ export default function MapCanvas(props: Props) {
       </defs>
 
       <g transform={`translate(${viewport.tx} ${viewport.ty}) scale(${viewport.scale})`}>
-        {floor.background_url && (
+        {/* the floor plan photo (B11), stretched to the floor; hidden it is not
+            drawn at all, and the floor shows its own surface again */}
+        {photoShown && (
           <image
             href={floor.background_url}
             x={0}
@@ -1183,7 +553,7 @@ export default function MapCanvas(props: Props) {
           y={0}
           width={floor.width_m}
           height={floor.height_m}
-          fill={floor.background_url ? 'none' : 'var(--map-floor)'}
+          fill={photoShown ? 'none' : 'var(--map-floor)'}
           stroke="var(--map-floor-line)"
           strokeWidth={2}
           vectorEffect="non-scaling-stroke"
@@ -1456,93 +826,6 @@ export default function MapCanvas(props: Props) {
 
 /* ---------------- rendering helpers ---------------- */
 
-/** Can the pointer grab this pin? Only pins that actually RENDER: planogram-
- *  only facings (groupOnly) never act as pins, so clicks pass through them to
- *  the group pin or fixture underneath. */
-function isPickablePin(p: { location: { meta?: string } }, showItems: boolean): boolean {
-  const flags = locationFlags(p.location);
-  if (flags.groupOnly) return false;
-  return showItems || flags.groupPin;
-}
-
-/** Distance from a world point to the pin AS RENDERED. Anchored pins draw as
- *  a bar (meta.pinW × pinH) centred on their shelf-edge anchor — group pins
- *  are metres long and sit up to 1.4 m away from the raw location point — so
- *  clicks and hovers must measure against that bar, not the location, or most
- *  of the visible pin grabs the shelf underneath instead. */
-function pinHitDistance(
-  loc: { x: number; y: number; meta?: string | null },
-  w: WorldPt,
-  anchor: (WorldPt & { nx?: number; ny?: number }) | null | undefined
-): number {
-  const m = metaOf(loc);
-  const pinW = typeof m.pinW === 'number' ? m.pinW : null;
-  const pinH = typeof m.pinH === 'number' ? m.pinH : null;
-  if (anchor && typeof anchor.nx === 'number' && typeof anchor.ny === 'number') {
-    const bw = (pinW ?? 0.5) / 2; // along the shelf edge
-    const bh = (pinH ?? 0.2) / 2; // depth off the face
-    const dx = w.x - anchor.x;
-    const dy = w.y - anchor.y;
-    const u = dx * -anchor.ny + dy * anchor.nx; // position along the bar
-    const v = dx * anchor.nx + dy * anchor.ny;  // depth off the edge
-    return Math.hypot(Math.max(0, Math.abs(u) - bw), Math.max(0, Math.abs(v) - bh));
-  }
-  // free-standing pin: a small square at the location
-  const half = (pinW ?? 0.42) / 2;
-  return Math.max(0, Math.hypot(w.x - (anchor?.x ?? loc.x), w.y - (anchor?.y ?? loc.y)) - half);
-}
-
-/** Does a rect's name fit across its middle? — a box-like fixture's rule (a
- *  zone, a display table): the name has to be narrower than the rect is deep
- *  relative to its width, and the rect at least a text-height tall. */
-function acrossMiddle(r: RectGeom, label: string, fs: number): boolean {
-  return !(r.w < (label.length * fs * 0.55) / Math.max(r.h, 0.001) || r.h < fs * 1.2);
-}
-
-/** Smallest on-screen size (px) a shelf's title is still written at. */
-const TITLE_MIN_PX = 8;
-
-/**
- * How a shelf's title is written. A long shelf's runs along it, inside it — so
- * a vertical gondola carries its name the way a floor plan does, instead of a
- * line of horizontal text across its neighbours. It shrinks with the shelf's
- * on-screen depth and is not written ('hidden') once it would be too small to
- * read: zoomed out a floor shows departments, zoomed in, groups. A shelf about
- * as deep as it is long (a display table) has its name across its middle, when
- * the name fits the shelf's width on screen. `rotate` is in the rect's own frame.
- */
-export function shelfTitle(
-  r: RectGeom, label: string, fs: number, scale: number
-): { size: number; rotate: number } | 'hidden' | null {
-  const across = Math.min(r.w, r.h);
-  const run = Math.max(r.w, r.h);
-  if (run < across * 1.3) {
-    const fits = label.length * fs * scale * 0.56 <= run * scale * 1.08 && across * scale >= fs * scale * 1.15;
-    const reading = ((r.rot % 360) + 360) % 360;
-    return fits ? { size: fs, rotate: reading > 90 && reading < 270 ? 180 : 0 } : 'hidden';
-  }
-  const px = Math.min(fs * scale, across * scale * 0.72, (run * scale - 6) / (label.length * 0.56));
-  if (px < TITLE_MIN_PX) return 'hidden';
-  // turned, on the map, the way every line of text here reads (see readingAngle);
-  // `rotate` is in the rect's own frame, so take the rect's own turn back off
-  const base = r.h > r.w ? 90 : 0; // a tall rect runs upward from its width
-  let rotate = readingAngle(r.rot + base) - r.rot;
-  if (rotate > 180) rotate -= 360;
-  if (rotate <= -180) rotate += 360;
-  return { size: px / scale, rotate };
-}
-
-/** The angle a line of text is turned to when it runs along a line drawn at
- *  `deg` (clockwise on screen). It reads left to right or bottom to top —
- *  never upside down, and never top to bottom once it is steeper than 60°:
- *  a near-vertical line always reads upward, so an aisle's name, a shelf's
- *  title and its department's badge beside it all turn the same way. */
-export function readingAngle(deg: number): number {
-  const a = ((deg % 360) + 360) % 360;
-  const turned = a > 60 && a < 240 ? a - 180 : a;
-  return turned > 180 ? turned - 360 : turned; // written as a turn of at most half a circle
-}
-
 function ElementNode({
   el, scale, selected, highlighted, showLabels = true,
 }: { el: MapElement; scale: number; selected: boolean; highlighted?: boolean; showLabels?: boolean }) {
@@ -1556,10 +839,9 @@ function ElementNode({
   // an aisle's icon (its own pick, else one its label matches) walks in front
   // of its name everywhere the name is written
   const aisleGlyph = el.type === 'aisle' ? aisleIcon(el) : null;
-  let fs = 12.5 / scale;
-  const m = metaOf(el);
-  if (typeof m.labelScale === 'number') fs *= m.labelScale;
-  const labelHidden = m.labelHidden === true;
+  // its label at the scale the panel set for it (the default when none is stored)
+  const fs = (12.5 / scale) * labelScaleOf(el);
+  const hidden = labelHidden(el);
 
   if (el.shape === 'rect') {
     const r = el.geom;
@@ -1581,7 +863,7 @@ function ElementNode({
           vectorEffect="non-scaling-stroke"
           rx={shelf ? 0 : Math.min(0.15, r.w / 4)}
         />
-        {label && showLabels && !labelHidden && (along ? along !== 'hidden' : across) && (() => {
+        {label && showLabels && !hidden && (along ? along !== 'hidden' : across) && (() => {
           // written along the shelf (a long one) or across its middle (anything else)
           const written = along && along !== 'hidden' ? along : null;
           return (
@@ -1614,7 +896,7 @@ function ElementNode({
         <text x={p.x} y={p.y} textAnchor="middle" dominantBaseline="central" fontSize={entrance ? 0.9 : 0.52} fill="#fff" pointerEvents="none">
           {glyph}
         </text>
-        {label && !sym && showLabels && !labelHidden && (
+        {label && !sym && showLabels && !hidden && (
           <text x={p.x + (entrance ? 1.05 : 0.7)} y={p.y} dominantBaseline="central" fontSize={fs} className="el-label">
             {label}
           </text>
@@ -1648,7 +930,7 @@ function ElementNode({
         strokeLinecap="round"
         vectorEffect="non-scaling-stroke"
       />
-      {label && showLabels && !labelHidden && (
+      {label && showLabels && !hidden && (
         <text
           x={labelAt.x}
           y={labelAt.y}
@@ -1720,8 +1002,7 @@ function ProductPin({
   const px = anchor?.x ?? location.x;
   const py = anchor?.y ?? location.y;
   // per-pin marker size set from the editor's pin panel (meta.pinW/pinH, metres)
-  const m = metaOf(location);
-  const pinSize = typeof m.pinW === 'number' && typeof m.pinH === 'number' ? { w: m.pinW, h: m.pinH } : null;
+  const pinSize = pinMarkerOf(location) ?? null;
   // flat facing: a slim bar ALONG the shelf edge (anchored, like stock on a
   // shelf); free-standing pins keep a small square
   const anchored = anchor && typeof anchor.nx === 'number' && typeof anchor.ny === 'number';
@@ -1820,68 +1101,6 @@ function ProductPin({
       })()}
     </g>
   );
-}
-
-/** Does a line of text — `x0` to `x1`, centred on `y`, `pad` half its height —
- *  lie over a rect's actual footprint? The box around a diagonal shelf is far
- *  larger than the shelf, so the line is walked along and each step tested in
- *  the rect's own frame. */
-function overRect(r: RectGeom, pad: number): (x0: number, x1: number, y: number) => boolean {
-  const cx = r.x + r.w / 2;
-  const cy = r.y + r.h / 2;
-  const a = (-r.rot * Math.PI) / 180;
-  const cos = Math.cos(a);
-  const sin = Math.sin(a);
-  return (x0, x1, y) => {
-    const steps = Math.max(1, Math.ceil((x1 - x0) / Math.min(0.4, 2 * pad)));
-    for (let i = 0; i <= steps; i++) {
-      const px = x0 + ((x1 - x0) * i) / steps;
-      const lx = cx + (px - cx) * cos - (y - cy) * sin;
-      const ly = cy + (px - cx) * sin + (y - cy) * cos;
-      if (lx >= r.x - pad && lx <= r.x + r.w + pad && ly >= r.y - pad && ly <= r.y + r.h + pad) return true;
-    }
-    return false;
-  };
-}
-
-interface TitleBox { id: string; cx: number; cy: number; x0: number; x1: number; y0: number; y1: number }
-
-/** The patch of map a group pin's title covers, in metres — where ProductPin
- *  writes it: along an upright run, otherwise set above the pin. Type set
- *  tight against its neighbour still reads, so the patch is a little smaller
- *  than the glyphs. */
-function pinTitleBox(
-  id: string, anchor: (WorldPt & { nx?: number; ny?: number; el?: MapElement }) | null, spec: { title: string; px: number }, scale: number
-): TitleBox | null {
-  if (!anchor) return null;
-  const title = spec.title;
-  const len = (title.length * spec.px * 0.56) / scale;
-  const half = spec.px * 0.38 / scale;
-  const anchored = typeof anchor.nx === 'number' && typeof anchor.ny === 'number';
-  const along = Math.atan2(anchor.ny ?? 0, anchor.nx ?? 0) * (180 / Math.PI) + 90;
-  if (anchored && Math.abs(Math.sin((along * Math.PI) / 180)) > 0.85) {
-    const rg = anchor.el?.shape === 'rect' ? (anchor.el.geom) : null;
-    const depth = rg ? Math.min(rg.w, rg.h) : 0;
-    const cx = anchor.x - anchor.nx! * depth / 2;
-    const cy = anchor.y - anchor.ny! * depth / 2;
-    return { id, cx, cy, x0: cx - half, x1: cx + half, y0: cy - len / 2, y1: cy + len / 2 };
-  }
-  const cy = anchor.y - 0.85 - 4.2 * spec.px / 13 / scale; // on a baseline 0.85 m above the pin
-  return { id, cx: anchor.x, cy, x0: anchor.x - len / 2, x1: anchor.x + len / 2, y0: cy - half, y1: cy + half };
-}
-
-/** The department a zone records in its meta — the one its shelves belong to
- *  — where that is not the zone's own name ("Produce" holding Fresh Produce). */
-function zoneDepartment(z: MapElement): string {
-  const d = metaOf(z).department;
-  return typeof d === 'string' ? d : '';
-}
-
-/** An element's label options from its meta: its size in px (12.5 unless
- *  scaled) and whether the owner hid it — what ElementNode draws by. */
-function labelOptions(el: MapElement): { px: number; hidden: boolean } {
-  const m = metaOf(el);
-  return { px: 12.5 * (typeof m.labelScale === 'number' ? m.labelScale : 1), hidden: m.labelHidden === true };
 }
 
 /** Selection outline + 8 resize handles + rotation handle (screen-constant sizes). */

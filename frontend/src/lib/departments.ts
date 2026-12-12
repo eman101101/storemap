@@ -5,7 +5,7 @@
  * otherwise the dominant category among the items pinned to it — so every
  * store gets area labels without any seeding contract.
  */
-import type { MapPin } from '../components/MapCanvas';
+import type { MapPin } from '../types';
 import type { MapElement } from '../types';
 import { metaOf } from '../types';
 

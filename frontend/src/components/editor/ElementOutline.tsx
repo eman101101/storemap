@@ -3,7 +3,7 @@
  */
 import { useState } from 'react';
 import type { MapElement } from '../../types';
-import { metaOf } from '../../types';
+import { elementLocked } from '../../types';
 
 const TYPE_ICON: Record<string, string> = {
   shelf: '▬', wall: '▥', aisle: '⇢', zone: '▣', entrance: '⬆', exit: '⬇', poi: '★',
@@ -25,7 +25,7 @@ export function ElementOutline({
   const [q, setQ] = useState('');
   const [open, setOpen] = useState<Set<string>>(new Set());
   const isLocked = (el: MapElement) => {
-    return metaOf(el).locked === true;
+    return elementLocked(el);
   };
   const filtered = elements.filter((el) =>
     `${el.label} ${el.type}`.toLowerCase().includes(q.toLowerCase())
@@ -35,6 +35,9 @@ export function ElementOutline({
       <button
         className="outline-pick"
         onClick={() => onSelectEl(el.id)}
+        // named as it reads ("Dairy shelf"): its label and type would otherwise
+        // be read as one run-together word
+        aria-label={el.label ? `${el.label} ${el.type}` : el.type}
         title={isLocked(el) ? 'Locked — click to select, unlock to drag' : el.label || el.type}
       >
         <span aria-hidden>{TYPE_ICON[el.type] ?? '▪'}</span>
@@ -43,6 +46,7 @@ export function ElementOutline({
       </button>
       <button
         className="btn sm ghost"
+        aria-label={`${isLocked(el) ? 'Unlock' : 'Lock'} ${el.label || el.type}`}
         title={isLocked(el) ? 'Unlock' : 'Lock (protect from accidental drags)'}
         onClick={() => onToggleLock(el.id, !isLocked(el))}
       >

@@ -129,6 +129,10 @@ describe('shelf dimensions (height / rows / item size)', () => {
     expect(shelfLevels(withMeta({ levels: 0 }))).toBe(1);
     expect(shelfItemSize(withMeta({ itemH: 0.5, itemW: 0.8 }))).toEqual({ h: 0.5, w: 0.8 });
     expect(shelfItemSize(withMeta({ itemH: 5, itemW: 0.01 }))).toEqual({ h: 1.2, w: 0.05 });
+    // a null is no override: the default, not the minimum a plain Number(null) — 0 — would clamp to
+    expect(shelfHeight(withMeta({ height: null }))).toBe(1.5);
+    expect(shelfHeight(withMeta({ height: '' }))).toBe(1.5);
+    expect(shelfItemSize(withMeta({ itemH: null, itemW: null }))).toEqual({ h: 0.24, w: 0.2 });
   });
 
   it('boardGeometry: one board per row, rising from a plinth to just under the top', () => {

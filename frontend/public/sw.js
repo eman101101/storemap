@@ -1,8 +1,9 @@
-/* StoreMap service worker (Stage-0 PWA, INFRASTRUCTURE §11.1).
+/* StoreMap's service worker (registered by a production build only — see
+ * src/main.tsx). What it keeps, and when each copy is used:
  * - App shell: network-first, cached fallback (instant offline reload).
- * - Public store payloads: stale-while-revalidate, 30-day cache — the QR flow
- *   works with zero signal after the first view; routes/flights are pure
- *   client-side math and run offline.
+ * - Public store payloads: network-first, the saved map as the fallback when
+ *   there is no signal — the QR flow works offline after the first view;
+ *   routes/flights are pure client-side math and run offline.
  * - Demo product photos (/media/*) come from the database and can be
  *   re-picked under the same url: stale-while-revalidate, so a changed photo
  *   still comes through.
@@ -13,6 +14,8 @@ const DATA_CACHE = 'storemap-data-v2';
 const CACHE_PREFIX = 'storemap-';
 const ASSETS_MAX = 200;
 const ASSETS_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // ~30 days
+/** How long a saved map waits for the server before it answers on its own. */
+const OFFLINE_AFTER_MS = 4000;
 
 self.addEventListener('install', (e) => {
   e.waitUntil(
@@ -69,6 +72,20 @@ async function hasMap(res) {
   }
 }
 
+/** The server's answer to a public store request, kept for the next time there is no signal. */
+async function fetched(request) {
+  const res = await fetch(request, { cache: 'no-cache' });
+  // a payload with no map in it is a store caught mid-update (its old
+  // rows gone, its new ones not yet in). It may be shown if that is all
+  // there is, but it is never kept: an offline copy of it is "0 items"
+  // for as long as the copy lasts.
+  if (res.ok && (await hasMap(res.clone()))) {
+    const cache = await caches.open(DATA_CACHE);
+    await cache.put(request, res.clone());
+  }
+  return res;
+}
+
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
@@ -99,22 +116,26 @@ self.addEventListener('fetch', (e) => {
   }
 
   if (/^\/api\/public\/stores\/[A-Za-z0-9_-]+\/?$/.test(url.pathname)) {
+    // Network first: a shopper coming back sees the map as it is now. (The
+    // saved copy used to answer first, which left every returning shopper one
+    // visit behind the owner's edits.) The answer is asked for past the
+    // browser's own cache too — cache: 'no-cache' — because the site lets a
+    // browser keep one for hours. With no signal, or none within
+    // OFFLINE_AFTER_MS, the saved map answers: the QR flow still works offline
+    // after a first view.
+    const net = fetched(e.request);
+    e.waitUntil(net.catch(() => {})); // a late answer is still kept for next time
     e.respondWith(
-      caches.open(DATA_CACHE).then((c) =>
-        c.match(e.request).then((hit) => {
-          const net = fetch(e.request)
-            // a payload with no map in it is a store caught mid-update (its old
-            // rows gone, its new ones not yet in). It may be shown if that is all
-            // there is, but it is never kept: an offline copy of it is "0 items"
-            // for as long as the copy lasts.
-            .then(async (res) => {
-              if (res.ok && (await hasMap(res.clone()))) c.put(e.request, res.clone());
-              return res;
-            })
-            .catch(() => hit);
-          return hit || net;
-        })
-      )
+      caches.open(DATA_CACHE).then((c) => c.match(e.request)).then((hit) => {
+        if (!hit) return net;
+        return new Promise((resolve) => {
+          const timer = setTimeout(() => resolve(hit), OFFLINE_AFTER_MS);
+          net.then(
+            (res) => { clearTimeout(timer); resolve(res); },
+            () => { clearTimeout(timer); resolve(hit); },
+          );
+        });
+      })
     );
     return;
   }

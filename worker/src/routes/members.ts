@@ -2,7 +2,7 @@
 import { Hono, type Context, type Next } from 'hono';
 import type { AuthedEnv } from '../config';
 import { first, run } from '../db';
-import { json, badRequest, notFound } from '../http';
+import { json, badRequest, notFound, fail } from '../http';
 import { requireAuth } from '../session';
 import {
   memberStore, listMembers, createInvitation, findInvitation, acceptInvitation, roleAtLeast, INVITE_ROLES, type MemberContext,
@@ -44,7 +44,7 @@ app.post('/stores/:id/members/invite', requireAuth, memberOf('manager'), async (
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return badRequest(c, 'A valid email is required');
   if (!INVITE_ROLES.includes(role)) return badRequest(c, 'Role must be manager, stock or viewer');
   if (role === 'manager' && m.role !== 'owner') {
-    return json(c, 403, { error: 'Only the owner can invite managers' });
+    return fail(c, 403, 'Only the owner can invite managers');
   }
   // The owner cannot be invited as a member — their authority comes from
   // stores.owner_id, and a members row would shadow it with a lesser role.
@@ -54,7 +54,7 @@ app.post('/stores/:id/members/invite', requireAuth, memberOf('manager'), async (
     m.store.id
   );
   if (ownerEmail && String(ownerEmail.email).toLowerCase() === email) {
-    return json(c, 403, { error: 'The store owner already has full access' });
+    return fail(c, 403, 'The store owner already has full access');
   }
   const actorId = c.get('user').id;
   const token = await createInvitation(env, String(m.store.id), email, role, actorId);
@@ -88,7 +88,7 @@ app.delete('/stores/:id/members/:userId', requireAuth, memberOf('manager'), asyn
   );
   if (!target || target.is_owner) return notFound(c, 'Member not found');
   if (m.role !== 'owner' && target.role !== 'stock' && target.role !== 'viewer') {
-    return json(c, 403, { error: 'Only the owner can remove managers' });
+    return fail(c, 403, 'Only the owner can remove managers');
   }
   await run(env, 'DELETE FROM store_members WHERE id = ?', target.id);
   await recordAudit(env, { storeId: String(m.store.id), actorId: c.get('user').id, action: 'member.remove', target: String(target.user_id), detail: String(target.role) });
@@ -102,7 +102,7 @@ app.get('/stores/:id/audit', requireAuth, memberOf('viewer'), async (c) => {
   // A member below manager gets a 403, not memberStore's 404: they already have
   // the store, so "not for you" tells them nothing — and a stranger still gets
   // the 404, from the guard, before reaching here.
-  if (!roleAtLeast(m.role, 'manager')) return json(c, 403, { error: 'Only managers and owners can see the activity log' });
+  if (!roleAtLeast(m.role, 'manager')) return fail(c, 403, 'Only managers and owners can see the activity log');
   const page = await listAudit(c.env, String(m.store.id), { limit: Number(c.req.query('limit')), before: c.req.query('before') || undefined });
   return json(c, 200, page);
 });

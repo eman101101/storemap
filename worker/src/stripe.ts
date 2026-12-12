@@ -193,6 +193,23 @@ async function userForSubscription(
 
 /* ---- called by the routes ---- */
 
+/**
+ * A plan call refused, and the status the browser is answered with: 400 a
+ * session id that cannot be one, 403 another account's checkout, 409 a state
+ * not ready yet (the payment has not completed; there is no subscription to
+ * change), 503 Stripe not configured on this server. Anything else a plan call
+ * throws is a call that failed — Stripe down, an answer that makes no sense —
+ * and the route says to try again, keeping the detail for the log.
+ */
+export class PlanError extends Error {
+  constructor(message: string, readonly status: 400 | 403 | 409 | 503) {
+    super(message);
+    this.name = 'PlanError';
+  }
+}
+
+const stripeNotConfigured = (): PlanError => new PlanError('Stripe is not configured', 503);
+
 export async function createPlanCheckout(
   env: Env,
   publicBaseUrl: string,
@@ -233,13 +250,13 @@ export async function createPlanCheckout(
 /** The browser is back from Checkout: check the session with Stripe and turn
  *  the plan on. Safe to call more than once. */
 export async function confirmPlanCheckout(env: Env, userId: string, sessionId: string, fetchImpl: Fetch = fetch): Promise<PlanStatus> {
-  if (!env.STRIPE_SECRET_KEY) throw new Error('Stripe is not configured');
-  if (!SESSION_ID_RE.test(String(sessionId || ''))) throw new Error('Invalid Checkout session id');
+  if (!env.STRIPE_SECRET_KEY) throw stripeNotConfigured();
+  if (!SESSION_ID_RE.test(String(sessionId || ''))) throw new PlanError('Invalid Checkout session id', 400);
   const session = await stripeCall<Record<string, any>>(env, `/checkout/sessions/${encodeURIComponent(sessionId)}`, {}, fetchImpl);
   const owner = String(session?.metadata?.user_id || session?.client_reference_id || '');
-  if (owner !== userId) throw new Error('This checkout belongs to another account');
-  if (session?.mode !== 'subscription') throw new Error('This checkout is not a subscription');
-  if (session?.payment_status !== 'paid' && session?.payment_status !== 'no_payment_required') throw new Error('Payment has not completed yet');
+  if (owner !== userId) throw new PlanError('This checkout belongs to another account', 403);
+  if (session?.mode !== 'subscription') throw new PlanError('This checkout is not a subscription', 400);
+  if (session?.payment_status !== 'paid' && session?.payment_status !== 'no_payment_required') throw new PlanError('Payment has not completed yet', 409);
   const subscriptionId = String(session.subscription || '');
   if (!SUB_ID_RE.test(subscriptionId)) throw new Error('Stripe returned no subscription');
   // the subscription carries the dates the session does not
@@ -256,8 +273,8 @@ export async function confirmPlanCheckout(env: Env, userId: string, sessionId: s
 
 /** Cancel (the plan runs to the date paid for) or un-cancel — in Stripe and here. */
 export async function setPlanCancellation(env: Env, user: UserRow, cancel: boolean, fetchImpl: Fetch = fetch): Promise<PlanStatus> {
-  if (!env.STRIPE_SECRET_KEY) throw new Error('Stripe is not configured');
-  if (!user.stripe_subscription_id || !SUB_ID_RE.test(user.stripe_subscription_id)) throw new Error('This account has no subscription to change');
+  if (!env.STRIPE_SECRET_KEY) throw stripeNotConfigured();
+  if (!user.stripe_subscription_id || !SUB_ID_RE.test(user.stripe_subscription_id)) throw new PlanError('This account has no subscription to change', 409);
   const subscription = await stripeCall<Record<string, any>>(
     env,
     `/subscriptions/${encodeURIComponent(user.stripe_subscription_id)}`,

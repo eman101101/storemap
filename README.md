@@ -118,7 +118,10 @@ then open http://localhost:8787.
     duplicate, undo–redo, keyboard shortcuts (`R`, `Del`, `Esc`)
   - **Shelf tool + starter template** — drag shelf rows on the grid, or start a new
     map from the blank-shelves template (walls, entrance, labelled aisle rows)
-  - optional uploaded floor-plan image to trace over
+  - **Trace a photo of your floor plan** — a drawing on paper, a plan on a screen:
+    put the plan's four corners where they belong and it is straightened, set
+    under the map, and drawn over. An empty floor takes the plan's shape; the
+    photo's strength, hiding it and removing it sit on the map
   - debounced autosave — draw and it's saved
 - Product catalogue with categories, prices, brands, SKUs
 - Pin products to shelves; move them anytime
@@ -175,15 +178,17 @@ from its own folder once that package's dependencies are installed:
 cd worker
 npm run typecheck     # tsc --noEmit
 npm run lint          # ESLint (flat config)
-npm test              # 475 tests in 43 files
+npm test              # 626 tests in 52 files
 ```
 
-410 unit tests in 33 files run over a SQLite-backed D1 double
+561 unit tests in 42 files run over a SQLite-backed D1 double
 (`worker/test/helpers/d1.ts`), so the real SQL runs: crypto and sessions,
 Hanko and Access token verification, element validation, CSV, the photo meter,
 the Photo plan against a stand-in for Stripe, Shopify,
-backups, the audit log, error reports, the deploy chain — and the routes
-themselves, called in process through the real Hono app
+backups, the audit log, error reports, the deploy chain, the search index and
+the public search, analytics, geocoding, store ownership and verification,
+misplaced-item reports, the response cache, the transfer bundle — and the
+routes themselves, called in process through the real Hono app
 (`worker/test/helpers/api.ts`): who may do what, what each field accepts,
 deleting and duplicating a store, the public search and its limit, the public
 pager, the cross-site check, the transfer bundle. The
@@ -198,7 +203,8 @@ bindings — so they need the SPA built first
 ```bash
 cd frontend
 npm run lint           # ESLint (flat config); react-hooks/exhaustive-deps is an error
-npm test               # 676 tests in 50 files: coordinate transforms, hit-testing, resize/translate,
+npm test               # 975 tests in 69 files: coordinate transforms, hit-testing, resize/translate,
+                       # the pointer gestures of the 2D map and what it picks up,
                        # shelf planogram computation, element parse/serialise,
                        # ShelfDetail component (bays, levels, facings, interactions),
                        # wayfinding (nav grid, A* around shelves, unreachable goals,
@@ -209,8 +215,12 @@ npm test               # 676 tests in 50 files: coordinate transforms, hit-testi
                        # the Photos switch,
                        # the paged viewer, the CSV import, the error reporter,
                        # the Account menu, the Photo plan dialog,
+                       # the 3D map's hooks (scene, camera, layers, photos,
+                       # frames, pointer), drawn over a stand-in for WebGL,
                        # the editor hooks (pins, autosave, side panel, product
-                       # placement, planogram edits), the editor tour, types
+                       # placement, planogram edits, the undo history, element
+                       # edits), the editor page, the shopper's trip and shelf
+                       # windows, the editor tour, types
 ```
 
 `tsc` runs with `noUnusedLocals` and `noUnusedParameters`, so `npm run build`
@@ -225,11 +235,14 @@ drawing, selection and tapping rely on.
 
 ```bash
 cd e2e && npm ci && npx playwright install chromium && npm test
-# 10 journeys: shopper search→route→2D/3D, multi-stop trips, OG meta,
+# 12 journeys: shopper search→route→2D/3D, multi-stop trips, OG meta,
 # Hanko-only sign-in, signing out ends the session on the server, the 3D
 # map on WebGL, buying the Photo plan against a Stripe stand-in, the plan
-# without Stripe, editor draw→autosave→history snapshots, and an upload
-# (a logo traced to SVG and a photo as AVIF, served back)
+# without Stripe, editor draw→autosave→history snapshots, an upload
+# (a logo traced to SVG and a photo as AVIF, served back), a floor plan
+# photographed on a desk traced onto a new floor, and the offline
+# service worker (a returning shopper gets the current map; with no signal,
+# the saved one)
 ```
 
 `npm test` there builds the SPA first; the suite needs the Worker's
@@ -286,29 +299,41 @@ worker/            the only engine — a Cloudflare Worker (Hono + D1 + R2)
   src/backup.ts    the hourly backup  ·  src/audit.ts  the activity log
   src/errors.ts    error reports to Sentry or GlitchTip
   src/migrate.ts   migrations + first-boot bootstrap
-  test/            410 unit tests + 65 integration tests over the real runtime
+  test/            561 unit tests + 65 integration tests over the real runtime
   scripts/         deploy.mjs — the deploy chain  ·  restore-drill.mjs — restore a backup
                    upload-sourcemaps.mjs — give a release its source maps
   credits/         the example stores' photo credits (ODbL, CC BY, CC BY-SA)
 frontend/           React + TypeScript + Vite SPA
   src/App.tsx       routes, each page lazy-loaded behind an ErrorBoundary
   src/contexts.ts   the shared React contexts  ·  src/types.ts  rows, elements, meta
-  src/components/   MapCanvas (the 2D SVG map), Map3D (the 3D map),
-                    EditorPage (the editor's route: layout, tools, wiring),
-                    ViewerPage, Dashboard…
+  src/components/   MapCanvas (the 2D SVG map) with useMapGestures (its
+                    pointer gestures), Map3D (the 3D map) with map3d/ (its
+                    hooks: scene, camera, camera commands, pointer, layers,
+                    photos, frames), EditorPage (the editor's route) with its
+                    tool rail, top bar and cards, EmptyFloorCard (how an empty
+                    floor says to begin), ViewerPage (the shopper's view) with
+                    useTrip and useShelfWindow, Dashboard…
   src/components/editor/
                     the editor's panels (element, floor, history, pins,
                     products, store) and its hooks (pins, autosave, side panel,
-                    product placement, planogram edits, tour steps)
+                    product placement, planogram edits, the undo history and
+                    element edits, tour steps) · the floor plan as a photo:
+                    its dialog and the bar over the map
   src/lib/          geometry (2D transforms) · navgrid (A* wayfinding)
+                    mapGestures, mapPicking, mapLabels, deptBadges (what the
+                    2D map's gestures run on) · camera3d (the 3D camera)
                     render3d — the 3D map, one module per concern (camera3d,
                     sceneBuild, faces, pickFixture, overlay, labels) behind a
                     short barrel
                     threeScene (the WebGL raster: three.js, loaded on demand)
                     stocking (what stands on a 3D map's shelves) ·
                     photoStore (their photos, loaded once)
+                    planPhoto (a floor plan as a photo: its four corners,
+                    the floor it makes, and straightening it)
                     prefs (the per-device 2D/3D and shelf-photos choices) ·
                     reporter (error reports)
+shared/             read by both: the error reporter, the audit-action list,
+                    the CSV parser (see shared/README.md)
 e2e/                Playwright journeys against the real Worker
 ```
 

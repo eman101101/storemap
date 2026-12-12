@@ -9,16 +9,16 @@
  */
 import type { MapElement, ProductLocation, ShelfWindow, ShelfWindowSlot } from '../types';
 import { computeShelfLayout, photoTurn, type ShelfLayout, type ShelfSlot } from './shelfLayout';
-import { metaOf } from '../types';
+import { metaOf, metaNumber, metaString } from '../types';
 
 /** The shelf, level and place along it that a facing's meta records (a
  *  generated item carries all three), and its photo's quarter-turn. */
 export function facingPlace(location: { meta?: string | null }): { shelfId: string | null; level: number | null; u: number | null; rot: number } {
   const m = metaOf(location);
   return {
-    shelfId: typeof m.shelfId === 'string' ? m.shelfId : null,
-    level: Number.isFinite(Number(m.shelf_level)) ? Number(m.shelf_level) : null,
-    u: typeof m.u === 'number' ? m.u : null,
+    shelfId: metaString(m, 'shelfId', null),
+    level: metaNumber(m, 'shelf_level', null),
+    u: metaNumber(m, 'u', null),
     rot: photoTurn(m.imgRot),
   };
 }

@@ -7,22 +7,10 @@
  * markers and hit positions are the screen-space overlay (drawOverlay), which
  * the caller paints on a transparent canvas above this one.
  *
- * What a frame costs is kept to what changed:
- *   - the floor, the fixtures, the stocking and the route are each a layer, and
- *     only the layer whose data changed is built again;
- *   - a fixture's faces are built once per change to that fixture, not to the
- *     floor — dragging one shelf across a big store uploads that shelf alone;
- *   - the product photos share texture pages (PhotoAtlas), so a store with a
- *     thousand photos is a handful of textures and draw calls, not a thousand
- *     of each;
- *   - the fixtures and the stocking are cut into chunks of floor, and the GPU
- *     is asked for no chunk that is off-screen.
- *
- * Coordinates: the map's world is x right, y DOWN (as the 2D map is drawn),
- * z up — a left-handed frame, and WebGL's is not. Every point is mirrored
- * here to (x, -y, z). Mirroring the scene and the camera together leaves the
- * picture untouched, so aimCamera() puts the three.js camera on the very
- * pixels project() computes (threeScene.test.ts holds it to that).
+ * What a frame costs is kept to what changed — the floor, the fixtures, the
+ * stocking and the route are each a layer, built again only when its own data
+ * changes — and to what is on screen. GlScene, ChunkLayer and the photo atlas
+ * each say how, where they are.
  *
  * Loaded on demand (Map3D imports it when a 3D view opens): visitors who
  * never open a 3D map never download three.js.
@@ -67,7 +55,13 @@ export function webglAvailable(): boolean {
 /**
  * Aim a three.js camera at what a Camera3D looks at. After this, a world point
  * lands on the same screen pixel as camera3d's project() gives it: same eye,
- * same vertical field of view, same up direction.
+ * same vertical field of view, same up direction (threeScene.test.ts holds it
+ * to that).
+ *
+ * The map's world is x right, y DOWN (as the 2D map is drawn), z up — a
+ * left-handed frame, and WebGL's is not. Every point of it is mirrored here to
+ * (x, -y, z), and the camera with it: mirrored together, the picture is
+ * untouched.
  */
 export function aimCamera(camera: THREE.PerspectiveCamera, cam: Camera3D, w: number, h: number): void {
   const eye = cameraEye(cam);
@@ -1062,12 +1056,6 @@ export class GlScene {
     this.opaqueMaterial.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss(); // browsers allow only a handful of live contexts
-  }
-
-  /** What the last frame asked of the GPU — for measuring. */
-  stats(): { calls: number; triangles: number; geometries: number; textures: number } {
-    const { render, memory } = this.renderer.info;
-    return { calls: render.calls, triangles: render.triangles, geometries: memory.geometries, textures: memory.textures };
   }
 
   /** Bring a chunked layer in line with these parts: built again only where the faces are not the array they were. */

@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   fitViewport, screenToWorld, worldToScreen, rectCorners, elementContains,
-  translateElement, resizeRect, handleCursor, snap, bboxOf, shelfAnchor, focusZoom, sectionMinFrame } from './geometry';
+  translateElement, resizeRect, handleCursor, snap, bboxOf, shelfAnchor, focusZoom, sectionMinFrame, oneTurn } from './geometry';
 import type { MapElement } from '../types';
 
 const vp = { scale: 10, tx: 100, ty: 50 };
@@ -220,5 +220,16 @@ describe('shelfAnchor', () => {
 
   it('returns null far from any shelf', () => {
     expect(shelfAnchor({ x: 8, y: 12 }, els)).toBeNull();
+  });
+});
+
+describe('oneTurn', () => {
+  it('keeps a turn to the one turn 0–359, in whole degrees, from any number it is given', () => {
+    expect(oneTurn(10)).toBe(10);
+    expect(oneTurn(450)).toBe(90); // a turn and a quarter
+    expect(oneTurn(-90)).toBe(270); // a quarter turn back
+    expect(oneTurn(-370)).toBe(350);
+    expect(oneTurn(359.6)).toBe(0); // not 360: a slider that stops at 359 never shows a turn it cannot hold
+    expect(oneTurn(7.4)).toBe(7);
   });
 });

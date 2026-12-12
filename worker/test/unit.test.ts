@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { createHmac, randomBytes } from 'node:crypto';
 import { signHs256, verifyHs256, decodeJwt } from '../src/crypto';
 import { toB64Url, fromB64Url, timingSafeEqual, randomToken } from '../src/util';
-import { validateElement } from '../src/validate';
+import { validateElement, META_MAX } from '../src/validate';
 import { parseCsv, toCsv, rowsFromCsv, MAX_CSV_ROWS } from '../src/csv';
 import { slugify } from '../src/http';
 
@@ -162,6 +162,19 @@ describe('validateElement', () => {
     expect(JSON.parse(objRow!.meta)).toEqual({ bays: 3 });
     const junkRow = validateElement({ type: 'shelf', shape: 'rect', geometry: { x: 0, y: 0, w: 1, h: 1, rot: 0 }, meta: 'not-json' });
     expect(junkRow!.meta).toBe('{}');
+  });
+
+  it('keeps a meta whole up to the cap, and refuses the element past it — never a cut through the JSON', () => {
+    const geometry = { x: 0, y: 0, w: 1, h: 1, rot: 0 };
+    const padded = (n: number) => JSON.stringify({ note: 'x'.repeat(n) });
+    // exactly at the cap is kept, whichever form it arrives in
+    const atCap = padded(META_MAX - JSON.stringify({ note: '' }).length);
+    expect(atCap).toHaveLength(META_MAX);
+    expect(JSON.parse(validateElement({ type: 'shelf', shape: 'rect', geometry, meta: atCap })!.meta).note).toHaveLength(META_MAX - JSON.stringify({ note: '' }).length);
+    expect(validateElement({ type: 'shelf', shape: 'rect', geometry, meta: JSON.parse(atCap) })).not.toBeNull();
+    // one character more refuses the element — as object or as text — instead of storing what would read back as no meta
+    expect(validateElement({ type: 'shelf', shape: 'rect', geometry, meta: padded(META_MAX) })).toBeNull();
+    expect(validateElement({ type: 'shelf', shape: 'rect', geometry, meta: JSON.parse(padded(META_MAX)) })).toBeNull();
   });
 });
 

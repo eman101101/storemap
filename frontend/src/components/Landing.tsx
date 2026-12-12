@@ -135,14 +135,17 @@ function HeroMap({ data, kind }: { data: PublicStorePayload; kind: string }) {
   }, [data, floor, groupPins, routeTo]);
 
   // start a bit closer than a full-floor fit, then swing slowly to a stop —
-  // still for visitors who prefer reduced motion; a user gesture ends it early
+  // still for visitors who prefer reduced motion; a user gesture ends it early.
+  // Keyed on whether there is a camera yet, not on the camera: the swing
+  // itself changes the camera every frame.
+  const camIsUnset = cam === null;
   useEffect(() => {
     if (!floor || !box) return;
     // closer than a full fit — the bolder view the hero wants — yet never so
     // close that the store's sides leave a tall, narrow box
     const fit = fitCamera(floor, box.w / box.h, 0.7);
     const start = { ...fit, dist: Math.max(10, fit.dist) };
-    if (cam === null) setCam(start);
+    if (camIsUnset) setCam(start);
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     let raf = 0;
     const t0 = performance.now();
@@ -155,7 +158,7 @@ function HeroMap({ data, kind }: { data: PublicStorePayload; kind: string }) {
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [cam === null, floor, box]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [camIsUnset, floor, box]);
 
   if (!floor) return null;
   const demoPins = demo ? [{ location: demo.loc, product: demo.product }] : [];

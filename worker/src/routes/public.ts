@@ -3,7 +3,7 @@ import { Hono, type Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import type { AppEnv, Env } from '../config';
 import { all, count, first, run, type D1Row } from '../db';
-import { json, badRequest, rateLimit } from '../http';
+import { json, badRequest, rateLimit, fail, notFound } from '../http';
 import { recordSearch } from '../analytics';
 import { fileReport } from '../reports';
 import { geocode } from '../geocode';
@@ -235,7 +235,7 @@ app.get('/stores/:slug', async (c) => {
   // hits only, which keeps it a stable relative signal.
   return cachedJson(c, `/api/public/stores/${slug}`, async () => {
     const payload = await publicStorePayload(env, slug);
-    if (!payload) return json(c, 404, { error: 'Store not found' });
+    if (!payload) return notFound(c, 'Store not found');
     await run(env, 'UPDATE stores SET views = views + 1 WHERE id = ?', payload.store.id);
     return json(c, 200, payload);
   });
@@ -263,10 +263,10 @@ app.get('/stores/:slug/products', async (c) => {
   // cached apart from the map — the address is the page's own, cursor and all
   return cachedJson(c, `/api/public/stores/${slug}/products?cursor=${encodeURIComponent(raw)}&limit=${limit}`, async () => {
     const store = await first(env, 'SELECT id, updated_at FROM stores WHERE slug = ? AND is_public = 1', slug);
-    if (!store) return json(c, 404, { error: 'Store not found' });
+    if (!store) return notFound(c, 'Store not found');
     if (String(store.updated_at) !== cursor.v) {
       c.header('Cache-Control', 'no-store');
-      return json(c, 409, { error: 'This store just changed — reload its map', stale: true });
+      return fail(c, 409, 'This store just changed — reload its map', { stale: true });
     }
     // a catalogue store's pages keep to its own items, as its map does
     const catalog = await catalogMarker(env, slug);
@@ -316,7 +316,7 @@ app.get('/stores/:slug/search', searchLimiter, async (c) => {
   const slug = String(c.req.param('slug')).slice(0, 120);
   const q = String(c.req.query('q') || '').trim().slice(0, 100);
   const store = await first(env, 'SELECT id FROM stores WHERE slug = ? AND is_public = 1', slug);
-  if (!store) return json(c, 404, { error: 'Store not found' });
+  if (!store) return notFound(c, 'Store not found');
   if (!q) return json(c, 200, { results: [] });
 
   // FTS5 path: inverted-index prefix match — a keystroke is an index lookup,
@@ -420,7 +420,7 @@ app.get('/stores/:slug/shelves/:shelfId/window', async (c) => {
      WHERE e.id = ? AND f.store_id = ? AND e.type = 'shelf'`,
     shelfId, store.id
   );
-  if (!shelf) return json(c, 404, { error: 'Shelf not found' });
+  if (!shelf) return notFound(c, 'Shelf not found');
 
   const WHERE = `json_extract(l.meta, '$.shelfId') = ? AND json_extract(l.meta, '$.u') IS NOT NULL`;
   const levelRows = await all(
@@ -453,7 +453,7 @@ app.get('/stores/:slug/products/:id', async (c) => {
   const id = String(c.req.param('id')).slice(0, 80);
   const store = await publicStore(c, slug);
   const rows = await all(env, `${FACING_SELECT} WHERE p.store_id = ? AND p.id = ? ORDER BY l.rowid`, store.id, id);
-  if (!rows.length) return json(c, 404, { error: 'Product not found' });
+  if (!rows.length) return notFound(c, 'Product not found');
   return json(c, 200, { product: facingJson(rows[0]!).product, facings: rows.map(facingJson) });
 });
 
@@ -467,7 +467,7 @@ const reportLimiter = rateLimit({ binding: 'RL_STRICT', windowMs: 60_000, max: 2
 app.post('/stores/:slug/reports', reportLimiter, async (c) => {
   const env = c.env;
   const user = c.get('user');
-  if (!user) return json(c, 401, { error: 'Authentication required' });
+  if (!user) return fail(c, 401, 'Authentication required');
   const store = await publicStore(c, String(c.req.param('slug')).slice(0, 120));
   const body = await c.req.json().catch(() => null);
   if (!body?.productId) return badRequest(c, 'productId is required');
@@ -485,6 +485,6 @@ app.get('/geocode', geocodeLimiter, async (c) => {
   const q = String(c.req.query('q') || '').trim().slice(0, 120);
   if (q.length < 2) return badRequest(c, 'Enter a place to search');
   const hit = await geocode(q);
-  if (!hit) return json(c, 404, { error: 'Could not find that place' });
+  if (!hit) return notFound(c, 'Could not find that place');
   return json(c, 200, hit);
 });

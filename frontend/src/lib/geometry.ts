@@ -356,3 +356,9 @@ export function rotateRectTo(r: RectGeom, worldPt: WorldPt): RectGeom {
   const deg = (Math.atan2(worldPt.y - cy, worldPt.x - cx) * 180) / Math.PI + 90;
   return { ...r, rot: ((deg % 360) + 360) % 360 };
 }
+
+/** A turn in degrees as the one turn 0–359, in whole degrees: what a
+ *  fixture's rotation is stored and shown as, from any number it is given. */
+export function oneTurn(deg: number): number {
+  return ((Math.round(deg) % 360) + 360) % 360;
+}

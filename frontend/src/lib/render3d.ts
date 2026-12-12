@@ -2,7 +2,8 @@
  * The 3D map's renderer, in parts. This module is its public surface — what
  * the map components import; the parts import one another directly.
  *
- *   camera3d.ts         the orbit camera: fitting, projection, picking rays
+ *   camera3d.ts         the orbit camera: fitting, projection, picking rays,
+ *                       and the camera pad's steps
  *   sceneBuild.ts       how tall each element stands; the floor's faces, a fixture's faces
  *   faces.ts            the quads — shelves, boxes, the route ribbon, stocking
  *   pickFixture.ts      which fixture a tap hits
@@ -13,7 +14,7 @@
  */
 export {
   type Camera3D, DIST_MIN, DIST_MAX, distMaxFor, fitCamera,
-  screenToWorldFloor, pinchCameraDistance,
+  screenToWorldFloor, pinchCameraDistance, cameraStep,
 } from './camera3d';
 export { groundFaces, fixtureParts } from './sceneBuild';
 export { type Face, type StockItem, routeFaces, stockFaces } from './faces';

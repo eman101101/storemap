@@ -6,52 +6,14 @@
  *
  *   node scripts/upload-sourcemaps.mjs --release <commit> <path>...
  *
- * Inputs, from the environment unless flagged:
- *   SENTRY_AUTH_TOKEN   a token allowed to create releases and upload their
- *                       files for the project (the project:releases scope, or
- *                       org:ci), with org:read and project:read
- *   SENTRY_ORG          the organization's slug
- *   SENTRY_PROJECT      the project's slug
- *   SENTRY_DSN          the project's DSN. Only its host is read, to find the
- *                       API: *.ingest.sentry.io and *.ingest.us.sentry.io mean
- *                       https://sentry.io, *.ingest.de.sentry.io means
- *                       https://de.sentry.io, and any other host (GlitchTip,
- *                       self-hosted Sentry) is the API's own host.
- *   SENTRY_URL          optional: the API's base URL, for a host that rule
- *                       does not get right. The base is printed when it is used.
- *   --dsn <dsn>         ahead of SENTRY_DSN
- *   --release <commit>  the release the files belong to — the commit the
- *                       build came from, the same value the build baked in as
- *                       its release (__RELEASE__ in worker/src/errors.ts and
- *                       frontend/src/lib/reporter.ts)
- *
  * A <path> is a file, or a directory: every *.map below a directory is taken,
  * so frontend/dist/assets gives the SPA's maps and not the scripts beside them.
  * (The SPA build writes maps only when asked — VITE_SOURCEMAPS=1, as
  * scripts/deploy.mjs and CI's "Source maps" step do; a plain build has none.)
  *
- * THE NAMES. A frame of an error names a script, and the tracker looks for the
- * map by that name among the release's files. Each file is uploaded under:
- *   - its path below the site's root — the directory holding index.html —
- *     with ~/ in place of scheme and host, which matches that path on any
- *     domain:   frontend/dist/assets/<file>.map   ->  ~/assets/<file>.map
- *   - or, for a script no web root serves (the bundled Worker), its file
- *     name alone:            <outdir>/index.js.map ->  ~/index.js.map
- *
- * WHAT TO CHECK, every first time. This script prints the release and every
- * file it uploaded, tracker name and local path side by side. In the tracker,
- * open the release — Sentry: Settings -> Releases -> <release> -> Artifacts;
- * GlitchTip: Releases -> <release> -> Source maps — and check the list shows
- * the same names. Then cause an error in the deployed build and open it: the
- * frames should read as the original files. If a frame still shows the bundle
- * (`index-abc123.js:1:2345`), its filename and the artifact names here do not
- * line up — compare the two. A Worker frame is the open case: the name the
- * runtime gives the deployed script is not known from here, so its two files
- * go up as ~/index.js and ~/index.js.map; if the frame says otherwise, that
- * is the mismatch.
- *
  * Maps must be on the release BEFORE its errors arrive: the tracker does not
- * apply them to events it already has.
+ * apply them to events it already has. The inputs are listed with main(); the
+ * name a file goes up under, with artifactName().
  *
  * Verified only against a local stand-in for the API
  * (test/upload-sourcemaps.test.ts), never against the real service.
@@ -72,6 +34,16 @@ function webRootOf(file) {
   }
 }
 
+/**
+ * The name a map is uploaded under. A frame of an error names a script, and the
+ * tracker looks for the map by that name among the release's files. Each file
+ * goes up as:
+ *   - its path below the site's root — the directory holding index.html —
+ *     with ~/ in place of scheme and host, which matches that path on any
+ *     domain:   frontend/dist/assets/<file>.map   ->  ~/assets/<file>.map
+ *   - or, for a script no web root serves (the bundled Worker), its file
+ *     name alone:            <outdir>/index.js.map ->  ~/index.js.map
+ */
 export function artifactName(file) {
   const absolute = path.resolve(file);
   const root = webRootOf(absolute);
@@ -79,7 +51,12 @@ export function artifactName(file) {
   return `~/${relative}`;
 }
 
-/** Where a DSN's API lives. */
+/**
+ * Where the API lives, read off the DSN's host: *.ingest.sentry.io and
+ * *.ingest.us.sentry.io mean https://sentry.io, *.ingest.de.sentry.io means
+ * https://de.sentry.io, and any other host (GlitchTip, self-hosted Sentry) is
+ * the API's own host. SENTRY_URL is for a host that rule does not get right.
+ */
 export function apiBase(dsn) {
   let url;
   try {
@@ -161,11 +138,39 @@ export async function uploadSourceMaps({ token, org, project, dsn, release, path
     log(`  ${name}  <-  ${file} (${Math.max(1, Math.round(bytes / 1024))} KB)${res.ok ? '' : ' — already on the release'}`);
   }
 
+  // WHAT TO CHECK, every first time. What is printed above — the release and
+  // every file, tracker name and local path side by side — is for this: in the
+  // tracker, open the release (Sentry: Settings -> Releases -> <release> ->
+  // Artifacts; GlitchTip: Releases -> <release> -> Source maps) and check the
+  // list shows the same names. Then cause an error in the deployed build and
+  // open it: the frames should read as the original files. If a frame still
+  // shows the bundle (`index-abc123.js:1:2345`), its filename and the artifact
+  // names here do not line up — compare the two. A Worker frame is the open
+  // case: the name the runtime gives the deployed script is not known from
+  // here, so its two files go up as ~/index.js and ~/index.js.map; if the
+  // frame says otherwise, that is the mismatch.
   log(`Release ${release}: ${uploaded.length} file(s) in all.`);
   log(`Check it: Sentry Settings -> Releases -> ${release} -> Artifacts (GlitchTip: Releases -> ${release} -> Source maps) must list the same names.`);
   return { release, created: made.ok, files: uploaded };
 }
 
+/**
+ * The inputs, from the environment unless flagged:
+ *   SENTRY_AUTH_TOKEN   a token allowed to create releases and upload their
+ *                       files for the project (the project:releases scope, or
+ *                       org:ci), with org:read and project:read
+ *   SENTRY_ORG          the organization's slug
+ *   SENTRY_PROJECT      the project's slug
+ *   SENTRY_DSN          the project's DSN. Only its host is read, to find the
+ *                       API (apiBase).
+ *   SENTRY_URL          optional: the API's base URL, for a host that rule
+ *                       does not get right. The base is printed when it is used.
+ *   --dsn <dsn>         ahead of SENTRY_DSN
+ *   --release <commit>  the release the files belong to — the commit the
+ *                       build came from, the same value the build baked in as
+ *                       its release (__RELEASE__ in worker/src/errors.ts and
+ *                       frontend/src/lib/reporter.ts)
+ */
 export async function main(argv, env, io = {}) {
   const log = io.log || console.log;
   const error = io.error || console.error;

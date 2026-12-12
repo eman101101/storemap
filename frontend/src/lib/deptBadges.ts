@@ -1,0 +1,198 @@
+/**
+ * Where the 2D map writes each shelf's department: the badges a floor shows in
+ * place of group titles while it is zoomed out — its directory, read at a glance.
+ */
+import { elementContains, polyMidpoint, polyPoints, rectCorners } from './geometry';
+import { overRect } from './mapLabels';
+import { isShelfRect, metaOf, type MapElement, type RectElement } from '../types';
+
+/** A department's name on the map: the shelf it speaks for, where it stands, how it is turned, and how large (px). */
+export interface DeptBadge { id: string; dept: string; x: number; y: number; rotate: number; size: number }
+
+/**
+ * Department badges name the area each shelf belongs to — what a floor shows
+ * in place of group titles while it is zoomed out. A shelf gets none when
+ * its own title is on the map (that says more than its department), when a
+ * zone that names its department covers it, or when it stands directly
+ * beside or behind another of its department: a gondola's two faces of one
+ * department are named once.
+ * Where it is written depends on the shelf. An upright run (a gondola face)
+ * carries it ALONG the face — where that face's own title will be once the
+ * floor is zoomed in enough for it, turned the same way — set just beside
+ * the face when another stands back to back with it, so each side of an
+ * aisle reads its own department. (Under the run's end instead, a floor of
+ * gondolas gets lines of text wider than its aisles: legible at the full
+ * view, piled over each other and over the aisles' names a step further
+ * out.) Any other shelf — a wall run, a table — has it under its run.
+ */
+export function layoutDeptBadges({
+  departments, elements, scale, showLabels, titleOnShelf,
+}: {
+  /** shelf id → the department its area is named by (shelfDepartments); null while no badges show */
+  departments: Map<string, string> | null;
+  /** the floor's fixtures, drawn bottom to top */
+  elements: MapElement[];
+  /** screen px per metre */
+  scale: number;
+  showLabels: boolean;
+  /** is the shelf's own title on the map at this zoom? — it says more than its department does */
+  titleOnShelf: (el: MapElement) => boolean;
+}): DeptBadge[] | null {
+  if (!departments) return null;
+  const shelfById = new Map(elements.map((el) => [el.id, el]));
+  // every area: one that names a department — by its label or by the department
+  // it records — speaks for the shelves inside it. (An area is often two
+  // rects, a tint and a named piece on open floor; the tint covers the shelves.)
+  const zones = elements.filter((e) => e.type === 'zone' && e.shape === 'rect');
+  type Box = { x0: number; x1: number; y0: number; y1: number };
+  interface Run extends Box { id: string; dept: string; gone: boolean; shiftX: number; upright: boolean }
+  const runs: Run[] = [];
+  for (const [id, dept] of departments) {
+    const el = shelfById.get(id);
+    if (!el || el.shape !== 'rect') continue;
+    const r = el.geom;
+    const center = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+    if (dept === el.label || titleOnShelf(el)) continue;
+    if (zones.some((z) => (z.label === dept || zoneDepartment(z) === dept) && elementContains(z, center, 0))) continue;
+    const xs = rectCorners(r).map((p) => p.x);
+    const ys = rectCorners(r).map((p) => p.y);
+    // a long shelf runs along its width (a tall one, upward): upright when that is within 30° of vertical
+    const along = ((r.h > r.w ? r.rot + 90 : r.rot) * Math.PI) / 180;
+    runs.push({ id, dept, x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys), gone: false, shiftX: 0, upright: Math.abs(Math.sin(along)) > 0.87 });
+  }
+  // two runs of one department side by side (a gondola's two faces): the left
+  // one drops its badge and the right one centres over the pair
+  for (const a of runs) {
+    for (const b of runs) {
+      if (a === b || a.gone || b.gone || a.dept !== b.dept) continue;
+      if (b.x0 - a.x1 < -0.05 || b.x0 - a.x1 > 0.6) continue;
+      const sideBySide = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+      if (sideBySide < 0.5 * Math.min(a.y1 - a.y0, b.y1 - b.y0)) continue;
+      a.gone = true;
+      b.shiftX = (a.x0 + a.x1 - b.x0 - b.x1) / 4;
+    }
+  }
+  // one department in rows set one behind another (within 4.5 m): the lower
+  // row drops its badge, so the upper one's sits in the gap between the pair
+  for (const a of runs) {
+    if (a.upright) continue; // an upright run's badge is on the run, not in the gap
+    for (const b of runs) {
+      if (a === b || a.gone || b.gone || a.dept !== b.dept) continue;
+      const shared = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
+      if (shared < 0.5 * Math.min(a.x1 - a.x0, b.x1 - b.x0)) continue;
+      if (a.y0 + a.y1 - (b.y0 + b.y1) > 0 && Math.hypot(a.x0 + a.x1 - b.x0 - b.x1, a.y0 + a.y1 - b.y0 - b.y1) < 9) { a.gone = true; break; }
+    }
+  }
+  const kept = runs.filter((x) => !x.gone);
+  const out: DeptBadge[] = [];
+
+  // ── upright runs: along the face ──
+  if (kept.some((k) => k.upright)) {
+    const boxOf = (el: RectElement): Box => {
+      const xs = rectCorners(el.geom).map((p) => p.x);
+      const ys = rectCorners(el.geom).map((p) => p.y);
+      return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
+    };
+    const uprightShelves = elements.filter(isShelfRect).map(boxOf);
+    // the aisles' own names, standing upright in the aisles between the runs
+    const aisleNames = elements.flatMap((el) => {
+      if (el.type !== 'aisle' || el.shape !== 'polyline' || !el.label || !showLabels) return [];
+      const pts = polyPoints(el);
+      const mid = pts.length >= 2 ? polyMidpoint(pts) : null;
+      if (!mid) return [];
+      const deg = (Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x) * 180) / Math.PI;
+      return Math.abs(Math.sin((deg * Math.PI) / 180)) > 0.87
+        ? [{ x: mid.x, y: mid.y, half: (el.label.length * 12.5 * 0.64) / 2 / scale }]
+        : [];
+    });
+    // a little smaller as the floor is zoomed out: a badge, the aisle's name
+    // and the next face's badge share the aisle's width
+    const widest = Math.min(11, Math.max(7.5, (11 * scale) / 13.2));
+    for (const run of kept) {
+      if (!run.upright) continue;
+      const runPx = (run.y1 - run.y0) * scale;
+      const size = Math.max(7.5, Math.min(widest, (runPx - 8) / (run.dept.length * 0.6)));
+      const half = ((run.dept.length * size * 0.6) / 2) / scale; // its length along the run
+      const axisX = (run.x0 + run.x1) / 2 + run.shiftX;
+      // beside its own face when another shelf stands back to back with it
+      let side = 0;
+      if (!run.shiftX) {
+        const backs = (b: Box, east: boolean) => {
+          const gap = east ? b.x0 - run.x1 : run.x0 - b.x1;
+          return gap >= -0.05 && gap <= 0.6 && Math.min(run.y1, b.y1) - Math.max(run.y0, b.y0) >= 0.5 * (run.y1 - run.y0);
+        };
+        const east = uprightShelves.some((b) => b !== run && backs(b, true));
+        const west = uprightShelves.some((b) => b !== run && backs(b, false));
+        side = east && !west ? -1 : west && !east ? 1 : 0;
+      }
+      const x = axisX + side * (((run.x1 - run.x0) / 2) + (size / 2 + 0.5) / scale);
+      // over the middle of the run, slid along it where an aisle's name stands there
+      const cy = (run.y0 + run.y1) / 2;
+      let y = cy;
+      for (const a of aisleNames) {
+        // the two columns of text: does this one reach the aisle's?
+        if (Math.abs(a.x - x) > ((size + 12.5) / 2 + 0.5) / scale) continue;
+        const need = half + a.half + 2 / scale;
+        if (Math.abs(y - a.y) >= need) continue;
+        const room = Math.max(0, (run.y1 - run.y0) / 2 - half) + 1.5; // may run a little past its own ends
+        y = Math.min(cy + room, Math.max(cy - room, a.y + (y >= a.y ? need : -need)));
+      }
+      out.push({ id: run.id, dept: run.dept, x, y, rotate: -90, size });
+    }
+  }
+
+  // ── every other shelf: under its run ──
+  // each badge sits under its run, clear of the ones already placed, of a
+  // shelf below it that is showing its own title (a table, a wall run) and of
+  // an area's name on the floor: over either it would blot that name out.
+  // Thin runs whose titles are not on the map at this zoom are not avoided:
+  // a badge is wider than its run, and the gondolas step along diagonally
+  // beside it, so avoiding them would push every badge below its whole row.
+  // does a line of text, `x0`..`x1` wide and centred on y, lie over this?
+  type Blocker = (x0: number, x1: number, y: number) => boolean;
+  const hits = (b: Box, x0: number, x1: number, y: number) => x1 > b.x0 && x0 < b.x1 && y + 6 / scale > b.y0 && y - 6 / scale < b.y1;
+  const named: Blocker[] = [];
+  for (const el of elements) {
+    if (isShelfRect(el) && titleOnShelf(el)) {
+      named.push(overRect(el.geom, 6 / scale));
+      continue;
+    }
+    // an area's name alone — not its whole floor — where ElementNode writes it:
+    // the centre of a rect, the centre of a polygon's vertices
+    if (el.type !== 'zone' || !showLabels || !el.label) continue;
+    let c: { x: number; y: number };
+    if (el.shape === 'rect') {
+      const r = el.geom;
+      c = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+    } else if (el.shape === 'polygon') {
+      const pts = polyPoints(el);
+      c = pts.reduce((a, q) => ({ x: a.x + q.x / pts.length, y: a.y + q.y / pts.length }), { x: 0, y: 0 });
+    } else continue;
+    const half = (el.label.length * 3.2 + 3) / scale;
+    named.push((x0, x1, y) => hits({ x0: c.x - half, x1: c.x + half, y0: c.y - 7 / scale, y1: c.y + 7 / scale }, x0, x1, y));
+  }
+  const placed: Box[] = [];
+  for (const run of kept.filter((k) => !k.upright).sort((a, b) => a.y1 - b.y1 || a.x0 - b.x0)) {
+    const halfW = (run.dept.length * 3.2 + 3) / scale;
+    const x = (run.x0 + run.x1) / 2 + run.shiftX;
+    const start = run.y1 + 10 / scale;
+    const free = (y: number, aside: boolean) =>
+      !placed.some((p) => hits(p, x - halfW, x + halfW, y)) && (aside || !named.some((under) => under(x - halfW, x + halfW, y)));
+    // a clear spot within a few lines below; failing that, back under the run,
+    // clear of the other badges at least — a long shelf in the way must not
+    // carry the badge far from its own
+    let y = start;
+    while (y - start < (13 * 4) / scale && !free(y, false)) y += 13 / scale;
+    if (y - start >= (13 * 4) / scale) for (y = start; y - start < (13 * 10) / scale && !free(y, true); y += 13 / scale);
+    placed.push({ x0: x - halfW, x1: x + halfW, y0: y - 6 / scale, y1: y + 6 / scale });
+    out.push({ id: run.id, dept: run.dept, x, y, rotate: 0, size: 11 });
+  }
+  return out;
+}
+
+/** The department a zone records in its meta — the one its shelves belong to
+ *  — where that is not the zone's own name ("Produce" holding Fresh Produce). */
+function zoneDepartment(z: MapElement): string {
+  const d = metaOf(z).department;
+  return typeof d === 'string' ? d : '';
+}

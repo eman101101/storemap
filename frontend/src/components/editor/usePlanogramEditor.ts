@@ -4,7 +4,7 @@
 import { useCallback, type Dispatch, type SetStateAction } from 'react';
 import type { EditorApi } from '../../localStore';
 import { facingFootprints, findFreeFacingU, shelfLocalToWorld, worldToShelfLocal } from '../../lib/shelfLayout';
-import { locationFlags, metaOf, type Floor, type MapElement } from '../../types';
+import { locationFlags, metaOf, type Floor, type MapElement, metaNumber } from '../../types';
 import type { ChangeElements } from './shared';
 import type { PinStore } from './usePinStore';
 
@@ -51,8 +51,8 @@ export function usePlanogramEditor({
     if (!loc || !shelfPreview || !floor || shelfPreview.shape !== 'rect') return;
     const r = shelfPreview.geom;
     const m = metaOf(loc);
-    const facingW = typeof m.w === 'number' ? m.w : 1;
-    const level = typeof m.shelf_level === 'number' ? m.shelf_level : 1;
+    const facingW = metaNumber(m, 'w', 1);
+    const level = metaNumber(m, 'shelf_level', 1);
     const shelfId = ownerOf(loc) ?? shelfPreview.id;
     const curU = worldToShelfLocal(r, loc).x / r.w;
     // occupied spots on this row: every facing owned by this shelf, the
@@ -64,8 +64,8 @@ export function usePlanogramEditor({
     const p = shelfLocalToWorld(r, u * r.w, r.h / 2);
     apix.setProductLocation(loc.product_id, {
       floor_id: floor.id, x: p.x, y: p.y, shelfId,
-      ...(typeof m.shelf_level === 'number' ? { shelfLevel: m.shelf_level } : {}),
-      ...(typeof m.w === 'number' ? { facingW: m.w } : {}),
+      shelfLevel: metaNumber(m, 'shelf_level'),
+      facingW: metaNumber(m, 'w'),
       groupOnly: true, // copies are extra planogram facings — never pins
     })
       .then(({ location }) => {

@@ -81,9 +81,40 @@ server has to be running too.
 
 One difference between the two ports: only a production build registers the
 offline service worker (`frontend/public/sw.js`), so on :5173 it never runs.
-On :8787 it does, and it answers a public map's request with the copy it
-saved first, refreshing that in the background — after a store's data has
-changed, a map opened there can show the old data once. Work on :5173.
+On :8787 it does. It asks the server for a public map first and keeps the
+answer; the copy it saved is shown only when the server cannot be reached, or
+has not answered within four seconds. A map opened there is the store's current
+one, and it still opens with no signal after a first visit.
+
+## Tags in the code
+
+Comments in the frontend's source mark a behaviour with a tag — `// A6:
+/s/:slug?p=<productId> …`. No other document lists them, so this does. As the
+code uses them, `A` is the shopper's view, `B` the editor, `E` how something is
+computed and `G` a screen-reader announcement.
+
+| Tag | What it marks | Where it lives |
+|---|---|---|
+| A1 | The multi-stop trip: a numbered marker at each stop on the 2D and 3D maps, the trip panel, and adding an item as the next stop. | `components/ViewerPage.tsx`, `MapCanvas.tsx`, `Map3D.tsx`, `lib/overlay.ts` |
+| A2 | The "Not in this store" note under the trip panel: the items of a shared or pasted list that this store does not have. | `components/ViewerPage.tsx` |
+| A3 | The route and each leg of a trip put into words — "12 m north-east past Aisle 1". | `components/ViewerPage.tsx`, `components/useTrip.ts` |
+| A4 | The selected-item sheet: photo, name, where to look and a close button, then the actions. | `components/ViewerPage.tsx` |
+| A5 | A floor change keeps the shopper's angle and zoom; only the centre the camera looks at moves. | `components/map3d/useCameraCommands.ts` |
+| A6 | `/s/:slug?p=<productId>` opens the map on that item's route. | `components/ViewerPage.tsx` |
+| A8 | The viewer's keys, when not typing: `/` focuses the search, `2` and `3` choose the map, `Esc` clears the route or the trip. | `components/ViewerPage.tsx` |
+| B1 | The element outline in the editor's Map tab. | `components/editor/ElementOutline.tsx` |
+| B2 | Shift-click adds an element to the multi-selection, or takes it off. | `components/MapCanvas.tsx`, `components/useMapGestures.ts` |
+| B3 | Align and distribute the multi-selection, as one undo step. | `components/EditorPage.tsx` |
+| B4 | A locked fixture cannot be selected on the map. | `lib/mapPicking.ts` |
+| B6 | The element panel's geometry warnings: shown, never blocking. | `components/editor/ElementPanel.tsx` |
+| B7 | The floor-plan tracing image's opacity. | `components/MapCanvas.tsx`, `components/editor/PlanTraceBar.tsx` |
+| B9 | Placing from a queue goes on to the next queued item until the queue is empty. | `components/editor/useProductPlacement.ts` |
+| B10 | What restoring a snapshot would change, shown before it is confirmed. | `components/editor/HistoryPanel.tsx` |
+| B11 | A floor plan as a photo: straightened to the plan's four corners, put under the map to draw over — and an empty floor takes the plan's shape. | `lib/planPhoto.ts`, `components/editor/PlanPhotoModal.tsx`, `PlanTraceBar.tsx`, `EmptyFloorCard.tsx`, `components/EditorPage.tsx`, `components/TryEditor.tsx` |
+| E3 | The nav grid is built once per change of the floor's fixtures, and reused for every route computed on it. | `components/ViewerPage.tsx` |
+| G1 | A route or trip change announced to screen readers, through A3's text. | `components/ViewerPage.tsx` |
+
+A7, B5 and B8 are not in the code.
 
 ## Settings: `.dev.vars`
 

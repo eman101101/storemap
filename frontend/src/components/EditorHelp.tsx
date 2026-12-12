@@ -6,7 +6,7 @@
  * run an action first (e.g. switch the map to 3D) so the right controls are
  * on screen. GlossaryModal is the reference for every label the editor shows.
  */
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Modal } from './ui';
 
 export interface TourStep {
@@ -67,10 +67,13 @@ export function EditorTour({ steps, onClose }: { steps: TourStep[]; onClose: () 
   // action set up, so the tour never leaves the editor changed behind it.
   // Keyed on the step alone: the steps array is rebuilt with the editor's
   // state, and that must not undo the step the visitor is still on.
+  // The steps are read through a ref, as they are when the step is left: the
+  // effect stays keyed on the step alone.
+  const stepsRef = useRef(steps);
+  stepsRef.current = steps;
   useEffect(() => {
-    const undo = steps[idx]?.undo;
+    const undo = stepsRef.current[idx]?.undo;
     return () => undo?.();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [idx]);
 
   useEffect(() => {

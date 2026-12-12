@@ -7,30 +7,9 @@
 import type { Env } from './config';
 import { all, first, run, type D1Row } from './db';
 import { newId } from './util';
-
-/**
- * Every action the log records, and what each keeps:
- *  - member.invite       target: the email invited · detail: the role
- *  - member.role         target: the member's user id · detail: "stock → manager"
- *  - member.remove       target: the member's user id · detail: the role they had
- *  - member.join         an invitation accepted · target: the joiner's user id · detail: the role
- *  - store.delete        detail: "Name (slug)"
- *  - store.duplicate     on the store that was copied · target: the copy's id · detail: the copy's "Name (slug)"
- *  - store.import        a transfer bundle restored · detail: "Name (slug)"
- *  - shopify.connect     detail: the shop domain
- *  - shopify.disconnect  detail: the shop domain
- *  - shopify.sync        a sync started by hand, never the hourly one · detail: "12 created, 30 updated"
- *  - apikey.create       target: the key's id · detail: "label (prefix)" — never the key itself
- *  - apikey.revoke       as create
- * The frontend's activity list (frontend/src/types.ts) knows the same names.
- */
-export const AUDIT_ACTIONS = [
-  'member.invite', 'member.role', 'member.remove', 'member.join',
-  'store.delete', 'store.duplicate', 'store.import',
-  'shopify.connect', 'shopify.disconnect', 'shopify.sync',
-  'apikey.create', 'apikey.revoke',
-] as const;
-export type AuditAction = (typeof AUDIT_ACTIONS)[number];
+// The actions, and what each keeps, are listed with the list itself — shared
+// with the page's activity list.
+import { type AuditAction } from '../../shared/auditActions';
 
 /** How the store.* entries name a store. */
 export const storeLabel = (store: D1Row): string => `${store.name} (${store.slug})`;

@@ -6,7 +6,7 @@
  */
 import type { ProductLocation, ProductsPage, ProductsPageInfo, PublicStorePayload } from '../types';
 import type { GroupPins } from './itemGroups';
-import type { SearchHit } from '../components/SearchBox';
+import type { SearchHit } from '../types';
 
 /** The payload of a store that pages: one that says where its next items are. */
 export type PagedPayload = PublicStorePayload & { products_page: ProductsPageInfo };

@@ -8,7 +8,7 @@
     "dev": "wrangler dev --config ../wrangler.jsonc",
     "deploy": "node scripts/deploy.mjs",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint .",
+    "lint": "eslint . && cd .. && node worker/node_modules/eslint/bin/eslint.js -c worker/eslint.config.js shared",
     "test": "vitest run"
   },
   "dependencies": {

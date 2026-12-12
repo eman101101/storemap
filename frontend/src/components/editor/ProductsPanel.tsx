@@ -6,7 +6,7 @@ import { ApiError } from '../../api';
 import CropModal from '../CropModal';
 import CsvImportModal from '../CsvImportModal';
 import type { Category, Product, ProductLocation } from '../../types';
-import { locationFlags, metaOf } from '../../types';
+import { locationFlags, metaOf, metaNumber, metaString } from '../../types';
 import { CameraCaptureModal, Field, Modal } from '../ui';
 import { removeBackground } from '../../lib/imageBg';
 import { usePlanModal } from '../../contexts';
@@ -92,16 +92,16 @@ export function ProductsPanel({
    *  panel has no live owner map) is promoted in its place. */
   const promoteGroupPinHere = async (pin: ProductLocation) => {
     const m = metaOf(pin);
-    const shelfId = m.shelfId;
-    if (typeof shelfId !== 'string') return; // no persisted owner
+    const shelfId = metaString(m, 'shelfId', '');
+    if (!shelfId) return; // no persisted owner
     const heir = locations.find((l) =>
       l.product_id !== pin.product_id && l.floor_id === pin.floor_id && metaOf(l).shelfId === shelfId);
     if (!heir) return; // the group died with its last item
     await api.setProductLocation(heir.product_id, {
       floor_id: heir.floor_id, locationId: heir.id, x: heir.x, y: heir.y, shelfId,
       groupPin: true, groupOnly: false,
-      pinW: typeof m.pinW === 'number' ? m.pinW : 3,
-      pinH: typeof m.pinH === 'number' ? m.pinH : 0.3,
+      pinW: metaNumber(m, 'pinW', 3),
+      pinH: metaNumber(m, 'pinH', 0.3),
     }).catch(() => { /* the panel refetches on next open */ });
   };
 

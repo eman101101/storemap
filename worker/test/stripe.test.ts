@@ -147,6 +147,30 @@ describe('the Photo plan — confirm, cancel, resume', () => {
     close();
   });
 
+  it('says of each refusal whether it is the request\'s doing, the account\'s, or the server\'s — so the route can answer by it', async () => {
+    const { env, close, user } = await fresh();
+    const stub = stripeStub({ '/checkout/sessions/cs_test_abc123def456': session });
+    const statusOf = async (call: Promise<unknown>) => {
+      const err = await call.then(() => null, (e: unknown) => e as { name: string; status?: number; message: string });
+      return err && { name: err.name, status: err.status ?? null, message: err.message };
+    };
+    expect(await statusOf(confirmPlanCheckout(env, 'u1', 'not a session id', stub.fetchImpl))).toEqual({ name: 'PlanError', status: 400, message: 'Invalid Checkout session id' });
+    expect(await statusOf(confirmPlanCheckout(env, 'u2', 'cs_test_abc123def456', stub.fetchImpl))).toEqual({ name: 'PlanError', status: 403, message: 'This checkout belongs to another account' });
+    const unpaid = stripeStub({ '/checkout/sessions/cs_test_abc123def456': { ...session, payment_status: 'unpaid' } });
+    expect(await statusOf(confirmPlanCheckout(env, 'u1', 'cs_test_abc123def456', unpaid.fetchImpl))).toEqual({ name: 'PlanError', status: 409, message: 'Payment has not completed yet' });
+    // an instance with no Stripe key at all (fresh() would put the test's key back)
+    const bare = sqliteEnv({ STRIPE_API_BASE: STRIPE.STRIPE_API_BASE });
+    expect(await statusOf(confirmPlanCheckout(bare.env, 'u1', 'cs_test_abc123def456', stub.fetchImpl))).toEqual({ name: 'PlanError', status: 503, message: 'Stripe is not configured' });
+    // an answer from Stripe that makes no sense is not a refusal of anyone here: a plain error, for the log
+    const odd = stripeStub({ '/checkout/sessions/cs_test_abc123def456': { ...session, subscription: '' } });
+    expect(await statusOf(confirmPlanCheckout(env, 'u1', 'cs_test_abc123def456', odd.fetchImpl))).toEqual({ name: 'Error', status: null, message: 'Stripe returned no subscription' });
+    expect(await statusOf(setPlanCancellation(env, { ...(await user('u1')), stripe_subscription_id: null } as unknown as UserRow, true, stub.fetchImpl))).toEqual({
+      name: 'PlanError', status: 409, message: 'This account has no subscription to change',
+    });
+    bare.close();
+    close();
+  });
+
   it('cancel runs to the date paid for and can be taken back', async () => {
     const { env, close, user } = await fresh();
     await confirmPlanCheckout(env, 'u1', 'cs_test_abc123def456', stripeStub(routes).fetchImpl);
@@ -285,6 +309,80 @@ describe('the Photo plan — the portal route', () => {
     );
     expect((await planApp(subscriber)()).status).toBe(502);
     expect(String(logged.mock.calls[0].join(' '))).not.toMatch(/settings\/billing\/portal/);
+    vi.restoreAllMocks();
+  });
+});
+
+describe('the Photo plan — the confirm route answers by what went wrong', () => {
+  /** POST /api/auth/plan/confirm on the auth router alone, as the browser comes back from Stripe. */
+  function confirmApp(vars: Record<string, string> = STRIPE) {
+    const app = new Hono<AppEnv>();
+    app.use('*', async (c, next) => {
+      c.set('config', makeConfig(c.env, 'https://item.place'));
+      c.set('user', { id: 'u1', email: 'owner@example.com' } as UserRow);
+      await next();
+    });
+    app.route('/api/auth', authRoutes);
+    return (body: Record<string, unknown>) =>
+      app.request(
+        'https://item.place/api/auth/plan/confirm',
+        { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) },
+        vars as unknown as Env,
+        {} as ExecutionContext,
+      );
+  }
+  /** Stripe's API: each path answers from `routes`; a path not there fails, as a call to Stripe can. */
+  const stripe = (routes: Record<string, unknown>) =>
+    vi.stubGlobal(
+      'fetch',
+      (async (input: unknown) => {
+        const path = new URL(String(input)).pathname.replace('/v1', '');
+        return path in routes
+          ? new Response(JSON.stringify(routes[path]), { status: 200 })
+          : new Response(JSON.stringify({ error: { message: `Stripe is down (${path})` } }), { status: 500 });
+      }) as unknown as typeof fetch,
+    );
+  const SESSION = 'cs_test_abc123def456';
+  /** A paid subscription checkout, belonging to the account that asks. */
+  const session = (over: Record<string, unknown> = {}) => ({
+    id: SESSION, mode: 'subscription', payment_status: 'paid', client_reference_id: 'u1', subscription: 'sub_test_xyz789abc01', ...over,
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('where the plan is not for sale, or the session id cannot be one, the request is wrong — Stripe is not asked', async () => {
+    const asked = vi.fn();
+    vi.stubGlobal('fetch', asked);
+    const off = await confirmApp({})({ sessionId: SESSION });
+    expect(off.status).toBe(400);
+    expect(((await off.json()) as { error: string }).error).toBe('The Photo plan is not for sale on this instance');
+    const odd = await confirmApp()({ sessionId: 'not a session' });
+    expect(odd.status).toBe(400);
+    expect(((await odd.json()) as { error: string }).error).toBe('Invalid Checkout session id');
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it("refuses another account's checkout as not this account's (403), and an unpaid one as not ready yet (409)", async () => {
+    stripe({ [`/checkout/sessions/${SESSION}`]: session({ client_reference_id: 'u2' }) });
+    const stolen = await confirmApp()({ sessionId: SESSION });
+    expect(stolen.status).toBe(403);
+    expect(((await stolen.json()) as { error: string }).error).toBe('This checkout belongs to another account');
+
+    stripe({ [`/checkout/sessions/${SESSION}`]: session({ payment_status: 'unpaid' }) });
+    const unpaid = await confirmApp()({ sessionId: SESSION });
+    expect(unpaid.status).toBe(409);
+    expect(((await unpaid.json()) as { error: string }).error).toBe('Payment has not completed yet');
+  });
+
+  it('a call that failed is 502 and one plain sentence: Stripe\'s wording goes to the log, not to the person', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    stripe({}); // Stripe answers nothing
+    const res = await confirmApp()({ sessionId: SESSION });
+    expect(res.status).toBe(502);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toBe('Could not confirm the subscription just now. Please try again in a moment.');
+    expect(body.error).not.toMatch(/Stripe is down/);
+    expect(String(logged.mock.calls[0].join(' '))).toMatch(/Stripe is down/);
     vi.restoreAllMocks();
   });
 });

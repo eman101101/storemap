@@ -138,7 +138,10 @@ export interface ElementRow {
 
 const finite = (n: unknown): n is number => Number.isFinite(n);
 
-/** Validate one map element payload; returns a normalised row or null. */
+/** The most characters an element's meta may take. A fixture's is a few hundred (its height, its planogram's options, a name); more than this is a fault or a paste, not a fixture. */
+export const META_MAX = 2000;
+
+/** Validate one map element payload; returns a normalised row, or null when it cannot be kept — an unknown type or shape, a geometry that makes no sense, a meta over META_MAX. */
 export function validateElement(input: unknown): ElementRow | null {
   if (!input || typeof input !== 'object') return null;
   const data = input as Record<string, unknown>;
@@ -171,17 +174,21 @@ export function validateElement(input: unknown): ElementRow | null {
   }
   const color = typeof data.color === 'string' && HEX.test(data.color) ? data.color : '';
   // meta arrives as a JSON object or a JSON string (the editor sends the
-  // string form) — anything else stays '{}'
+  // string form) — text that is not JSON stays '{}'
   let meta = '{}';
-  if (data.meta && typeof data.meta === 'object') meta = JSON.stringify(data.meta).slice(0, 2000);
+  if (data.meta && typeof data.meta === 'object') meta = JSON.stringify(data.meta);
   else if (typeof data.meta === 'string' && data.meta) {
     try {
       const parsed = JSON.parse(data.meta);
-      if (parsed && typeof parsed === 'object') meta = JSON.stringify(parsed).slice(0, 2000);
+      if (parsed && typeof parsed === 'object') meta = JSON.stringify(parsed);
     } catch {
       meta = '{}';
     }
   }
+  // It is kept whole or the element is refused. It used to be cut at the cap,
+  // through the middle of the JSON: what was stored then read back as no meta
+  // at all, and the fixture lost every option it had, silently.
+  if (meta.length > META_MAX) return null;
   return {
     id: typeof data.id === 'string' && data.id.length <= 64 ? data.id : undefined,
     type,

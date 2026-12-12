@@ -4,10 +4,10 @@ import { HTTPException } from 'hono/http-exception';
 import type { AuthedEnv, Config, Env } from '../config';
 import { first, run, type D1Row } from '../db';
 import { newId } from '../util';
-import { json, badRequest, jsonBody, rateLimit } from '../http';
+import { json, badRequest, jsonBody, rateLimit, fail } from '../http';
 import { readFields, invalidField, num, CATEGORY_FIELDS, PRODUCT_FIELDS } from '../validate';
 import { ownedStore, ownedFloor, ownedRow, touchStore, catalogCap } from '../ownership';
-import { saveImage, deleteImage, detectImage } from '../storage';
+import { saveImage, deleteImage, detectImage, MediaBudgetSpent, mediaBudgetSpent } from '../storage';
 import { photoMeter, chargePhoto, chargePhotoIfWithinQuota, releaseProductPhoto, MB_BYTES, PLAN_PHOTO_BYTES, type PhotoMeter } from '../photos';
 import { reindexStoreFts } from '../search';
 import { requireAuth } from '../session';
@@ -171,21 +171,19 @@ async function storeImage<E extends AuthedEnv>(c: Context<E>, env: Env, buf: Uin
   try {
     return await saveImage(env, buf, ext);
   } catch (err) {
-    if ((err as Error).message === 'R2_DAILY_BUDGET_REACHED')
-      return json(c, 503, { error: 'Daily media budget reached — uploads pause until tomorrow.', retry: true });
+    if (err instanceof MediaBudgetSpent) return mediaBudgetSpent(c);
     throw err;
   }
 }
 
-function outOfStorage(meter: PhotoMeter, needBytes: number) {
+/** What an upload is told when the photo storage is full: the reason, and the account's meter so the page can show how full it is. */
+function outOfStorage(meter: PhotoMeter, needBytes: number): { message: string; extra: Record<string, unknown> } {
   const gb = Math.round(PLAN_PHOTO_BYTES / MB_BYTES / 1024);
   return {
-    error: meter.planActive
+    message: meter.planActive
       ? `Your ${gb} GB of photo storage is full — this photo needs ${Math.ceil(needBytes / MB_BYTES)} MB more. Remove photos you no longer use to free space.`
       : `Your free photo storage is full — the free allowance is 200 MB (about 1,000 photos) and this photo needs ${Math.ceil(needBytes / MB_BYTES)} MB more. The Photo plan adds ${gb} GB.`,
-    upgrade: !meter.planActive,
-    photo_bytes_used: meter.used,
-    photo_bytes_quota: meter.quota,
+    extra: { upgrade: !meter.planActive, photo_bytes_used: meter.used, photo_bytes_quota: meter.quota },
   };
 }
 
@@ -242,7 +240,8 @@ products.post('/:id/image', requireAuth, imageLimiter, productOf, async (c) => {
       await run(env, 'UPDATE products SET image_bytes = ?, image_paid_by = ? WHERE id = ?', old.bytes, old.payer, product.id);
     }
     await deleteImage(env, stored.url);
-    return json(c, 402, outOfStorage(await photoMeter(env, uploader.id), image.buf.length));
+    const full = outOfStorage(await photoMeter(env, uploader.id), image.buf.length);
+    return fail(c, 402, full.message, full.extra);
   }
   await run(
     env,

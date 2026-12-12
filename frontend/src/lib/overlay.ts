@@ -12,7 +12,7 @@ import { type MapTheme, TYPE_COLOR } from './mapColors';
 import { type WorldPt, polyMidpoint, polyPoints } from './geometry';
 import { placeGlyph } from './placeSymbols';
 import { aisleIcon } from './aisleInfo';
-import { type MapElement, labelHidden, metaOf } from '../types';
+import { type MapElement, labelHidden, labelScaleOf } from '../types';
 
 export interface Pin3D {
   productId: string;
@@ -323,8 +323,7 @@ export function drawOverlay(
         }
         if (!c) continue;
         const pr = project(cam, w, h, { x: c.x, y: c.y, z: onFloor ? 0.05 : topZ + 0.05 });
-        // deep-cull only past 200 — big floors (72×50 m) lost whole sections of
-        // labels whenever the camera rotated to the far side
+        // behind the camera, or within its near plane: nothing to draw
         if (!pr) continue;
         // deep-cull only past 200 — big floors (72×50 m) lost whole sections of
         // labels whenever the camera rotated to the far side. Not an aisle's
@@ -348,8 +347,7 @@ export function drawOverlay(
         // an aisle's name is the wayfinding: never the smallest print on the floor
         const isAisle = el.type === 'aisle';
         if (isAisle) size = Math.max(AISLE_NAME_MIN_PX, size);
-        const scale = metaOf(el).labelScale;
-        if (typeof scale === 'number') size = Math.min(30, size * scale);
+        size = Math.min(30, size * labelScaleOf(el));
         // an aisle is named in capitals, as the 2D map writes it — and when its
         // strip is too short on screen for the whole name, its number alone
         // stands in, hung the way the store itself hangs it

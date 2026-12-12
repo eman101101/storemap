@@ -7,7 +7,7 @@ import type { EditorApi, LocalSession } from '../../localStore';
 import { GROUP_FACING_W, groupPrice } from '../../lib/itemGroups';
 import { facingFootprints, findFreeFacingU, shelfLocalToWorld } from '../../lib/shelfLayout';
 import type { WorldPt } from '../../lib/geometry';
-import { metaOf, type Category, type Floor, type MapElement, type Product, type ProductLocation, type Store } from '../../types';
+import { metaOf, type Category, type Floor, type MapElement, type Product, type ProductLocation, type Store, metaNumber } from '../../types';
 import type { GroupItemDraft } from '../GroupCreatorModal';
 import type { EditorTool } from '../MapCanvas';
 import type { ChangeElements } from './shared';
@@ -119,7 +119,7 @@ export function useProductPlacement({
     if (!floor || !store || shelf.shape !== 'rect' || !items.length) return;
     const r = shelf.geom;
     const smeta = metaOf(shelf);
-    const facingW = typeof smeta.facing === 'number' ? smeta.facing : GROUP_FACING_W;
+    const facingW = metaNumber(smeta, 'facing', GROUP_FACING_W);
     if (tryMode) session?.logAction('add item group');
     setGroupCreatorFor(null);
     setTool('select');
@@ -221,7 +221,7 @@ export function useProductPlacement({
     if (!floor || shelf.shape !== 'rect') return;
     const r = shelf.geom;
     const smeta = metaOf(shelf);
-    const facingW = typeof smeta.facing === 'number' ? smeta.facing : 1;
+    const facingW = metaNumber(smeta, 'facing', 1);
     const placed = facingFootprints(
       r, locations.filter((l) => l.floor_id === floor.id && ownerOf(l) === shelf.id), facingW
     ).filter((p) => p.level === 1);

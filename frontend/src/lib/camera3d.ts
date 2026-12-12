@@ -55,6 +55,32 @@ export function pinchCameraDistance(startDist: number, startSpread: number, spre
   return Math.min(max, Math.max(DIST_MIN, (startDist * startSpread) / spread));
 }
 
+/**
+ * The camera after one step of the on-screen camera pad: `dirX` and `dirY`
+ * are -1, 0 or 1 (left/right and up/down on the screen), `zoom` is a step of
+ * zoom in the same units (in is positive, as everywhere else), and `dt` the
+ * seconds the button was held for. A step slides the target across the ground
+ * the way a drag of the map would, and its size follows the distance: the map
+ * moves the same part of the screen however far back the camera is. Both pages
+ * that show a 3D map have a camera pad; this is the one account of its buttons.
+ */
+export function cameraStep(cam: Camera3D, dirX: number, dirY: number, zoom: number, dt: number): Camera3D {
+  const next = { ...cam };
+  if (zoom) next.dist = Math.min(DIST_MAX, Math.max(DIST_MIN, next.dist * Math.exp(-0.25 * zoom * dt)));
+  if (dirX || dirY) {
+    const step = next.dist * 0.18 * dt;
+    const rx = Math.cos(next.yaw);
+    const ry = -Math.sin(next.yaw); // screen-right on the ground
+    const ux = Math.sin(next.yaw);
+    const uy = Math.cos(next.yaw); // screen-up on the ground
+    // up/down follow the content (map-drag feel): the target moves TOWARD the
+    // viewer for ▲ so the scene itself slides up
+    next.tx = next.tx + (rx * dirX - ux * dirY) * step;
+    next.ty = next.ty + (ry * dirX - uy * dirY) * step;
+  }
+  return next;
+}
+
 export interface CamPt {
   x1: number;
   up: number;

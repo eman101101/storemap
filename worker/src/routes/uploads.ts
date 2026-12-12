@@ -1,7 +1,7 @@
 /** Upload route — raw image bytes to R2 (port of uploads.js). */
 import { Hono } from 'hono';
 import type { AuthedEnv } from '../config';
-import { saveImage, isAvif, isSvgLineArt } from '../storage';
+import { saveImage, isAvif, isSvgLineArt, MediaBudgetSpent, mediaBudgetSpent } from '../storage';
 import { json, badRequest, rateLimit } from '../http';
 import { requireAuth } from '../session';
 import { ownedStore, catalogCap } from '../ownership';
@@ -59,8 +59,7 @@ app.post('/', requireAuth, limiter, async (c) => {
     const { url } = await saveImage(env, buf, spec.ext);
     return json(c, 201, { url });
   } catch (err) {
-    if ((err as Error).message === 'R2_DAILY_BUDGET_REACHED')
-      return json(c, 503, { error: 'Daily media budget reached — uploads pause until tomorrow.', retry: true });
+    if (err instanceof MediaBudgetSpent) return mediaBudgetSpent(c);
     throw err;
   }
 });

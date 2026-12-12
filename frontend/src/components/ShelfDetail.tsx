@@ -1,45 +1,16 @@
 /**
- * ShelfDetail — what the shopper/owner sees when they tap a shelf on the map:
- * a front elevation of the real shelf (bays + levels) with each product's
- * facing placed where its map pin puts it. Planograms are ONE shelf face —
- * no side splitting. Two view modes via the toggle: the schematic diagram,
- * and image — the photo IS the facing, standing on its board, with details
- * shown in the bottom panel on selection. The owner's choice is persisted per
- * shelf (meta.planogramView) and shoppers can still override it for their
- * session.
+ * ShelfDetail — what the shopper or the owner sees when they tap a shelf on
+ * the map: a front elevation of the real shelf (bays + levels) with each
+ * product's facing placed where its map pin puts it. A planogram is ONE shelf
+ * face — no side splitting. Two view modes via the toggle: the schematic
+ * diagram, and photos — the photo IS the facing, standing on its board. The
+ * owner's choice is kept per shelf (meta.planogramView), and a shopper can
+ * still override it for their session.
  *
- * Selecting a facing (either mode) shows its details in the bottom panel —
- * product name/price/brand/category/description plus its bay + row, and in
- * the editor the facing controls (width, row, add copy, remove). A searched
- * product's facing gets a pulsing orange border (highlightLocationId) so the
- * shopper can spot it on the shelf.
- *
- * Editor mode (editing prop): facings are also draggable — drag to another
- * spot on the planogram. Row count and the shelf's length / depth are
- * editable too, so the drawing always matches the map.
- *
- * A shelf of a store with a loaded catalogue is one long planogram with a
- * scroll bar, not pages: the drawing is laid out over the whole shelf
- * (shelfWindow.ts), the stretches the server has sent are drawn where they
- * belong, and the viewer fetches more as they scroll into view. Only what is
- * on screen (and half a screen's worth either side) is drawn, so a photo is asked
- * for only once its facing comes into view.
- *
- * What it looks like: the shelf as a fixture — a back panel lit from above,
- * tan boards each casting a little shadow on the row under it, the frame a
- * shelf wears on the map (the --pg-* tokens, so it all follows the theme).
- * In the image view a photo is the facing: it stands on its board in its own
- * proportions, its feet in a soft shadow, with no frame of its own until it
- * is pointed at or chosen. A facing's category is the diagram's to show (a
- * tile in its colour), and the bottom panel's.
- *
- * A planogram rises in when it is drawn: the dialog comes up from just
- * below, then the facings onto their boards, left to right, and a photo fades
- * up in its place as it arrives. It happens the once — a facing scrolled
- * into view later simply appears — and not at all under reduced motion.
- *
- * PlanogramSvg is the drawing itself, exported so other surfaces (the
- * homepage planogram example) can render a planogram inline.
+ * Two parts. PlanogramSvg is the drawing itself, exported so other surfaces
+ * (the homepage planogram example) can render a planogram inline. The default
+ * export is a shelf's dialog around it. Each says how it works and what it
+ * looks like.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Modal } from './ui';
@@ -121,7 +92,22 @@ function planogramSize(layout: ShelfLayout): { svgW: number; svgH: number; width
   return { widthPx, pxPerM, svgW: widthPx + FRAME * 2, svgH: layout.levels * layout.meta.rowH + FRAME * 2 };
 }
 
-/** The planogram drawing for one shelf face (bays + levels from the layout). */
+/**
+ * The planogram drawing for one shelf face (bays + levels from the layout).
+ *
+ * What it looks like: the shelf as a fixture — a back panel lit from above,
+ * tan boards each casting a little shadow on the row under it, the frame a
+ * shelf wears on the map (the --pg-* tokens, so it all follows the theme).
+ * In the photo view a photo is the facing: it stands on its board in its own
+ * proportions, its feet in a soft shadow, with no frame of its own until it
+ * is pointed at or chosen. A facing's category is the diagram's to show (a
+ * tile in its colour), and the details panel's.
+ *
+ * A planogram rises in when it is first drawn — the facings come onto their
+ * boards left to right, and a photo fades up in its place as it arrives. It
+ * happens the once (ENTER_MS): a facing scrolled into view later simply
+ * appears. Not at all under reduced motion.
+ */
 export function PlanogramSvg({
   layout, mode, editing, selectedId, onSelectFacing, onMoveFacing, highlightLocationId, priceTags, visible,
 }: {
@@ -517,6 +503,27 @@ export function PlanogramSvg({
   );
 }
 
+/**
+ * A shelf's planogram as a dialog: the drawing in a strip that scrolls, and
+ * what comes of selecting a facing. The dialog rises in when it opens.
+ *
+ * Selecting a facing (either view) shows its details in the bottom panel —
+ * product name, price, brand, category and description, plus its bay and row;
+ * in the editor, the facing's controls too (width, row, add a copy, remove).
+ * A searched product's facing gets a pulsing orange border (highlightLocationId)
+ * so the shopper can spot it on the shelf.
+ *
+ * Editor mode (`editing`): facings are also draggable to another spot on the
+ * planogram. Row count and the shelf's length and depth are editable too, so
+ * the drawing always matches the map.
+ *
+ * A shelf of a store with a loaded catalogue is one long planogram with a
+ * scroll bar, not pages. The drawing is laid out over the whole shelf
+ * (lib/shelfWindow.ts), the stretches the server has sent are drawn where they
+ * belong, and more are fetched as they scroll into view. Only what is on
+ * screen — and OVERSCAN either side — is drawn, so a photo is asked for only
+ * once its facing comes into view.
+ */
 export default function ShelfDetail({
   shelf, pins, onClose, onPickProduct, editing, onEditFacing, onMoveFacing, onAddCopy, onRemoveFacing, onShelfResize, onRowHeightChange, onRowsChange, onAddItem, onEditItem, highlightLocationId, onViewModeChange, onAddToList,
   shelfStrip, windowLoading, elsewhere, onVisibleStretch, openAt,

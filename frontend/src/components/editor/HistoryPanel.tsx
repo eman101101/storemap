@@ -2,7 +2,7 @@
  * The history panel (the autosave changelog) and the sandbox's
  * device-save log.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { LocalSession } from '../../localStore';
 import type { MapElement } from '../../types';
 import { elementToRow, parseElement } from '../../types';
@@ -63,7 +63,14 @@ export function HistoryPanel({
       .then((r) => setSnaps(r.snapshots))
       .catch((e) => setError(e.message || 'Could not load history'));
   };
-  useEffect(load, [floorId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The list is asked for once per floor. `load` is made anew on every render,
+  // so it is read through a ref rather than depended on: a re-render must not
+  // ask again, and a restore asks by hand.
+  const loadRef = useRef(load);
+  loadRef.current = load;
+  useEffect(() => {
+    loadRef.current();
+  }, [floorId]);
 
   const [diffFor, setDiffFor] = useState<{ id: string; summary: string[] } | null>(null);
 

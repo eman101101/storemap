@@ -1,6 +1,5 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { t as tv } from '../lib/vocab';
 import { api } from '../api';
 import { LocalSession } from '../localStore';
 import MapCanvas, { type EditorTool } from './MapCanvas';
@@ -10,29 +9,38 @@ import ViewerPage from './ViewerPage';
 import ShelfItemPicker from './ShelfItemPicker';
 import GroupCreatorModal from './GroupCreatorModal';
 import type { Category, Floor, MapElement, Product, ProductLocation, PublicStorePayload, Store, MemberRole } from '../types';
-import { canEditMap, canEditCatalog, canManageSettings, makeElement, withGeom, isRectElement } from '../types';
-import { elementToRow, groupDisplayName, metaOf, parseElement } from '../types';
-import { bboxOf, elementPoints, translateElement, type Viewport } from '../lib/geometry';
-import { fitCamera, MODERN_THEME, DARK_THEME, DIST_MIN, DIST_MAX, type Camera3D } from '../lib/render3d';
+import { canEditMap, canEditCatalog, canManageSettings, makeElement, withGeom } from '../types';
+import { elementToRow, groupDisplayName, locationFlags, metaOf, parseElement } from '../types';
+import { bboxOf, elementPoints, oneTurn, translateElement, type Viewport } from '../lib/geometry';
+import { fitCamera, cameraStep, MODERN_THEME, DARK_THEME, type Camera3D } from '../lib/render3d';
 import { useTheme } from '../theme';
-import { CameraPad, CameraToggle, Field, Modal, ZoomPad } from './ui';
+import { CameraPad, CameraToggle, ZoomPad } from './ui';
 import { EditorTour, GlossaryModal } from './EditorHelp';
 import { shelfLocalToWorld, worldToShelfLocal } from '../lib/shelfLayout';
-import { EditorApiContext, HISTORY_CAP, SaveBadge, TOOL_HINTS, toolsFor } from './editor/shared';
+import { EditorApiContext, TOOL_HINTS } from './editor/shared';
 import { ElementPanel, shiftGeom } from './editor/ElementPanel';
-import { AddFloorButton, FloorPanel } from './editor/FloorPanel';
+import { FloorPanel } from './editor/FloorPanel';
 import { HistoryPanel, SandboxHistory } from './editor/HistoryPanel';
-import { Icon, RailIcon } from './editor/icons';
+import { Icon } from './editor/icons';
 import { PinPanel } from './editor/PinPanel';
 import { ElementOutline } from './editor/ElementOutline';
 import { ProductModal, ProductsPanel } from './editor/ProductsPanel';
 import { StorePanel } from './editor/StorePanel';
 import { useAutosave } from './editor/useAutosave';
+import { useEditHistory } from './editor/useEditHistory';
+import { useElementEdits } from './editor/useElementEdits';
 import { usePinStore } from './editor/usePinStore';
 import { usePlanogramEditor } from './editor/usePlanogramEditor';
 import { useProductPlacement } from './editor/useProductPlacement';
 import { useSidePanel } from './editor/useSidePanel';
 import { buildTourSteps } from './editor/tourSteps';
+import { EditorControlsCard } from './editor/ControlsCard';
+import { EditorTopBar } from './editor/EditorTopBar';
+import { EditorToolRail } from './editor/ToolRail';
+import { EmptyFloorCard } from './editor/EmptyFloorCard';
+import { PlanPhotoModal } from './editor/PlanPhotoModal';
+import { PlanTraceBar } from './editor/PlanTraceBar';
+import { Transform3DCard } from './editor/Transform3DCard';
 
 export function blankShelfTemplate(floorId: string, W: number, H: number, zBase: number): MapElement[] {
   const els: MapElement[] = [];
@@ -61,7 +69,14 @@ export function blankShelfTemplate(floorId: string, W: number, H: number, zBase:
   return els;
 }
 
-export default function EditorPage({ tryMode = false, session }: { tryMode?: boolean; session?: LocalSession } = {}) {
+export default function EditorPage({
+  tryMode = false, session, askForPhoto = false,
+}: {
+  tryMode?: boolean;
+  session?: LocalSession;
+  /** The start screen sent someone here to trace a photo (B11): the tracing dialog opens as soon as the floor is. */
+  askForPhoto?: boolean;
+} = {}) {
   const { storeId } = useParams<{ storeId: string }>();
   const navigate = useNavigate();
   const contextApi = useContext(EditorApiContext);
@@ -86,11 +101,15 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
 
   // ---- the pins and the write-back (see editor/usePinStore, editor/useAutosave) ----
   const pinStore = usePinStore({ apix, floor, floorElements });
-  const {
-    locations, setLocations, ownerOf, stampOwner, deriveOwners, metaOwnerOf, settleGroupFlags,
-    schedulePinSaves, pinSaveFrom, movePin, setPinSize,
-  } = pinStore;
+  const { locations, setLocations, ownerOf, stampOwner, deriveOwners, settleGroupFlags, schedulePinSaves, movePin, setPinSize } = pinStore;
   const { saveState, saveNow, markDirty } = useAutosave({ apix, floor, floorElements });
+  // ---- undo history, and the one way the floor's elements change
+  // (see editor/useEditHistory, editor/useElementEdits) ----
+  const { count: historyCount, undoLabel, record: recordEdit, undo: undoStep, redo: redoStep, clear: clearHistory } =
+    useEditHistory({ floor, elements, locations, setElements, pins: pinStore, markDirty });
+  const { movingShelfIds, changeElements } = useElementEdits({
+    floor, elements, setElements, locations, setLocations, pins: pinStore, record: recordEdit, markDirty, tryMode, session,
+  });
   const [tool, setTool] = useState<EditorTool>('select');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [viewport, setViewport] = useState<Viewport>({ scale: 20, tx: 0, ty: 0 });
@@ -117,15 +136,17 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
   const [showControls, setShowControls] = useState(false);
   // the 3D camera pad starts hidden behind the struck-through camera toggle
   const [camPadOpen, setCamPadOpen] = useState(false);
-  // onboarding tour + glossary; the tour offers itself once per device
-  const [exportOpen, setExportOpen] = useState(false);
   const [hideLabels, setHideLabels] = useState(false);
   // lock toggle: items unselectable/unmovable so the map can be panned freely
   const [locked, setLocked] = useState(false);
   // map right-click menu
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
+  // onboarding tour + glossary; the tour offers itself once per device. It
+  // keeps out of the way of the tracing dialog it was sent beside: that visit
+  // is unmarked, and the tour offers itself on the next
   const [glossaryOpen, setGlossaryOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(() => {
+    if (askForPhoto) return false;
     try {
       return localStorage.getItem('storemap.tour.seen') !== '1';
     } catch {
@@ -133,10 +154,6 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
     }
   });
   const dragOrig3d = useRef<MapElement | null>(null);
-  // gesture-start snapshot: containment for pin-follow is evaluated against
-  // where the shelf was when the gesture BEGAN, so a shelf dragged across other
-  // shelves can't Hoover up their products
-  const pinGestureBase = useRef<MapElement[] | null>(null);
   const { resolved } = useTheme();
   const sceneTheme = resolved === 'dark' ? DARK_THEME : MODERN_THEME;
   const [shelfPreviewId, setShelfPreviewId] = useState<string | null>(null);
@@ -154,21 +171,15 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
     setProductsGroupOpen(true);
     setSelectedId(null); // the pin card wins over any selected fixture
   };
-  // shelves mid-gesture: their owned pins hide while the shelf moves and
-  // reappear (re-homed) when the gesture ends — no pins floating mid-drag
-  const [movingShelfIds, setMovingShelfIds] = useState<Set<string>>(new Set());
-
-  const history = useRef<{
-    past: { els: MapElement[]; pins: ProductLocation[]; label: string }[];
-    future: { els: MapElement[]; pins: ProductLocation[]; label: string }[];
-  }>({
-    past: [],
-    future: [],
-  });
-  const [historyLen, setHistoryLen] = useState({ past: 0, future: 0 });
-  const [undoLabel, setUndoLabel] = useState('');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bgOpacity, setBgOpacity] = useState(0.95);
+  // a photo of the floor plan being put under the floor (B11): the tracing
+  // dialog is open, or it is not
+  const [planPhotoOpen, setPlanPhotoOpen] = useState(askForPhoto);
+  // the strength the photo last showed at, for "Show" to bring back
+  const photoShownAt = useRef(0.95);
+  // the empty floor's offer stays put aside once drawing begins on that floor
+  const [offerAway, setOfferAway] = useState('');
 
   // ---- load ----
   useEffect(() => {
@@ -205,7 +216,7 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
     (productId: string): string | null => {
       const locs = locations.filter((l) => l.product_id === productId && l.floor_id === floor?.id);
       const pin = locs.find((l) => {
-        return !metaOf(l).groupOnly;
+        return !locationFlags(l).groupOnly;
       }) ?? locs[0];
       if (!pin) return null;
       const shelfId = ownerOf(pin);
@@ -223,16 +234,8 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
     [pins, floor?.id, movingShelfIds, ownerOf]
   );
 
-  // ---- items / groups visibility ----
-  // Groups view is THE view: every shelf group shows ONE titled pin on the
-  // map (its groupPin facing) and the items live only inside the group's
-  // planogram — items are never individually editable map objects.
-  const showItems = false;
-
   // ---- preview mode: the real shopper view on this map ----
   const [preview, setPreview] = useState(false);
-  // mobile: the map tools (duplicate / re-center / edit) start hidden
-  const [mapToolsOpen, setMapToolsOpen] = useState(false);
   // the planogram editor's "Edit item" — opens the same product menu as the Items tab
   const [planogramEditProduct, setPlanogramEditProduct] = useState<Product | null>(null);
   const togglePreview = () => {
@@ -258,7 +261,6 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
    *  downloads through the API. (This used to call the sandbox alone, so the
    *  button did nothing for a signed-in owner.) */
   const exportMap = async () => {
-    setExportOpen(false);
     if (session) {
       session.exportDownload();
       return;
@@ -292,104 +294,6 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
       .then(({ store: created }) => navigate(`/dashboard/stores/${created.id}`))
       .catch((err) => alert(err instanceof Error ? err.message : 'Import failed'));
   };
-
-  // ---- element mutations + history ----
-  const changeElements = useCallback(
-    (nextFloorEls: MapElement[], mode: 'begin' | 'live' | 'push', label = 'edit') => {
-      if (!floor) return;
-      // gesture-start snapshot: while a drag streams 'live' frames the shelf
-      // moves ALONE — pins are re-homed exactly once, when the gesture ends
-      // ('push'), against the shelf's footprint at the gesture start. Moving
-      // them per frame left pins behind: after the first frame they sat
-      // outside the starting footprint and stopped following.
-      if (mode === 'begin' && pinGestureBase.current === null) pinGestureBase.current = elements;
-      const base = pinGestureBase.current;
-      if (mode === 'push') {
-        setMovingShelfIds(new Set());
-      } else if (base) {
-        const baseById = new Map(base.map((e) => [e.id, e]));
-        const changed = new Set<string>();
-        for (const el of nextFloorEls) {
-          const b = baseById.get(el.id);
-          if (!b || el.type !== 'shelf' || !isRectElement(el) || !isRectElement(b)) continue;
-          const bg = b.geom;
-          const ng = el.geom;
-          if (
-            bg.x !== ng.x || bg.y !== ng.y || bg.w !== ng.w || bg.h !== ng.h ||
-            (bg.rot ?? 0) !== (ng.rot ?? 0)
-          ) {
-            changed.add(el.id);
-          }
-        }
-        setMovingShelfIds(changed);
-      }
-      const pinFollows: { location: ProductLocation; x: number; y: number }[] = [];
-      if (mode === 'push') {
-        // no gesture (delete/add/panel edit): "before" is the current state
-        const baseEls = base ?? elements;
-        const baseById = new Map(baseEls.map((e) => [e.id, e]));
-        // a shelf dropped onto another shelf does NOT merge groups — its pins
-        // keep their own group and just follow the shelf. Moving an item
-        // between groups is a deliberate per-item drag onto the other shelf.
-        for (const el of nextFloorEls) {
-          const start = baseById.get(el.id);
-          if (!start || start.type !== 'shelf' || el.type !== 'shelf') continue;
-          if (start.shape !== 'rect' || el.shape !== 'rect') continue;
-          const bg = start.geom;
-          const ng = el.geom;
-          const dxT = ng.x - bg.x;
-          const dyT = ng.y - bg.y;
-          const dRot = (ng.rot ?? 0) - (bg.rot ?? 0);
-          if (!dxT && !dyT && !dRot) continue;
-          const bcx = bg.x + bg.w / 2;
-          const bcy = bg.y + bg.h / 2;
-          const ncx = ng.x + ng.w / 2;
-          const ncy = ng.y + ng.h / 2;
-          const a = (dRot * Math.PI) / 180;
-          const cos = Math.cos(a);
-          const sin = Math.sin(a);
-          for (const loc of locations) {
-            if (loc.floor_id !== floor.id) continue;
-            // OWNED pins only — the ones the user put on this shelf. No
-            // geometric containment: a shelf can never pick up (or drop)
-            // items just by being moved around.
-            if (ownerOf(loc) !== el.id) continue;
-            const lx = loc.x - bcx;
-            const ly = loc.y - bcy;
-            // total gesture transform: rotate about the start center, then shift
-            const nx = ncx + lx * cos - ly * sin;
-            const ny = ncy + lx * sin + ly * cos;
-            pinFollows.push({ location: loc, x: Math.round(nx * 100) / 100, y: Math.round(ny * 100) / 100 });
-          }
-        }
-      }
-      const before = (base ?? elements).filter((e) => e.floor_id === floor.id);
-      if (mode === 'push') {
-        // one history entry per gesture, captured from its start (pins included,
-        // so undoing a shelf move brings its products back with it)
-        history.current.past.push({ els: before, pins: locations, label });
-        if (history.current.past.length > HISTORY_CAP) history.current.past.shift();
-        if (tryMode) session?.logAction(label);
-        history.current.future = [];
-        setHistoryLen({ past: history.current.past.length, future: 0 });
-        setUndoLabel(label);
-        // the gesture is settled — the next push starts from a fresh baseline
-        pinGestureBase.current = null;
-      }
-      const others = elements.filter((e) => e.floor_id !== floor.id);
-      setElements([...others, ...nextFloorEls]);
-      if (pinFollows.length) {
-        const movedIds = new Set(pinFollows.map((f) => f.location.id));
-        const posById = new Map(pinFollows.map((f) => [f.location.id, f]));
-        setLocations((prev) => prev.map((l) => (movedIds.has(l.id) ? { ...l, x: posById.get(l.id)!.x, y: posById.get(l.id)!.y } : l)));
-        schedulePinSaves(
-          pinFollows.map((f) => pinSaveFrom(f.location, f.x, f.y))
-        );
-      }
-      markDirty();
-    },
-    [elements, floor, locations, schedulePinSaves, pinSaveFrom, ownerOf, setLocations, markDirty, tryMode, session]
-  );
 
   // ---- products onto the map, and the planogram of the shelf being edited ----
   const shelfPreview = shelfPreviewId ? elements.find((e) => e.id === shelfPreviewId) ?? null : null;
@@ -459,73 +363,19 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
     [changeElements, floorElements]
   );
 
+  /** Going back also drops the selection: what was selected may be gone with the change. */
   const undo = useCallback(() => {
-    const h = history.current;
-    const entry = h.past.pop();
-    if (!entry || !floor) return;
-    const prev = entry.els;
-    h.future.push({ els: floorElements, pins: locations, label: entry.label });
-    if (h.future.length > HISTORY_CAP) h.future.shift();
-    setUndoLabel(h.past[h.past.length - 1]?.label ?? '');
-    const nextEls = [...elements.filter((e) => e.floor_id !== floor.id), ...prev];
-    // pins created after the gesture snapshot were never part of it — keep
-    // them (they were only dropped locally, never deleted server-side)
-    const snapIds = new Set(entry.pins.map((p) => p.id));
-    const restored = [...entry.pins, ...locations.filter((l) => !snapIds.has(l.id))];
-    setElements(nextEls);
-    setLocations(restored);
-    // ownership follows the restored pins — the live map still holds the
-    // post-gesture owners
-    deriveOwners(restored, nextEls);
-    setHistoryLen({ past: h.past.length, future: h.future.length });
-    // persist the restored positions (only pins that actually changed)
-    const curById = new Map(locations.map((l) => [l.id, l]));
-    schedulePinSaves(
-      entry.pins
-        .filter((pl) => {
-          const cur = curById.get(pl.id);
-          return !cur || Math.abs(cur.x - pl.x) > 0.001 || Math.abs(cur.y - pl.y) > 0.001;
-        })
-        .map((pl) => pinSaveFrom(pl, pl.x, pl.y, metaOwnerOf(pl) ?? undefined))
-    );
-    markDirty();
+    undoStep();
     setSelectedId(null);
-  }, [elements, floor, floorElements, locations, setLocations, schedulePinSaves, deriveOwners, metaOwnerOf, pinSaveFrom, markDirty]);
+  }, [undoStep]);
 
-  const redo = useCallback(() => {
-    const h = history.current;
-    const entry = h.future.pop();
-    if (!entry || !floor) return;
-    const next = entry.els;
-    h.past.push({ els: floorElements, pins: locations, label: entry.label });
-    if (h.past.length > HISTORY_CAP) h.past.shift();
-    setUndoLabel(entry.label);
-    const nextEls = [...elements.filter((e) => e.floor_id !== floor.id), ...next];
-    const snapIds = new Set(entry.pins.map((p) => p.id));
-    const restored = [...entry.pins, ...locations.filter((l) => !snapIds.has(l.id))];
-    setElements(nextEls);
-    setLocations(restored);
-    deriveOwners(restored, nextEls);
-    setHistoryLen({ past: h.past.length, future: h.future.length });
-    const curById = new Map(locations.map((l) => [l.id, l]));
-    schedulePinSaves(
-      entry.pins
-        .filter((pl) => {
-          const cur = curById.get(pl.id);
-          return !cur || Math.abs(cur.x - pl.x) > 0.001 || Math.abs(cur.y - pl.y) > 0.001;
-        })
-        .map((pl) => pinSaveFrom(pl, pl.x, pl.y, metaOwnerOf(pl) ?? undefined))
-    );
-    markDirty();
-  }, [elements, floor, floorElements, locations, setLocations, schedulePinSaves, deriveOwners, metaOwnerOf, pinSaveFrom, markDirty]);
-
-  // Ctrl/Cmd+Z undo, Ctrl+Shift+Z redo, Escape cancels product placement.
+  // Ctrl/Cmd+Z undo, Ctrl/Cmd+Shift+Z redo, Escape cancels product placement.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.target instanceof HTMLInputElement) || (e.target instanceof HTMLTextAreaElement) || (e.target instanceof HTMLSelectElement)) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
-        if (e.shiftKey) redo();
+        if (e.shiftKey) redoStep();
         else undo();
       } else if (e.key === 'Escape' && placeProductId) {
         setPlaceProductId(null);
@@ -534,38 +384,22 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [undo, redo, placeProductId, setPlaceProductId]);
+  }, [undo, redoStep, placeProductId, setPlaceProductId]);
 
   /** One camera-pad tap = one smooth glide (~0.45 s). onMove arrives per frame
    *  with an eased progress chunk (sums to 1 over the tap): a pan covers ~18%
    *  of the current view, a zoom step is ×0.78 in or out. */
   const cam3dMove = (dirX: number, dirY: number, zoom: number, dt: number) => {
     if (!floor) return;
-    setCam3d((c) => {
-      const base = c ?? fitCamera(floor); // adopt Map3D's default view on first move
-      const next = { ...base };
-      if (zoom) next.dist = Math.min(DIST_MAX, Math.max(DIST_MIN, next.dist * Math.exp(-0.25 * zoom * dt)));
-      if (dirX || dirY) {
-        const step = next.dist * 0.18 * dt;
-        const rx = Math.cos(next.yaw);
-        const ry = -Math.sin(next.yaw); // screen-right on the ground
-        const ux = Math.sin(next.yaw);
-        const uy = Math.cos(next.yaw); // screen-up on the ground
-        // up/down follow the content (map-drag feel): the target moves TOWARD the
-        // viewer for ▲ so the scene itself slides up
-        next.tx = next.tx + (rx * dirX - ux * dirY) * step;
-        next.ty = next.ty + (ry * dirX - uy * dirY) * step;
-      }
-      return next;
-    });
+    // a camera not set yet adopts Map3D's default view on its first move
+    setCam3d((c) => cameraStep(c ?? fitCamera(floor), dirX, dirY, zoom, dt));
   };
 
   const switchFloor = async (id: string) => {
     await saveNow();
     setActiveFloorId(id);
     setSelectedId(null);
-    history.current = { past: [], future: [] };
-    setHistoryLen({ past: 0, future: 0 });
+    clearHistory(); // the history is the floor's — the other floor has its own
     setFitSignal((n) => n + 1);
   };
 
@@ -673,6 +507,8 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
   }
 
   const selected = elements.find((e) => e.id === selectedId) ?? null;
+  /** the selected fixture when it is a rect — what the 3D transform card turns and resizes */
+  const selectedRect = selected?.shape === 'rect' ? selected : null;
   const placing = placeProductId ? products.find((p) => p.id === placeProductId) : null;
   // the pin selected on the map (this floor's pin for that product) + its shelf
   // a product's map pin is its GROUP pin (Length = the group's length) —
@@ -681,7 +517,7 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
     ? locations
         .filter((l) => l.product_id === selectedPinProductId && l.floor_id === floor.id)
         .find((l) => {
-        return !metaOf(l).groupOnly;
+        return !locationFlags(l).groupOnly;
         }) ?? null
     : null;
   const selectedPinShelf = selectedPin && ownerOf(selectedPin)
@@ -701,111 +537,101 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
       .filter((c): c is { product: Product; facings: number } => !!c.product);
   })();
 
+  /** The selected element beside itself and on top of everything: what Duplicate adds. */
+  const duplicateSelected = () => {
+    if (!selected) return;
+    const copy: MapElement = {
+      ...shiftGeom(selected),
+      id: crypto.randomUUID(),
+      z_index: Math.max(...floorElements.map((e) => e.z_index), 0) + 1,
+    };
+    changeElements([...floorElements, copy], 'push', 'duplicate');
+    skipFocus.current = true; // duplicating must not fly the camera
+    setSelectedId(copy.id);
+  };
+  /** Take the selected element off the map. */
+  const deleteSelected = () => {
+    if (!selected) return;
+    changeElements(floorElements.filter((e) => e.id !== selected.id), 'push');
+    setSelectedId(null);
+  };
+  /** Turn the selected fixture to `rot` degrees. */
+  const rotateSelected = (rot: number) => {
+    if (!selectedRect) return;
+    const g = selectedRect.geom;
+    changeElements(
+      floorElements.map((e) => (e.id === selectedRect.id ? withGeom(e, { ...g, rot: oneTurn(rot) }) : e)),
+      'push',
+      'rotate'
+    );
+  };
+  /** Give the selected fixture a footprint of `w` × `d` metres, about its centre. */
+  const resizeSelected = (w: number, d: number) => {
+    if (!selectedRect) return;
+    const g = selectedRect.geom;
+    changeElements(
+      floorElements.map((e) => (e.id === selectedRect.id ? withGeom(e, { x: g.x - (w - g.w) / 2, y: g.y - (d - g.h) / 2, w, h: d, rot: g.rot }) : e)),
+      'push',
+      'resize'
+    );
+  };
+
+  /** The straightened plan goes under the floor (B11): uploaded, then made
+   *  the floor's photo — with `size`, the floor the photo makes. Only a floor
+   *  with nothing on it takes it (the dialog decides). */
+  const tracePhoto = async (photo: File, size: { width_m: number; height_m: number } | null) => {
+    const { url } = await apix.uploadImage(photo, store.id);
+    const { floor: f } = await apix.updateFloor(floor.id, size ? { background_url: url, ...size } : { background_url: url });
+    setFloors((prev) => prev.map((x) => (x.id === f.id ? f : x)));
+    setBgOpacity(0.95);
+    photoShownAt.current = 0.95;
+    // a photo is drawn under the map in 2D alone: go there, holding the tool
+    // that draws, with the floor — which may be a new shape — in view
+    switchView3d(false);
+    if (canMap) setTool('shelf');
+    setSelectedId(null);
+    setPlanPhotoOpen(false);
+    setFitSignal((n) => n + 1);
+  };
+  /** The photo off the floor for good. What was drawn over it stays where it is. */
+  const removePhoto = async () => {
+    if (!confirm('Take the photo off this floor? What you drew over it stays.')) return;
+    const { floor: f } = await apix.updateFloor(floor.id, { background_url: '' });
+    setFloors((prev) => prev.map((x) => (x.id === f.id ? f : x)));
+  };
+  const showPhoto = (v: number) => {
+    setBgOpacity(v);
+    if (v > 0) photoShownAt.current = v;
+  };
+  const togglePhoto = () => setBgOpacity((v) => (v > 0 ? 0 : photoShownAt.current));
+
   return (
     <EditorApiContext.Provider value={apix}>
     <div className="editor">
-      <div className="editor-top">
-        <span className="store-name">
-          {store.name}
-          {tryMode && <span className="try-chip" title="No account — your map is saved on this device only">sandbox</span>}
-        </span>
-        <div className="floor-tabs">
-          {floors.map((f) => (
-            <button key={f.id} className={`floor-tab ${f.id === floor.id ? 'active' : ''}`} onClick={() => switchFloor(f.id)}>
-              {f.name}
-            </button>
-          ))}
-          <AddFloorButton storeId={store.id} onCreated={(f) => { setFloors((prev) => [...prev, f]); setActiveFloorId(f.id); }} />
-        </div>
-        <div className="spacer" style={{ flex: 1 }} />
-        <button
-          className="btn sm"
-          disabled={historyLen.past === 0}
-          onClick={undo}
-          title={undoLabel ? `Undo: ${undoLabel}` : 'Undo'}
-        >
-          ↩ Undo{undoLabel && historyLen.past > 0 ? `: ${undoLabel}` : ''}
-        </button>
-        <button className="btn sm" disabled={historyLen.future === 0} onClick={redo}>↪ Redo</button>
-        <button
-          className="btn sm map-tools-toggle"
-          aria-expanded={mapToolsOpen}
-          aria-label={mapToolsOpen ? 'Hide map tools' : 'Show map tools'}
-          title={mapToolsOpen ? 'Hide map tools' : 'Show map tools'}
-          onClick={() => setMapToolsOpen((v) => !v)}
-        >
-          <Icon name="tools" />
-        </button>
-        <div className={`map-tools ${mapToolsOpen ? 'open' : ''}`}>
-        <button
-          className="btn sm"
-          disabled={!selected}
-          title="Duplicate the selected element (offset copy)"
-          onClick={() => {
-            if (!selected) return;
-            const copy: MapElement = {
-              ...shiftGeom(selected),
-              id: crypto.randomUUID(),
-              z_index: Math.max(...floorElements.map((e) => e.z_index), 0) + 1,
-            };
-            changeElements([...floorElements, copy], 'push', 'duplicate');
-            skipFocus.current = true; // duplicating must not fly the camera
-            setSelectedId(copy.id);
-          }}
-        >
-          ⧉ Duplicate
-        </button>
-        <button className="btn sm" onClick={() => setFitSignal((n) => n + 1)} title="Re-center the map on screen">⤢ Re center</button>
-        <button
-          className="btn sm"
-          aria-pressed={preview}
-          onClick={togglePreview}
-          title="Preview — open the real shopper view on this map (search, routes, shelf planograms)"
-        >
-          {preview ? 'Edit' : '▶ Preview'}
-        </button>
-        <button className="btn sm" onClick={() => setExportOpen(true)} title="Download this map as a transfer bundle (.json)">⬇ Export</button>
+      <EditorTopBar
+        store={store}
+        tryMode={tryMode}
+        floors={floors}
+        floorId={floor.id}
+        onSwitchFloor={switchFloor}
+        onFloorCreated={(f) => { setFloors((prev) => [...prev, f]); setActiveFloorId(f.id); }}
+        count={historyCount}
+        undoLabel={undoLabel}
+        onUndo={undo}
+        onRedo={redoStep}
+        hasSelection={!!selected}
+        onDuplicate={duplicateSelected}
+        onRecenter={() => setFitSignal((n) => n + 1)}
+        preview={preview}
+        onTogglePreview={togglePreview}
+        onExport={exportMap}
+        onImport={importMap}
+        onTour={() => setTourOpen(true)}
+        onGlossary={() => setGlossaryOpen(true)}
+        saveState={saveState}
+        onRetrySave={markDirty}
+      />
 
-        <label
-          className="btn sm"
-          title={tryMode ? 'Import a transfer bundle (.json) into this sandbox' : 'Restore a transfer bundle (.json) as a new store'}
-        >
-          ⬆ Import
-          <input
-            type="file"
-            accept="application/json,.json"
-            hidden
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              e.target.value = '';
-              if (f) importMap(f);
-            }}
-          />
-        </label>
-        </div>
-        <button className="btn sm" onClick={() => setTourOpen(true)} title="Step-by-step tour of the editor"><Icon name="grad" size={13} /> Tutorial</button>
-        <button className="btn sm" onClick={() => setGlossaryOpen(true)} title="What every label means"><Icon name="book" size={13} /> Glossary</button>
-        {tryMode ? (
-          <span className="muted" style={{ fontSize: 12, alignSelf: 'center' }}>sandbox</span>
-        ) : (
-          <SaveBadge state={saveState} onRetry={markDirty} />
-        )}
-      </div>
-
-      {exportOpen && (
-        <Modal title="Export this map?" onClose={() => setExportOpen(false)}>
-          <p className="muted" style={{ marginTop: -6 }}>
-            This downloads <b>{store.name}</b> as a transfer bundle (.json). Import it on any other
-            device or instance to restore or move the map.
-          </p>
-          <div className="modal-actions">
-            <button className="btn" onClick={() => setExportOpen(false)}>Cancel</button>
-            <button className="btn primary" onClick={exportMap}>
-              ⬇ Download export
-            </button>
-          </div>
-        </Modal>
-      )}
       {ctxMenu && (
         <>
           <div
@@ -828,20 +654,30 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
       )}
       {tourOpen && <EditorTour steps={tourSteps} onClose={closeTour} />}
       {glossaryOpen && <GlossaryModal onClose={() => setGlossaryOpen(false)} />}
+      {planPhotoOpen && (
+        <PlanPhotoModal
+          floor={floor}
+          floorIsDrawn={floorElements.length > 0 || locations.some((l) => l.floor_id === floor.id)}
+          onTrace={tracePhoto}
+          onClose={() => setPlanPhotoOpen(false)}
+        />
+      )}
 
       <div className={`editor-body ${sideOpen ? "side-open" : "side-closed"}`}>
         <div className="map-wrap">
+          {/* the editor's map shows each group's one pin, never a group's
+              items on their own — they live in the group's planogram */}
           {view3d ? (
             <Map3D
               floor={floor}
               elements={floorElements}
               pins={visibleFloorPins}
               stockPins={visibleFloorPins}
-              showItems={showItems}
+              showItems={false}
               pickFilter={pickFilter}
               camera={cam3d}
               onCamera={setCam3d}
-              edit={!preview}
+              edit
               grid={0.25}
               onUnavailable={() => {
                 switchView3d(false);
@@ -872,10 +708,10 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
               elements={floorElements}
               pins={visibleFloorPins}
               showLabels={!hideLabels}
-              showItems={showItems}
+              showItems={false}
               showDepartments={!hideLabels}
               locked={locked}
-              edit={!preview}
+              edit
               grid={0.25}
               tool={tool}
               onMapContextMenu={(client) => setCtxMenu({ x: client.x, y: client.y })}
@@ -915,83 +751,43 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
           )}
           {/* editing tools as a left icon rail: add-tools, delete, pick filter.
               In 3D only selection works — placement tools are 2D and hide. */}
-          <div className="tool-rail" role="toolbar" aria-label="Map editing tools">
-            {toolsFor(store).filter((t) => (!view3d || t.id === 'select') && (canMap || t.id === 'select')).map((t) => (
-              <button
-                key={t.id}
-                className={`tool-btn ${tool === t.id ? 'active' : ''}`}
-                onClick={() => { setTool(t.id); setSelectedId(t.id === 'select' ? selectedId : null); }}
-                aria-label={t.id === 'product' ? `Add item group — click a ${tv(store, 'shelf').toLowerCase()} to add it, or switch to Single for one item` : t.label}
-                data-tip={t.id === 'product' ? 'Add item group (toggle Group/Single next to 2D/3D)' : t.label}
-              >
-                <RailIcon id={t.id} />
-              </button>
-            ))}
-            {view3d && (
-              <button
-                className={`tool-btn ${transform3d ? 'active' : ''}`}
-                aria-pressed={transform3d}
-                disabled={!selected}
-                aria-label="Transform — rotate and resize the selected fixture"
-                data-tip="Transform: rotate & resize selection"
-                onClick={() => setTransform3d((v) => !v)}
-              >
-                <span aria-hidden>⤢</span>
-              </button>
+          <EditorToolRail
+            store={store}
+            tool={tool}
+            onTool={(next) => { setTool(next); setSelectedId(next === 'select' ? selectedId : null); }}
+            view3d={view3d}
+            canMap={canMap}
+            hasSelection={!!selected}
+            transform3d={transform3d}
+            onTransform3d={() => setTransform3d((v) => !v)}
+            hideLabels={hideLabels}
+            onHideLabels={() => setHideLabels((v) => !v)}
+            locked={locked}
+            onLocked={() => setLocked((v) => !v)}
+            pickFilter={pickFilter}
+            onPickFilter={setPickFilter}
+            onDelete={deleteSelected}
+          />
+          {/* over a floor plan photo (B11): how much of it shows. The photo is
+              drawn under the 2D map alone, so in 3D there is nothing to control */}
+          {!view3d && floor.background_url && (
+            <PlanTraceBar
+              opacity={bgOpacity}
+              onOpacity={showPhoto}
+              onToggle={togglePhoto}
+              onRemove={canMap ? removePhoto : undefined}
+            />
+          )}
+          {/* an empty floor says how to begin — until the tour is done with it,
+              and while nothing is being placed or traced */}
+          {!view3d && canMap && !placing && !tourOpen && !planPhotoOpen && !floor.background_url &&
+            floorElements.length === 0 && offerAway !== floor.id && (
+              <EmptyFloorCard
+                canMap
+                onTrace={() => setPlanPhotoOpen(true)}
+                onDraw={() => { setTool('shelf'); setSelectedId(null); setOfferAway(floor.id); }}
+              />
             )}
-            <span className="rail-sep" aria-hidden />
-            <button
-              className="tool-btn danger"
-              disabled={!selected}
-              aria-label="Delete the selected element"
-              data-tip="Delete selected"
-              onClick={() => {
-                if (!selected) return;
-                changeElements(floorElements.filter((e) => e.id !== selected.id), 'push');
-                setSelectedId(null);
-              }}
-            >
-              <Icon name="trash" />
-            </button>
-            <button
-              className={`tool-btn ${hideLabels ? 'active' : ''}`}
-              aria-pressed={hideLabels}
-              aria-label={hideLabels ? 'Show labels' : 'Hide labels'}
-              data-tip={hideLabels ? 'Show labels' : 'Hide labels'}
-              onClick={() => setHideLabels((v) => !v)}
-            >
-              <Icon name="label" />
-            </button>
-            <button
-              className={`tool-btn ${locked ? 'active' : ''}`}
-              aria-pressed={locked}
-              aria-label={locked ? 'Unlock' : 'Lock'}
-              data-tip={locked ? 'Unlock' : 'Lock — pan only'}
-              onClick={() => setLocked((v) => !v)}
-            >
-              <Icon name={locked ? 'lock' : 'unlock'} />
-            </button>
-            {tool === 'select' && (
-              <>
-                <button
-                  className={`tool-btn ${pickFilter === 'all' ? 'active' : ''}`}
-                  onClick={() => setPickFilter('all')}
-                  aria-label="Select structures"
-                  data-tip="Select: Structures"
-                >
-                  <span aria-hidden>▦</span>
-                </button>
-                <button
-                  className={`tool-btn ${pickFilter === 'products' ? 'active' : ''}`}
-                  onClick={() => setPickFilter('products')}
-                  aria-label="Select items"
-                  data-tip="Select: Items"
-                >
-                  <span aria-hidden>◉</span>
-                </button>
-              </>
-            )}
-          </div>
           {/* the 2D hint hides in 3D — the centered 3D hint takes over, so the
               two never overlap */}
           {!placing && !view3d && <div className="tool-hint">{TOOL_HINTS[tool]}</div>}
@@ -1019,40 +815,7 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
           >
             ⌨ Controls
           </button>
-          {showControls && (
-            <div className="controls-card card" role="dialog" aria-label="Editor controls">
-              <div className="row-between" style={{ marginBottom: 6 }}>
-                <b>{view3d ? '3D controls' : '2D controls'}</b>
-                <button className="route-badge-x" onClick={() => setShowControls(false)} aria-label="Close controls">✕</button>
-              </div>
-              {(view3d
-                ? [
-                    ['Click fixture', 'select it (outline + panel)'],
-                    ['Drag fixture', 'move on the floor (snapped)'],
-                    ['Drag empty space', 'orbit'],
-                    ['Middle mouse drag', 'pan the camera'],
-                    ['Wheel / pinch', 'zoom'],
-                    ['R · Del · arrows', 'rotate · delete · nudge'],
-                    ['Esc', 'deselect'],
-                  ]
-                : [
-                    ['Tool + drag', 'draw shelves, walls, zones…'],
-                    ['Click element', 'select; drag to move; handles resize'],
-                    ['Round handle / R / panel', 'rotate (Shift = 15° snap)'],
-                    ['Click a product pin', 'select the product'],
-                    ['Del · arrows', 'delete · nudge (Shift = 1 m)'],
-                    ['Cmd/Ctrl+Z', 'undo · Shift+Z redo'],
-                    ['Drag empty space', 'pan · wheel zooms'],
-                    ['Shift-click', 'multi-select'],
-                  ]
-              ).map(([k, d]) => (
-                <div className="controls-row" key={k}>
-                  <code>{k}</code>
-                  <span>{d}</span>
-                </div>
-              ))}
-            </div>
-          )}
+          {showControls && <EditorControlsCard view3d={view3d} onClose={() => setShowControls(false)} />}
           <div className="view-toggle" style={{ position: 'absolute', top: 10, left: 12, zIndex: 5, boxShadow: 'var(--shadow)' }}>
             <button className={!view3d ? 'active' : ''} aria-pressed={!view3d} onClick={() => switchView3d(false)} title="2D editor">
               2D
@@ -1105,52 +868,9 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
           )}
           {/* 3D transform card: rotate & resize the selected fixture (the
               ⤢ rail toggle below Select turns the card on) */}
-          {view3d && transform3d && selected?.shape === 'rect' && (() => {
-            const g = selected.geom;
-            const deg = Math.round(((g.rot % 360) + 360) % 360);
-            const setRot = (rot: number) =>
-              changeElements(
-                floorElements.map((e) => (e.id === selected.id ? withGeom(e, { ...g, rot: ((Math.round(rot) % 360) + 360) % 360 }) : e)),
-                'push',
-                'rotate'
-              );
-            const setSize = (w: number, d: number) =>
-              changeElements(
-                floorElements.map((e) => (e.id === selected.id ? withGeom(e, { x: g.x - (w - g.w) / 2, y: g.y - (d - g.h) / 2, w, h: d, rot: g.rot }) : e)),
-                'push',
-                'resize'
-              );
-            return (
-              <div
-                className="transform-card"
-                style={{
-                  position: 'absolute', left: 12, bottom: 12, zIndex: 6, minWidth: 230,
-                  background: 'var(--card, #fff)', border: '1px solid var(--line)', borderRadius: 12,
-                  padding: 12, boxShadow: 'var(--shadow)', display: 'grid', gap: 8,
-                }}
-              >
-                <b style={{ fontSize: 12.5 }}>Transform · {selected.label || selected.type}</b>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
-                  Rotate
-                  <input type="range" min={0} max={359} step={5} value={deg} style={{ flex: 1 }} onChange={(e) => setRot(Number(e.target.value))} />
-                  <b style={{ minWidth: 36, textAlign: 'right' }}>{deg}°</b>
-                  <button className="btn sm" title="Rotate 90° counter-clockwise" onClick={() => setRot(g.rot - 90)}>↺</button>
-                  <button className="btn sm" title="Rotate 90° clockwise" onClick={() => setRot(g.rot + 90)}>↻</button>
-                </label>
-                <div className="field-row">
-                  <Field label="Width (m)">
-                    <input className="input" type="number" step={0.25} min={0.2} value={Math.round(g.w * 100) / 100}
-                      onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v) && v > 0.1) setSize(v, g.h); }} />
-                  </Field>
-                  <Field label="Depth (m)">
-                    <input className="input" type="number" step={0.25} min={0.2} value={Math.round(g.h * 100) / 100}
-                      onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v) && v > 0.1) setSize(g.w, v); }} />
-                  </Field>
-                </div>
-                <span className="muted" style={{ fontSize: 11.5 }}>Dragging still moves the fixture — rotate &amp; resize here.</span>
-              </div>
-            );
-          })()}
+          {view3d && transform3d && selectedRect && (
+            <Transform3DCard element={selectedRect} onRotate={rotateSelected} onResize={resizeSelected} />
+          )}
           {view3d && tool !== 'select' && (
             <div className="map-hint warn-note" style={{ left: '50%', transform: 'translateX(-50%)', bottom: 48, pointerEvents: 'auto' }}>
               Drawing is 2D-only — switch to 2D to draw.
@@ -1354,17 +1074,8 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
                       : undefined
                   }
                   onChange={(next) => changeElements(next, 'push')}
-                  onDelete={() => { changeElements(floorElements.filter((e) => e.id !== selected.id), 'push'); setSelectedId(null); }}
-                  onDuplicate={() => {
-                    const copy: MapElement = {
-                      ...shiftGeom(selected),
-                      id: crypto.randomUUID(),
-                      z_index: Math.max(...floorElements.map((e) => e.z_index), 0) + 1,
-                    };
-                    changeElements([...floorElements, copy], 'push');
-                    skipFocus.current = true; // duplicating must not fly the camera
-                    setSelectedId(copy.id);
-                  }}
+                  onDelete={deleteSelected}
+                  onDuplicate={duplicateSelected}
                 />
               ) : selectedPin ? (
                 <PinPanel
@@ -1408,7 +1119,9 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
                 <FloorPanel
                   floor={floor}
                   bgOpacity={bgOpacity}
-                  onBgOpacity={setBgOpacity}
+                  onBgOpacity={showPhoto}
+                  onChoosePhoto={() => setPlanPhotoOpen(true)}
+                  onRemovePhoto={removePhoto}
                   onUpdated={(f) => setFloors((prev) => prev.map((x) => (x.id === f.id ? f : x)))}
                   floorCount={floors.length}
                   onDeleted={() => {
@@ -1417,8 +1130,7 @@ export default function EditorPage({ tryMode = false, session }: { tryMode?: boo
                     setSelectedId(null);
                     if (activeFloorId === floor.id) setActiveFloorId(rest[0]?.id ?? '');
                     // the floor's history entries are gone with it — start clean
-                    history.current = { past: [], future: [] };
-                    setHistoryLen({ past: 0, future: 0 });
+                    clearHistory();
                     setFitSignal((n) => n + 1);
                   }}
                 />

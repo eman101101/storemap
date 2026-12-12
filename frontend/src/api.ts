@@ -301,10 +301,13 @@ export const api = {
   /** A store's public map, asked for under this build's stamp so that no
    *  cache which outlives a deploy (the offline service worker's) can answer
    *  with an earlier build's map. Offline with nothing saved under the stamp,
-   *  the plain address is tried: a saved map beats no map at all. */
+   *  the plain address is tried: a saved map beats no map at all. The browser's
+   *  own cache is passed over (cache: 'no-cache') on a page the service worker
+   *  does not answer for yet: the site lets a browser keep a map for hours, and
+   *  the map a shopper sees should be the one the store has now. */
   publicStore: (slug: string): Promise<PublicStorePayload> =>
-    request<PublicStorePayload>(`/api/public/stores/${slug}?b=${__BUILD_ID__}`).catch((e: unknown) =>
-      e instanceof TypeError ? request<PublicStorePayload>(`/api/public/stores/${slug}`) : Promise.reject(e)
+    request<PublicStorePayload>(`/api/public/stores/${slug}?b=${__BUILD_ID__}`, { cache: 'no-cache' }).catch((e: unknown) =>
+      e instanceof TypeError ? request<PublicStorePayload>(`/api/public/stores/${slug}`, { cache: 'no-cache' }) : Promise.reject(e)
     ),
   /** the store's search over its whole catalogue (a store with a loaded catalogue cannot be searched in the browser) */
   searchPublic: async (slug: string, q: string): Promise<SearchResult[]> =>

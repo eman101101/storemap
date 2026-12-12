@@ -12,7 +12,7 @@
  */
 import type { MapElement, RectGeom } from '../types';
 import { groupDisplayName, metaOf, type RectElement, isShelfRect } from '../types';
-import type { MapPin } from '../components/MapCanvas';
+import type { MapPin } from '../types';
 import { shelfDepartments } from './departments';
 import { bboxOf, distToPolyline, elementContains, polyPoints, rectCorners, type WorldPt } from './geometry';
 import { aisleIcon } from './aisleInfo';

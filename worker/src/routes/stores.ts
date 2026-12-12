@@ -3,7 +3,7 @@ import { Hono, type Context } from 'hono';
 import type { AuthedEnv, Env } from '../config';
 import { all, first, run, stmt, type D1Row } from '../db';
 import { newId } from '../util';
-import { json, badRequest, jsonBody, slugify } from '../http';
+import { json, badRequest, jsonBody, slugify, fail } from '../http';
 import { readFields, invalidField, str, STORE_FIELDS, STORE_KINDS, FLOOR_FIELDS } from '../validate';
 import { ownedStore, touchStore } from '../ownership';
 import { maybeGeocode } from '../geocode';
@@ -97,7 +97,7 @@ app.post('/import', async (c) => {
   } catch (err) {
     if (err instanceof TransferError) {
       // 402: the bundle needs more photo storage than the account has left
-      return err.status === 402 ? json(c, 402, { error: err.message, upgrade: true }) : badRequest(c, err.message);
+      return err.status === 402 ? fail(c, 402, err.message, { upgrade: true }) : badRequest(c, err.message);
     }
     throw err;
   }

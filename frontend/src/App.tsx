@@ -191,10 +191,15 @@ function LoginEntry() {
   const { openLogin } = useLoginModal();
   const [params] = useSearchParams();
   const navigate = useNavigate();
+  // Once, on arrival: this route only opens the modal and steps aside. A
+  // second render before the redirect lands must not open it twice.
+  const arrived = useRef(false);
   useEffect(() => {
+    if (arrived.current) return;
+    arrived.current = true;
     openLogin(params.get('next') ?? undefined, params.get('error') ?? undefined);
     navigate('/', { replace: true });
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [openLogin, params, navigate]);
   return null;
 }
 
