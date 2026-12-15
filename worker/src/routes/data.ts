@@ -8,8 +8,11 @@ import { ownedStore } from '../ownership';
 import { requireAuth } from '../session';
 import { sentText } from '../validate';
 import { rowsFromCsv, csvCell, csvRowProblem, MAX_CSV_ERRORS } from '../csv';
-import { upsertProduct, storeForApiKey, keyFromHeaders, adjustStock, setStock, importCsvRows } from '../stock';
+import { upsertProduct, storeForApiKey, keyFromHeaders, adjustStock, setStock, setMinimum, importCsvRows } from '../stock';
 import { toB64Url, fromB64Url, utf8, fromUtf8 } from '../util';
+import { makeConfig } from '../config';
+import { isMember, limitMet, roomFor } from '../membership';
+import { announceStock } from '../connectors';
 
 /* ---------------- keyset paging ---------------- */
 
@@ -55,6 +58,9 @@ const nextPage = <T>(read: T[], limit: number, keyOf: (last: T) => [string, stri
 
 /* ---------------- CSV interchange (owner) ---------------- */
 
+/** What a row held back by the free plan's product limit is told. */
+const CAPPED_ROW = 'Not added: the free plan holds 500 products. Join to add the rest.';
+
 const csv = new Hono<AuthedEnv>();
 csv.use('*', requireAuth);
 
@@ -69,7 +75,19 @@ csv.post('/:storeId/integrations/csv', async (c) => {
     return badRequest(c, (err as Error).message); // e.g. the 5000-row import cap
   }
   if (!rows.length) return badRequest(c, 'No rows found in CSV (need a header row with name/sku columns)');
-  const written = await importCsvRows(env, String(store.id), rows, { source: 'sync:csv' });
+  // an import is usually a store's whole list brought up to date: rows that
+  // update what the store has always go in, and only the rows that would make
+  // a NEW product are held back once the account's plan has no room for more
+  const capped: number[] = [];
+  const written = await importCsvRows(env, String(store.id), rows, {
+    source: 'sync:csv',
+    createCap: await roomFor(env, c.get('config'), String(store.owner_id), 'products'),
+    capped,
+    // who an item is bought from is stock control: the membership's
+    canSetSupplier: await isMember(env, c.get('config'), String(store.owner_id)),
+  });
+  // counts have changed: the shop's webhook is told now, behind the response
+  announceStock(c, String(store.id));
 
   // The rows the owner has to look at — those not saved, and those saved with a
   // value left out — numbered the way a spreadsheet numbers them: the header is
@@ -78,7 +96,7 @@ csv.post('/:storeId/integrations/csv', async (c) => {
   const errors: { row: number; name: string; sku: string; error: string; imported: boolean }[] = [];
   let errorsMore = 0;
   rows.forEach((row, i) => {
-    const error = csvRowProblem(row, written[i]);
+    const error = csvRowProblem(row, written[i], capped.includes(i) ? CAPPED_ROW : undefined);
     if (!error) return;
     if (errors.length >= MAX_CSV_ERRORS) errorsMore += 1;
     else errors.push({ row: i + 2, name: String(row.name || ''), sku: String(row.sku || ''), error, imported: written[i] });
@@ -87,7 +105,7 @@ csv.post('/:storeId/integrations/csv', async (c) => {
 });
 
 /** The export's columns, in its order — the keys of the one SELECT it was built from. */
-const EXPORT_COLUMNS = ['name', 'brand', 'sku', 'barcode', 'price', 'category', 'quantity'];
+const EXPORT_COLUMNS = ['name', 'brand', 'sku', 'barcode', 'price', 'category', 'quantity', 'minimum', 'supplier', 'cost'];
 
 /** Rows per page of the export: about a megabyte of D1 answer, and about 25 of
  *  them for a 120,000-product catalogue — inside the Free plan's 50 queries an
@@ -113,10 +131,12 @@ csv.get('/:storeId/catalog.csv', async (c) => {
         page = await all(
           env,
           `SELECT p.id, p.name, p.brand, p.sku, p.barcode, p.price, c.name AS category,
-                  COALESCE(sl.quantity, '') AS quantity
+                  COALESCE(sl.quantity, '') AS quantity, COALESCE(sl.reorder_point, '') AS minimum,
+                  COALESCE(s.name, '') AS supplier, COALESCE(p.cost_price, '') AS cost
            FROM products p
            LEFT JOIN categories c ON c.id = p.category_id
            LEFT JOIN stock_levels sl ON sl.product_id = p.id
+           LEFT JOIN suppliers s ON s.id = p.supplier_id
            WHERE p.store_id = ? ${after ? AFTER : ''}
            ${CATALOG_ORDER} LIMIT ?`,
           storeId, ...afterParams(after), EXPORT_PAGE,
@@ -210,9 +230,15 @@ v1.get('/stock', async (c) => {
 v1.post('/products', async (c) => {
   const b: unknown = await c.req.json().catch(() => null);
   if (!b || typeof b !== 'object') return badRequest(c, 'JSON body required');
+  // the key names a store; the plan that limits it is its owner's
+  const room = await roomFor(c.env, makeConfig(c.env, ''), String(c.get('store').owner_id), 'products');
   try {
-    const result = await upsertProduct(c.env, String(c.get('store').id), b as Record<string, unknown>, { source: 'api' });
-    if (!result) return badRequest(c, 'Provide at least one of name, sku or barcode');
+    const storeId = String(c.get('store').id);
+    const ownerId = String(c.get('store').owner_id);
+    const result = await upsertProduct(c.env, storeId, b as Record<string, unknown>, { source: 'api', canCreate: room !== 0, canSetSupplier: await isMember(c.env, makeConfig(c.env, ''), ownerId) });
+    announceStock(c, storeId); // a row that set a count: the shop's webhook is told, behind the response
+    const keyed = (b as Record<string, unknown>).name || (b as Record<string, unknown>).sku || (b as Record<string, unknown>).barcode;
+    if (!result) return keyed && room === 0 ? limitMet(c, 'products') : badRequest(c, 'Provide at least one of name, sku or barcode');
     return json(c, result.created ? 201 : 200, result);
   } catch (err) {
     return badRequest(c, (err as Error).message);
@@ -248,6 +274,7 @@ v1.post('/stock/adjust', async (c) => {
       reason: sentText(body.reason),
       source: String(body.source || 'api').slice(0, 40),
     });
+    announceStock(c, String(c.get('store').id)); // the shop's webhook, told behind the response
     return json(c, 200, { level });
   } catch (err) {
     return badRequest(c, (err as Error).message);
@@ -264,10 +291,24 @@ v1.post('/stock/set', async (c) => {
       reason: sentText(body.reason),
       source: String(body.source || 'api').slice(0, 40),
     });
+    announceStock(c, String(c.get('store').id)); // the shop's webhook, told behind the response
     return json(c, 200, { level });
   } catch (err) {
     return badRequest(c, (err as Error).message);
   }
+});
+
+/** Set a product's low-stock line: `{ product_id | sku | barcode, minimum }` — null for none. */
+v1.post('/stock/minimum', async (c) => {
+  const env = c.env;
+  const { productId, body } = await resolveProduct(c, env);
+  const minimum = body.minimum;
+  if (minimum !== null && (typeof minimum !== 'number' || !Number.isFinite(minimum) || minimum < 0)) {
+    return badRequest(c, 'minimum must be a non-negative number, or null for no low-stock line');
+  }
+  await setMinimum(env, productId, minimum as number | null);
+  const level = await first(env, 'SELECT product_id, quantity, reorder_point, updated_at FROM stock_levels WHERE product_id = ?', productId);
+  return json(c, 200, { level });
 });
 
 v1.get('/map', async (c) => {

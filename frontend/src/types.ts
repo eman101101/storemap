@@ -10,21 +10,45 @@ export interface User {
   avatar_url: string;
   provider: string;
   /** Photo storage: bytes used against the account's quota — 200 MB free
-   *  (about 1,000 photos), 10 GB while the Photo plan is active. */
+   *  (about 1,000 photos), 10 GB while the account is a member. */
   photo_bytes_used?: number;
   photo_bytes_quota?: number;
-  /** Present on every signed-in account: whether it is on the Photo plan. */
-  photo_plan?: PhotoPlan;
+  /** Present on every signed-in account: the plan it is on, and how much of
+   *  the free plan's limits it has used. */
+  membership?: Membership;
 }
 
-export interface PhotoPlan {
+/** The plan an account is on. Everyone has the free plan for good; the
+ *  membership (a free trial first, then paid) lifts its limits. */
+export interface Membership {
+  /** free · trial: the free days before paying · member: paid, or given by hand */
+  state: 'free' | 'trial' | 'member';
+  /** a trial or a member: everything is unlocked */
   active: boolean;
-  /** ISO date the current month is paid through ('' when not on the plan). */
+  /** the trial's last day ('' when none is running) */
+  trial_ends_at: string;
+  /** ISO date the current period is paid through ('' when not a member). */
   renews_at: string;
-  /** Set once the plan has been cancelled: it ends on this date instead. */
+  /** Set once the member has cancelled: it ends on this date instead. */
   cancel_at: string;
-  gb: number;
+  /** how the member pays */
+  interval: 'year' | 'month' | '';
   price_cents: number;
+  gb: number;
+  /** this account has had its trial: the next checkout takes payment at once */
+  trial_used: boolean;
+  /** a membership given by hand runs through this date ('' when none) */
+  gifted_until: string;
+  /** Stripe's own word for the subscription's state, as last read from it.
+   *  `past_due`: a payment Stripe is still retrying — the member's to put
+   *  right; `unpaid`, `incomplete`, `paused`: a payment that did not complete.
+   *  '' with no subscription behind the account. */
+  status: string;
+  /** memberships are on sale on this instance, so the free plan's limits are in force */
+  limited: boolean;
+  /** how much of each limit the account has used; `max` is null where there is none */
+  stores: { used: number; max: number | null };
+  products: { used: number; max: number | null };
 }
 
 export interface AuthInfo {
@@ -34,8 +58,15 @@ export interface AuthInfo {
   providers: {
     hanko: boolean;
     hankoApiUrl?: string;
-    /** The Photo plan, when this instance sells it (Stripe configured). */
-    photoPlan?: { available: boolean; priceCents: number; gb: number };
+    /** The membership, on the terms this instance sells it. `limited` is false
+     *  where nothing is for sale (Stripe not configured): there, no account is limited. */
+    membership?: {
+      available: boolean;
+      trialDays: number;
+      gb: number;
+      prices: { year: { priceCents: number }; month: { priceCents: number | null } };
+      free: { stores: number; products: number; limited: boolean };
+    };
   };
 }
 
@@ -62,6 +93,29 @@ export interface Store {
   kind?: string;
   created_at: string;
   updated_at: string;
+}
+
+/** What an owner chooses for a store's Google feeds (POST …/integrations/google). */
+export interface GoogleFeedsSettings {
+  /** The shop's store code in its Google Business Profile, as Google has it (case matters). */
+  store_code: string;
+  currency: string;
+  /** '' = in store only; 'buy' and 'reserve' say an item can be picked up. */
+  pickup_method: '' | 'buy' | 'reserve';
+  pickup_sla: string;
+  /** Leave out what Google would turn away anyway: an item with no price or no photo. */
+  complete_only: boolean;
+}
+
+/** A store's Google feeds (GET …/integrations/google): off, or on with the two addresses Google fetches. */
+export interface GoogleFeedsStatus {
+  connected: boolean;
+  settings: GoogleFeedsSettings | null;
+  urls: { products: string; inventory: string } | null;
+  /** What the feeds can say of the items: how many have a price, a photo, a photo in a format Google lists, a count. */
+  counts: { products: number; priced: number; photographed: number; listed_photo: number; counted: number; ready: number };
+  /** When Google last came for each — ISO, where it has. */
+  last_fetch: { products?: string; inventory?: string };
 }
 
 /** Search analytics for one store over a period (GET …/analytics/search). */
@@ -110,6 +164,8 @@ export interface StoreSummary extends Store {
   floor_count?: number;
   product_count?: number;
   views?: number;
+  /** products at or under their low-stock line — the badge on the store's stock button */
+  low_stock?: number;
 }
 
 export interface Floor {
@@ -241,6 +297,11 @@ export interface Product {
   image_crop_url: string;
   category_name?: string;
   category_color?: string;
+  /** stock control: who it is bought from, for how much, and how many to a pack */
+  supplier_id?: string;
+  supplier_code?: string;
+  cost_price?: number | null;
+  pack_size?: number | null;
 }
 
 export interface ProductLocation {
@@ -466,6 +527,31 @@ export interface StockRow {
   quantity: number | null;
   reorder_point: number | null;
   updated_at: string | null;
+  /** who it is bought from, for how much and packed how — stock control */
+  supplier_id?: string;
+  supplier_name?: string | null;
+  supplier_code?: string;
+  cost_price?: number | null;
+  pack_size?: number | null;
+  /** units still to come on orders not yet received */
+  on_order?: number;
+}
+
+/** A product at or under its low-stock line (GET …/stock/low). */
+export interface StockLowItem {
+  product_id: string;
+  name: string;
+  sku: string;
+  barcode: string | null;
+  category_name: string | null;
+  quantity: number;
+  /** the line itself: the least it may have on hand */
+  minimum: number;
+  /** how many more would see it right */
+  shortfall: number;
+  /** units still to come on orders not yet received, and who it is bought from */
+  on_order?: number;
+  supplier_name?: string;
 }
 
 export interface StockMovement {
@@ -477,6 +563,89 @@ export interface StockMovement {
   reason: string;
   source: string;
   created_at: string;
+}
+
+/** Who the shop buys from (GET …/suppliers). */
+export interface Supplier {
+  id: string;
+  name: string;
+  contact: string;
+  notes: string;
+  created_at: string;
+  /** how many of the store's items are bought from this supplier */
+  items: number;
+}
+
+export type OrderStatus = 'draft' | 'ordered' | 'received' | 'cancelled';
+
+/** One item of an order: so many units ordered, so many in. */
+export interface OrderLine {
+  id: string;
+  order_id: string;
+  product_id: string;
+  name: string;
+  sku: string;
+  barcode: string;
+  quantity: number;
+  /** what one cost as it was ordered — null where the item had no cost */
+  cost_price: number | null;
+  received_quantity: number;
+}
+
+/** An order raised to a supplier (GET …/orders). */
+export interface PurchaseOrder {
+  id: string;
+  store_id: string;
+  supplier_id: string;
+  supplier_name: string;
+  /** the shop's own number for it, from 1 */
+  number: number;
+  status: OrderStatus;
+  note: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  ordered_at: string | null;
+  received_at: string | null;
+  lines: OrderLine[];
+  units: number;
+  received_units: number;
+  /** what it comes to at its costs; null where a line had none */
+  cost_total: number | null;
+}
+
+/** An item whose counted number differed from the book (POST …/stock/count). */
+export interface StockCountLine {
+  product_id: string;
+  name: string;
+  sku: string;
+  /** what the book said */
+  had: number | null;
+  counted: number;
+  delta: number;
+}
+
+/** The file another system keeps that says what the shop holds (GET …/integrations/stock-source). */
+export interface StockSourceStatus {
+  connected: boolean;
+  url?: string;
+  has_token?: boolean;
+  last_sync_at?: string | null;
+  last_error?: string;
+  last_summary?: { rows: number; matched: number; changed: number } | null;
+}
+
+/** The address told of every change to the shop's counts (GET …/integrations/webhook). */
+export interface StockWebhookStatus {
+  connected: boolean;
+  url?: string;
+  has_secret?: boolean;
+  last_sync_at?: string | null;
+  last_error?: string;
+  last_summary?: { delivered: number; at: string } | null;
+  /** deliveries waiting, and those given up on */
+  pending: number;
+  failed: number;
 }
 
 export interface ApiKeyRow {

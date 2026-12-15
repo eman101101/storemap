@@ -289,9 +289,11 @@ describe('the CSV import route', () => {
     // one read of the SKUs the file names, then the writes: four statements a row, about 560 to a batch
     const reads = made.filter((s) => !s.startsWith('batch of'));
     expect(reads.filter((s) => s.startsWith('SELECT id, sku, barcode, name, price'))).toHaveLength(1);
-    expect(reads).toHaveLength(5); // …plus the four lookups every signed-in request makes: the session, the store, the caller's role (twice)
+    // …plus the four lookups every signed-in request makes: the session, the store, the caller's role (twice); and the
+    // one that asks, behind the response, whether the store has a webhook to tell of what changed
+    expect(reads).toHaveLength(6);
     expect(made.filter((s) => s.startsWith('batch of'))).toHaveLength(36);
-    expect(made.length).toBe(41);
+    expect(made.length).toBe(42);
     // …the whole invocation stays inside the Free plan's 50 queries an invocation
 
     expect(await rows(api.env, 'SELECT COUNT(*) AS n FROM products WHERE store_id = ?', store.id)).toEqual([{ n: 4999 }]);
@@ -308,7 +310,7 @@ describe('the CSV import route', () => {
     // one read of the barcodes and names — a single pass over the store's products, not one a row…
     const reads = api.sql.slice(before).filter((s) => !s.startsWith('batch of'));
     expect(reads.filter((s) => s.includes("sku = '' AND name IN (SELECT value FROM json_each(?))"))).toHaveLength(1);
-    expect(reads).toHaveLength(5); // …plus the session, store and role lookups
+    expect(reads).toHaveLength(6); // …plus the session, store and role lookups, and the store's webhook asked for behind the response
     // …and the whole invocation stays inside the Free plan's 50 queries
     expect(api.sql.length - before).toBeLessThan(50);
     expect(await rows(api.env, 'SELECT COUNT(*) AS n FROM products WHERE store_id = ?', store.id)).toEqual([{ n: 4999 }]);

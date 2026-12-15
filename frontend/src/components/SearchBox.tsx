@@ -70,6 +70,7 @@ export default function SearchBox({
    *  its map offers more items there) — apart from the rows: the keys never
    *  step to it */
   footer,
+  onScan,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -85,6 +86,7 @@ export default function SearchBox({
   label?: string;
   focusedId?: string | null;
   footer?: ReactNode;
+  onScan?: () => void;
 }) {
   const [activeIdx, setActiveIdx] = useState(-1);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -125,7 +127,7 @@ export default function SearchBox({
   };
 
   return (
-    <div className="search-float" ref={rootRef}>
+    <div className={`search-float${onScan ? ' has-scan' : ''}`} ref={rootRef}>
       <span className="icon">🔎</span>
       <input
         className="input"
@@ -155,6 +157,20 @@ export default function SearchBox({
         aria-controls="search-results"
         aria-autocomplete="list"
       />
+      {onScan && (
+        <button
+          type="button"
+          className="search-scan"
+          onClick={() => { setOpen(false); onScan(); }}
+          aria-label="Scan a barcode"
+          title="Scan the barcode on the pack with your camera"
+        >
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden>
+            <path d="M4 5v14M8 5v14M12 5v9M16 5v14M20 5v9" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+          </svg>
+          <span className="search-scan-word">Scan</span>
+        </button>
+      )}
       {value && (
         <button className="search-clear" onClick={() => { onChange(''); setOpen(false); }} aria-label="Clear search">
           ✕

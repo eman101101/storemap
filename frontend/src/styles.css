@@ -199,7 +199,7 @@ label.field > span { display: block; font-size: 13px; font-weight: 600; color: v
 .store-card-body { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 8px; }
 .store-card h3 { margin: 0; font-size: 17px; }
 .store-card .addr { color: var(--ink-soft); font-size: 13.5px; }
-.store-actions { display: flex; gap: 6px; margin-top: 4px; align-items: center; }
+.store-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; align-items: center; }
 .empty-art { font-size: 44px; line-height: 1; margin-bottom: 10px; }
 .badges { display: flex; gap: 6px; flex-wrap: wrap; }
 .badge {
@@ -920,6 +920,9 @@ html[data-mode='dark'] .el-label { fill: var(--ink); }
 .footer { text-align: center; color: var(--ink-soft); font-size: 13px; padding: 26px 0 34px; }
 
 /* ---- Stock & integrations ---- */
+/* the two addresses of the store's Google feeds (GooglePanel.tsx) */
+.google-feed-row { margin: 0 0 10px; font-size: 12.5px; }
+.google-feed-row .input { margin: 4px 0; font-size: 11.5px; }
 .stock-table {
   width: 100%;
   border-collapse: collapse;
@@ -1784,11 +1787,17 @@ kbd {
     display: flex; flex-direction: column; align-items: flex-start; gap: 8px; z-index: 7;
     pointer-events: none;
   }
-  .viewer-stack > :not(.product-sheet):not(.sr-only) { position: static; transform: none; }
+  /* (a dialog is no panel of the stack: it keeps its own fixed place over the
+     whole view, so it is left out here) */
+  .viewer-stack > :not(.product-sheet):not(.sr-only):not(.modal-backdrop) { position: static; transform: none; }
   /* (the stack itself ignores taps, so its padding never steals them from the
      map — each panel inside opts back in, the product sheet included) */
   .viewer-stack .route-badge, .viewer-stack .floor-float,
-  .viewer-stack .trip-panel, .viewer-stack .product-sheet { pointer-events: auto; }
+  .viewer-stack .trip-panel, .viewer-stack .product-sheet,
+  .viewer-stack .modal-backdrop { pointer-events: auto; }
+  /* while a dialog is open, the stack stands above the top bar (z 10) — on a
+     desktop the stack lays nothing down, and the dialog is already above it */
+  .viewer-stack:has(.modal-backdrop) { z-index: 20; }
   .offline-banner { order: 1; align-self: center; }
   .floor-float { order: 2; max-width: 100%; overflow-x: auto; }
   .route-badge { order: 3; }
@@ -1827,3 +1836,225 @@ html[data-mode='dark'] .el-label.isle { stroke: rgba(8, 10, 9, 0.85); stroke-wid
 .activity-list li { display: flex; gap: 10px; align-items: baseline; }
 .activity-list li > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .activity-list .muted { flex-shrink: 0; font-size: 12px; }
+
+/* ---------- Plans (the free plan and the membership: PricingModal) ---------- */
+.plan-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.plan-card { margin: 0; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+.plan-card.member { border-color: var(--green); }
+.plan-price { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; }
+.plan-price small { font-size: 13px; font-weight: 500; color: var(--ink-soft); letter-spacing: 0; }
+.plan-list { margin: 0; padding-left: 18px; font-size: 13px; display: grid; gap: 4px; }
+.plan-usage { font-size: 12.5px; color: var(--ink-soft); }
+.plan-meter { height: 6px; background: var(--line); border-radius: 999px; overflow: hidden; }
+.plan-meter > span { display: block; height: 100%; background: var(--green); border-radius: 999px; transition: width 0.3s ease; }
+
+/* The plan banner — one line at the top of the owner's pages (PlanBanner):
+   how the trial is going, or how full the free plan is. */
+.plan-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 14px; padding: 10px 14px; border-radius: 12px;
+  background: var(--card, #fff); border: 1px solid var(--line); font-size: 13px; }
+.plan-banner > .muted { margin: 0; font-size: 13px; }
+.plan-banner .btn { margin-left: auto; }
+
+/* ---------- Why map a Store? (WhyMap.tsx): four paragraphs, a picture each ---------- */
+.why { max-width: 1020px; margin: 0 auto; padding-bottom: 30px; }
+.why-head { text-align: center; padding: 44px 6px 14px; }
+.why-head h1 { margin: 0 0 12px; font-size: clamp(34px, 6.4vw, 62px); line-height: 1.02; letter-spacing: -0.03em; }
+.why-head > p { max-width: 540px; margin: 0 auto 22px; color: var(--ink-soft); font-size: 16px; }
+.why-step {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px 36px; align-items: center;
+  padding: 34px 6px; border-top: 1px solid var(--line);
+}
+.why-step:nth-of-type(even) .why-copy { order: 2; } /* the picture changes sides, paragraph by paragraph */
+.why-step h2 { margin: 0 0 10px; font-size: clamp(22px, 3.2vw, 30px); line-height: 1.12; letter-spacing: -0.02em; }
+.why-step p { margin: 0; font-size: 15.5px; line-height: 1.62; }
+.why-figure { margin: 0; min-width: 0; }
+.why-figure svg { display: block; width: 100%; height: auto; border-radius: 16px; box-shadow: var(--shadow); }
+.why-figure figcaption { margin-top: 8px; font-size: 12.5px; color: var(--ink-soft); text-align: center; }
+.why-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; min-width: 0; }
+.why-strip figure { margin: 0; min-width: 0; }
+.why-strip figcaption { margin-top: 6px; font-size: 11.5px; line-height: 1.4; color: var(--ink-soft); text-align: center; }
+.why-plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+.why-plan { margin: 0; padding: 14px; font-size: 13px; display: flex; flex-direction: column; }
+.why-plan b { display: block; margin-bottom: 6px; font-size: 16px; letter-spacing: -0.01em; }
+.why-plan ul { margin: 0; padding-left: 16px; display: grid; gap: 3px; color: var(--ink); }
+.why-plan-free { border-color: var(--green); }
+@media (max-width: 760px) {
+  /* one column: the paragraph, then its picture */
+  .why-step { grid-template-columns: minmax(0, 1fr); padding: 26px 4px; gap: 16px; }
+  .why-step:nth-of-type(even) .why-copy { order: 0; }
+  .why-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+}
+
+/* The planogram's item picker: a whole category at once (ShelfItemPicker) */
+.shelf-picker-categories { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0 2px; }
+.shelf-picker-categories > .muted { font-size: 12.5px; width: 100%; }
+.shelf-picker-category { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; cursor: pointer; background: var(--surface); font-size: 12.5px; }
+.shelf-picker-category:hover:not(:disabled) { background: var(--hover); }
+.shelf-picker-category:disabled { opacity: 0.6; cursor: wait; }
+.shelf-picker-category .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+
+/* ---- Low stock (StockPage, the dashboard's stock button) ---- */
+/* a count riding a button: small, on the corner */
+.btn .count-badge { margin-left: 6px; padding: 1px 6px; font-size: 11px; line-height: 1.5; }
+.count-badge.low { border-color: var(--red); color: var(--red); background: var(--surface); }
+h1 .count-badge.low { font-size: 13px; vertical-align: middle; margin-left: 8px; }
+.low-card.has-low { border-color: var(--red); }
+.low-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; font-size: 13.5px; }
+.low-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.low-list .low-have { margin-left: auto; }
+.low-list .badge.gray { font-weight: 500; }
+
+/* ---- Stock pages: count, orders, connections (components/stock/*) ---- */
+.stock-pages { margin-bottom: 12px; }
+.stock-count-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+.stock-count-tools .select { width: auto; }
+.stock-count-apply { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+.count-box { padding: 5px 8px; text-align: right; }
+.stock-table tr.count-flash td { background: var(--green-soft); transition: background 1.4s ease-out; }
+.stock-table tr.is-open td { background: var(--chip); }
+.stock-table tr.is-low td:first-child { box-shadow: inset 3px 0 0 var(--red); }
+.order-status { font-weight: 600; }
+.order-status.draft { background: var(--chip); color: var(--ink-soft); }
+.order-status.ordered { background: var(--green-soft); color: var(--green); border-color: var(--green); }
+.order-status.received { background: var(--surface); color: var(--ink-soft); border-color: var(--line); }
+.order-status.cancelled { background: var(--surface); color: var(--ink-soft); border-style: dashed; }
+.supplier-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.supplier-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.supplier-list .supplier-actions { margin-left: auto; display: inline-flex; gap: 2px; }
+.order-pick { max-height: 46vh; border: 1px solid var(--line); border-radius: 10px; }
+.order-pick .stock-table { margin: 0; }
+.order-pick .stock-table th { position: sticky; top: 0; background: var(--surface-solid); z-index: 1; }
+
+/* an order printed for the supplier: the sheet is the page */
+.order-sheet { display: none; }
+@media print {
+  /* only when an order sheet is out: the QR sheets (PrintPage) live inside the app shell and print with it */
+  body:has(.order-sheet) .app-shell { display: none !important; }
+  .order-sheet { display: block; position: absolute; top: 0; left: 0; width: 100%; padding: 12mm; box-sizing: border-box; color: #000; background: #fff; font: 12pt Arial, Helvetica, sans-serif; }
+  .order-sheet h2 { margin: 0 0 4mm; font-size: 18pt; }
+  .order-sheet table { width: 100%; border-collapse: collapse; margin: 6mm 0; }
+  .order-sheet th, .order-sheet td { text-align: left; padding: 2mm 3mm; border-bottom: 0.3mm solid #999; }
+  .order-sheet th { border-bottom: 0.5mm solid #000; }
+  .order-sheet td:nth-child(n+3), .order-sheet th:nth-child(n+3) { text-align: right; }
+  .order-sheet-total { font-weight: 700; }
+}
+.low-list .low-have .out { color: var(--red); }
+.stock-table tr.is-low td:first-child { box-shadow: inset 3px 0 0 var(--red); }
+
+/* ---------- Print: QR signs and labels (PrintPage.tsx) ---------- */
+.prints-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 4px 0 14px; }
+.prints-blurb { margin: 0; font-size: 13px; flex: 1 1 260px; }
+.prints-picks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; flex: 1 1 100%; }
+.prints-picks legend { font-size: 12.5px; font-weight: 600; padding: 0 4px; }
+.prints-pick { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
+.prints-pick .dot { width: 8px; height: 8px; border-radius: 50%; }
+.prints-pick .muted { font-size: 12px; }
+.prints-field { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
+.prints-preview { display: grid; gap: 14px; justify-items: start; padding: 16px; border-radius: 14px; background: var(--chip); overflow-x: auto; }
+
+/* a sheet of A4, drawn at a little over half size on screen */
+.print-sheet-box { width: calc(210mm * 0.58); height: calc(297mm * 0.58); overflow: hidden; flex-shrink: 0; }
+.print-sheet {
+  box-sizing: border-box; width: 210mm; height: 297mm; padding: 10mm;
+  background: #fff; color: #000; font-family: Arial, Helvetica, sans-serif;
+  transform: scale(0.58); transform-origin: top left;
+  display: grid; gap: 4mm; align-content: start;
+  page: prints;
+}
+.print-grid { display: grid; gap: 4mm; }
+.print-sign { height: 136mm; box-sizing: border-box; border: 0.4mm solid #000; border-radius: 3mm; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5mm; text-align: center; padding: 8mm; }
+.print-sign + .print-sign { border-top: 0.3mm dashed #888; border-radius: 0 0 3mm 3mm; }
+.print-sign:first-of-type { border-bottom: none; border-radius: 3mm 3mm 0 0; }
+.print-sign-word { font-size: 26pt; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; }
+.print-sign-name { font-size: 20pt; font-weight: 700; }
+.print-sign-sub { font-size: 11pt; color: #222; max-width: 130mm; }
+.print-code { display: inline-flex; flex-direction: column; align-items: center; gap: 1.5mm; flex-shrink: 0; }
+.print-code img, .print-code-wait { display: block; }
+.print-code-wait { background: #eee; }
+.print-url { font-size: 7.5pt; color: #333; text-align: center; max-width: 62mm; overflow-wrap: anywhere; }
+.print-label { box-sizing: border-box; height: 52mm; border: 0.3mm solid #999; border-radius: 2mm; display: flex; align-items: center; gap: 4mm; padding: 3mm; }
+.print-label-text { display: flex; flex-direction: column; gap: 1mm; min-width: 0; overflow: hidden; }
+.print-label-text b { font-size: 13pt; line-height: 1.15; overflow-wrap: anywhere; }
+.print-label-text > span { font-size: 8.5pt; color: #333; }
+.print-item { height: 34mm; padding: 2mm 2.5mm; gap: 2mm; justify-content: space-between; }
+.print-item .print-label-text b { font-size: 8.5pt; }
+.print-price { font-size: 11pt; font-weight: 700; }
+.print-barcode { font-size: 6.5pt; color: #444; letter-spacing: 0.02em; }
+.print-item .print-code { gap: 0; }
+
+@page prints { size: A4; margin: 0; }
+
+@media print {
+  /* the page is the sheets: nothing else of the site goes to the printer */
+  .topnav, .prints-controls, .page-head, .prints-note, .app-shell > .route-loading, .plan-banner { display: none !important; }
+  /* the sheets are the pages: nothing of the page's own frame may go before the
+     first or after the last — even its padding is a blank sheet of paper */
+  main.prints { padding: 0 !important; margin: 0 !important; }
+  .prints-preview { display: block; padding: 0; background: none; overflow: visible; }
+  .print-sheet-box { width: auto; height: auto; overflow: visible; break-inside: avoid; break-after: page; }
+  .print-sheet-box:last-child { break-after: auto; }
+  /* a hair under a page tall: a sheet exactly the page's height can round to a
+     pixel over, and every sheet would then be followed by a blank one */
+  .print-sheet { transform: none; box-shadow: none; height: 296.5mm; }
+  html, body, .app-shell { height: auto !important; overflow: visible !important; background: #fff; }
+}
+
+/* ---------- Scan a barcode (the search box's Scan button, BarcodeScanner.tsx) ---------- */
+.search-scan {
+  display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0;
+  padding: 6px 10px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.search-scan:hover { background: var(--hover); }
+/* In the search box the button sits inside the field, at its right end — a
+   pill with its word where there is room, the glyph alone on a phone — and the
+   ✕, when there is something to clear, sits left of it. --scan-w is the
+   button's width, so the field's text always stops short of both. */
+.search-float.has-scan { --scan-w: 78px; }
+.search-float.has-scan .search-scan {
+  position: absolute; right: 5px; top: 50%; transform: translateY(-50%); z-index: 1;
+  width: var(--scan-w); height: 32px; padding: 0; justify-content: center;
+}
+.search-float.has-scan .input { padding-right: calc(var(--scan-w) + 36px); }
+.search-float.has-scan .search-clear { right: calc(var(--scan-w) + 8px); }
+@media (max-width: 760px) {
+  /* a phone's field is narrow: the glyph alone, a touch target wide */
+  .search-float.has-scan { --scan-w: 44px; }
+  .search-float.has-scan .search-scan { right: 0; height: 44px; border-color: transparent; background: transparent; }
+  .search-float.has-scan .search-scan-word { display: none; }
+}
+@media (pointer: coarse) {
+  /* the ✕ is 44px wide under a finger (G4): the text stops short of that too */
+  .search-float.has-scan .input { padding-right: calc(var(--scan-w) + 56px); }
+}
+.scan-stage { position: relative; width: 100%; aspect-ratio: 4 / 3; border-radius: 14px; overflow: hidden; background: #0c110e; display: grid; place-items: center; }
+.scan-video { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* the window to line the barcode up in: four corners, and a line that sweeps while it reads */
+.scan-stage::before, .scan-stage::after, .scan-frame::before, .scan-frame::after {
+  content: ''; position: absolute; width: 26px; height: 26px; border: 3px solid #fff; opacity: 0.9;
+}
+.scan-frame::before { top: 0; left: 0; border-right: none; border-bottom: none; border-radius: 8px 0 0 0; }
+.scan-frame::after { top: 0; right: 0; border-left: none; border-bottom: none; border-radius: 0 8px 0 0; }
+.scan-stage::before { bottom: 12%; left: 16%; border-right: none; border-top: none; border-radius: 0 0 0 8px; }
+.scan-stage::after { bottom: 12%; right: 16%; border-left: none; border-top: none; border-radius: 0 0 8px 0; }
+.scan-frame { overflow: hidden; border-radius: 4px; }
+.scan-line { position: absolute; left: 17%; right: 17%; height: 2px; background: #7be38b; box-shadow: 0 0 12px 2px rgba(123, 227, 139, 0.6); animation: scan-sweep 1.8s ease-in-out infinite alternate; }
+@keyframes scan-sweep { from { top: 13%; } to { top: 86%; } }
+@media (prefers-reduced-motion: reduce) { .scan-line { top: 50%; animation: none; } }
+.scan-note {
+  position: absolute; inset: auto 10px; padding: 10px 12px; border-radius: 10px;
+  background: rgba(12, 17, 14, 0.86); color: #fff; font-size: 13px; text-align: center;
+}
+.scan-stage.is-unavailable .scan-video, .scan-stage.is-unavailable .scan-frame { display: none; }
+.scan-type { margin-top: 12px; font-size: 13px; }
+.scan-type label { display: block; margin-bottom: 6px; color: var(--ink-soft); }
+.scan-type-row { display: flex; gap: 8px; }
+.scan-type-row .input { flex: 1; min-width: 0; }
+
+/* a word to the shopper, bottom-left with the route badge and the rest */
+.viewer-note {
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 12px; border-radius: 999px;
+  background: var(--surface-glass); color: var(--ink); font-size: 13px; box-shadow: var(--shadow);
+  backdrop-filter: blur(8px); max-width: min(92vw, 420px);
+}
+

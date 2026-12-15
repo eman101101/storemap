@@ -243,6 +243,40 @@ export function useProductPlacement({
       .catch(() => { /* surface via save state */ });
   }, [floor, locations, ownerOf, shelfHasGroupPin, apix, setLocations, stampOwner, selectPin]);
 
+  /** Place several store products on this shelf at once — a whole category, say
+   *  — for the planogram to be arranged from once they are on it. Each goes
+   *  somewhere along the shelf, out of everyone's way: the spots are
+   *  provisional. The first facing on a shelf with no pin is the group's ONE
+   *  map pin, as ever. Answers the facings that were made. */
+  const addManyToShelf = useCallback(async (productIds: string[], shelf: MapElement): Promise<ProductLocation[]> => {
+    if (!floor || shelf.shape !== 'rect' || !productIds.length) return [];
+    const r = shelf.geom;
+    const facingW = metaNumber(metaOf(shelf), 'facing', 1);
+    if (tryMode) session?.logAction('add items to shelf');
+    const shelfId = shelf.id;
+    const pinExists = shelfHasGroupPin(shelfId);
+    const made: ProductLocation[] = [];
+    for (let i = 0; i < productIds.length; i += 6) {
+      const batch = await Promise.all(productIds.slice(i, i + 6).map(async (productId, k) => {
+        const pt = shelfLocalToWorld(r, ((i + k + 0.5) / productIds.length) * r.w, r.h / 2);
+        const isGroupPin = !pinExists && i + k === 0;
+        try {
+          const { location } = await apix.setProductLocation(productId, {
+            floor_id: floor.id, x: pt.x, y: pt.y, shelfId, shelfLevel: 1, facingW,
+            ...(isGroupPin ? { groupPin: true, pinW: 3, pinH: 0.3 } : { groupOnly: true }),
+          });
+          return location;
+        } catch {
+          return null; // surface via save state; keep going with the rest
+        }
+      }));
+      for (const l of batch) if (l) made.push(l);
+    }
+    setLocations((prev) => [...prev, ...made]);
+    for (const l of made) stampOwner(l.id, shelfId);
+    return made;
+  }, [floor, tryMode, session, apix, shelfHasGroupPin, setLocations, stampOwner]);
+
   /** Create-a-new-product flow anchored at the shelf's centre. */
   const openNewItemFor = useCallback((shelf: MapElement) => {
     if (shelf.shape !== 'rect' || !floor) return;
@@ -254,7 +288,7 @@ export function useProductPlacement({
   return {
     placeProductId, setPlaceProductId, pinQueue, setPinQueue,
     newItemAt, setNewItemAt, addMode, setAddMode, groupCreatorFor, setGroupCreatorFor, hintFlash,
-    placeProduct, createGroupOnShelf, addExistingToShelf, openNewItemFor, flashHint,
+    placeProduct, createGroupOnShelf, addExistingToShelf, addManyToShelf, openNewItemFor, flashHint,
   };
 }
 

@@ -72,3 +72,47 @@ describe('the shopper search', () => {
     expect((await search(store.slug, 'oat', '203.0.113.13')).status).toBe(200);
   });
 });
+
+describe('a barcode read off the pack (GET /api/public/stores/:slug/lookup)', () => {
+  /** A published store with three items: one on the map under an EAN-13, one on it under a 12-digit code, one not on the map. */
+  async function stocked() {
+    const { store, floorId } = await makeStore(owner, 'Scannable Mart');
+    const onShelf = async (body: Record<string, unknown>) => {
+      const { product } = await owner.post(`/api/stores/${store.id}/products`, body);
+      await owner.post(`/api/products/${product.id}/locations`, { floor_id: floorId, x: 3, y: 4 });
+      return product;
+    };
+    const beans = await onShelf({ name: 'Beans', barcode: '4006381333931' });
+    const soup = await onShelf({ name: 'Soup', barcode: '0123456543210' });
+    const { product: salt } = await owner.post(`/api/stores/${store.id}/products`, { name: 'Salt', barcode: '0987654321098', sku: 'SALT-1' });
+    await owner.patch(`/api/stores/${store.id}`, { is_public: true });
+    return { store, beans, soup, salt };
+  }
+  const lookup = (slug: string, code: string) => api.anon.fetch(`/api/public/stores/${slug}/lookup?code=${encodeURIComponent(code)}`);
+
+  it('answers the item with everywhere it faces — whichever way round the code was written', async () => {
+    const { store, beans, soup } = await stocked();
+    const found = await (await lookup(store.slug, '4006381333931')).json();
+    expect(found).toMatchObject({ product: { id: beans.id, name: 'Beans' }, facings: [{ location: { product_id: beans.id, x: 3, y: 4 } }] });
+    // the catalogue's 13 digits with a leading zero are read by a phone as 12
+    for (const code of ['0123456543210', '123456543210']) {
+      expect(await (await lookup(store.slug, code)).json()).toMatchObject({ product: { id: soup.id } });
+    }
+  });
+
+  it('answers an item that is not on the map yet with no facings, and says when no item has the code', async () => {
+    const { store, salt } = await stocked();
+    expect(await (await lookup(store.slug, '0987654321098')).json()).toEqual({ product: expect.objectContaining({ id: salt.id }), facings: [] });
+    // by its SKU, for the staff who know theirs
+    expect(await (await lookup(store.slug, 'SALT-1')).json()).toMatchObject({ product: { id: salt.id } });
+    const none = await lookup(store.slug, '9999999999999');
+    expect(none.status).toBe(404);
+    expect(((await none.json()) as { error: string }).error).toBe('Product not found');
+    expect((await lookup(store.slug, '')).status).toBe(400);
+  });
+
+  it('is the public map’s: an unpublished store answers 404, to anyone', async () => {
+    const { store } = await makeStore(owner, 'Hidden Mart');
+    expect((await lookup(store.slug, '4006381333931')).status).toBe(404);
+  });
+});

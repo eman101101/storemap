@@ -2,7 +2,7 @@
 
 **StoreMap's only engine.** Hono routes, **D1** (SQLite) for data, an **R2**
 bucket for uploaded images, WebCrypto for sessions and token verification, the
-**Photo plan** on Stripe, and the built SPA served from the assets CDN — one
+**membership** on Stripe, and the built SPA served from the assets CDN — one
 deployment, one origin. `frontend/` is the React SPA that talks to it, `e2e/`
 the Playwright suite, and the deploy config is the repo-root
 [`wrangler.jsonc`](../wrangler.jsonc).
@@ -10,7 +10,7 @@ the Playwright suite, and the deploy config is the repo-root
 ## Deploy
 
 The ordered steps are below; the longer runbook (lock-down, sign-in, the
-Photo plan, custom domain) is kept outside this repository. From a checkout:
+membership, custom domain) is kept outside this repository. From a checkout:
 
 ```bash
 npm install --prefix worker && npm install --prefix frontend
@@ -73,8 +73,8 @@ do not fit it either.
   — only `/api/*`, `/uploads/*`, `/media/*`, `/s/*` and the SEO paths invoke
   the Worker; every other path is answered straight from the assets.
 - **D1 database** `storemap` — schema migrations apply automatically on first
-  request. No manual migration step. `MIGRATIONS` runs to `029`; on item.place
-  all 29 are applied. Nothing is seeded: the three example stores (Walmart,
+  request. No manual migration step. `MIGRATIONS` runs to `032`; on item.place,
+  as last deployed, the 31 before the newest are applied. Nothing is seeded: the three example stores (Walmart,
   Home Depot, Convenience Store) are ordinary stores owned by an account.
 - **R2 bucket** `storemap-media` — floor-plan images, logos, product photos
   uploaded by owners, and `backups/` (below).
@@ -86,9 +86,10 @@ do not fit it either.
   `period` must equal the `max` and `windowMs` of the limiters using the
   binding (`test/rate-limit.test.ts` checks that they agree); without a
   binding `rateLimit` counts in memory, per isolate.
-- **An hourly cron** (`0 * * * *`) — three jobs: re-sync every store connected
-  to Shopify, drop expired sign-in sessions, and take a backup when the newest
-  is over 20 hours old.
+- **An hourly cron** (`0 * * * *`) — four jobs: re-sync every store connected
+  to Shopify, bring the other stock connections up to date (every stock file
+  read, every webhook delivered), drop expired sign-in sessions, and take a
+  backup when the newest is over 20 hours old.
 
 With the CLI the database and the bucket are created once
 (`npx wrangler d1 create storemap`, `npx wrangler r2 bucket create
@@ -127,9 +128,12 @@ Everything has a working default; no setup is required to try it:
 | `PUBLIC_BASE_URL` | *(unset → request origin)* | canonical origin for share links + printed QR codes; set it to your custom domain when you attach one (a plain var in `wrangler.jsonc`) |
 | `SESSION_SECRET` | *(unset → generated + stored in D1)* | used only for a database that has no stored secret yet: one is generated on first boot so sessions survive across isolates; override with `npx wrangler secret put SESSION_SECRET` for strict control |
 | `HANKO_API_URL` | *(unset)* | Hanko sign-in (passkeys, email passcodes, social) — the tenant URL from the Hanko console; the token audience is the App URL (= `PUBLIC_BASE_URL` or the request origin), override with `HANKO_APP_URL`. The only built-in way to sign in — there is no local login |
-| `STRIPE_SECRET_KEY` / `STRIPE_PHOTO_PRICE_ID` | *(unset)* | the Photo plan, sold as a Stripe subscription. The Price must be $2.00 USD billed monthly — `src/stripe.ts` checks it before the first checkout. Unset → the plan is explained but not sold (`providers.photoPlan.available` is false) |
-| `STRIPE_WEBHOOK_SECRET` | *(unset)* | signing secret of the endpoint at `/api/webhooks/stripe`, listening to `invoice.paid` and `customer.subscription.created`, `.updated`, `.deleted`; without it webhook events are refused |
-| `CREDENTIALS_KEY` | *(unset → generated in D1)* | seals Shopify access tokens at rest (32 bytes, base64); set it to share one key across deployments |
+| `STRIPE_SECRET_KEY` | *(unset)* | the membership, sold through Stripe Checkout as a **Managed Payments** sale: Stripe is the merchant of record and sees to the sales tax, VAT and GST of it (`src/stripe.ts`). A secret key comes from the Stripe Dashboard's *Developers → API keys* page (`npx wrangler secret put STRIPE_SECRET_KEY`); it stays in the server's configuration and is in no answer, log line or page. With it set the membership is on sale — both intervals, $20 a year and $2 a month — and the first checkout makes the membership's products in Stripe, each with a tax code, and remembers their Prices. With it unset the membership is explained but not sold (`providers.membership.available` is false) **and the free plan's limits are not in force**: an instance that cannot take a payment cannot ask anyone to pay |
+| `STRIPE_YEAR_PRICE_ID`, `STRIPE_MONTH_PRICE_ID` | *(unset)* | optional: Prices made by hand, to sell by instead of the ones the app makes — an active $20.00 USD price billed yearly and an active $2.00 USD price billed monthly; `src/stripe.ts` checks each before selling by it |
+| `STRIPE_WEBHOOK_SECRET` | *(unset)* | signing secret of the endpoint at `/api/webhooks/stripe`, listening to `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `customer.subscription.created`, `.updated`, `.deleted`, `invoice.paid` and `invoice.payment_failed` (and `customer.subscription.trial_will_end`); without it webhook events are refused |
+| `STRIPE_API_VERSION` | *(unset → `2026-02-25.preview`)* | the API version every call names in `Stripe-Version`: by default the release Managed Payments was introduced in. Make the webhook endpoint with the same version |
+| `STRIPE_MANAGED_PAYMENTS` | *(unset → on)* | `off` sells without Managed Payments, for a business Stripe cannot be the merchant of record for — the tax of the sale is then the seller's to see to |
+| `CREDENTIALS_KEY` | *(unset → generated in D1)* | seals Shopify access tokens, Google's feed tokens and the stock connectors' secrets at rest (32 bytes, base64); set it to share one key across deployments |
 | `SENTRY_DSN` | *(unset)* | error tracking (`src/errors.ts`): a Sentry or GlitchTip project's DSN. With none, errors are only logged. Nothing in production is sent until the project exists |
 | `VITE_SENTRY_DSN` | *(unset)* | the same project's DSN for the SPA (`frontend/src/lib/reporter.ts`) — a build variable, not a Worker secret: it is baked into the bundle when `npm run deploy` builds the site, and CI must build with the same value |
 | `SENTRY_AUTH_TOKEN` · `SENTRY_ORG` · `SENTRY_PROJECT` | *(unset)* | source maps for a release: set in the environment of `npm run deploy` and among the repository's variables and secrets for CI. Without the token no maps are uploaded and errors show bundled frame names |
@@ -166,36 +170,144 @@ set) audience validation — a token from a different team or application is
 rejected. Visitors without an Access token on unprotected paths behave
 exactly as before (session cookie or Hanko sign-in).
 
-## The Photo plan and photo metering
+## The membership, the free plan and photo metering
 
-Every account starts with **200 MB** of photo storage (about 1,000 product
-photos). The **Photo plan** — $2.00 a month for 10 GB — is a Stripe
-subscription: `POST /api/auth/plan/checkout` sends the browser to Checkout,
-`/plan/confirm` turns the plan on when it returns, `/plan/cancel` and
-`/plan/resume` set or clear *cancel at period end*, and webhooks keep the
-account in step with Stripe (`src/stripe.ts`; the terms are `PHOTO_PLAN` in
-`src/config.ts`). Cancelling runs to the end of the month paid for; when a
-plan ends the account goes back to 200 MB and **nothing is deleted**.
+Everyone has the **free plan for good** (`FREE_PLAN` in `src/config.ts`; who
+may do what is `src/membership.ts`): one store, 500 products, the owner alone
+— with planograms, low-stock alerts, QR printouts and counting stock part of
+it. The **membership** — $20.00 a year or $2.00 a month (`MEMBERSHIP` in
+`src/config.ts`) — lifts the limits: every store and product, the whole team,
+10 GB of photos, Shopify, API keys, search analytics, Google's feeds,
+suppliers and purchase orders, and the stock connectors.
+
+The rule the limits follow: they stop an owner **adding** past them. Nothing
+already there is hidden, deleted or switched off, a shopper never meets one
+(the public map is never limited), and what is connected keeps running. A met
+limit answers **402** `{ error, upgrade: true, limit }` — `limit` is the
+feature's name — which the page reads as "show the plans". **They are in force
+only where memberships are sold**: without `STRIPE_SECRET_KEY` everything is
+as free as it was before the membership existed.
+
+The membership is a Stripe subscription, sold as a **Managed Payments**
+checkout (`src/stripe.ts`): Stripe is the merchant of record — it calculates
+and remits the sales tax, VAT and GST of each sale in the countries it covers,
+handles fraud, disputes and the buyer's transaction questions, and takes its
+standard processing fee **plus 3.5% of each successful payment** for doing so.
+`POST /api/auth/plan/checkout` (`{ interval: "year" | "month", skipTrial,
+returnPath, requestKey }`) sends the browser to Checkout, `/plan/confirm`
+turns it on when it returns, `/plan/cancel` and `/plan/resume` set or clear
+*cancel at period end*. Cancelling runs to the end of the period paid for;
+when a membership ends the account goes back to the free plan and **nothing
+is deleted** — the photo store keeps its 200 MB free (about 1,000 product
+photos), the member's is 10 GB (about 50,000).
+
+**What is recorded, and what a retry does.** Nothing trusts a request or an
+event to arrive once, in order, or after the write before it:
+
+- `membership_checkouts` holds one row per checkout, written *before* Stripe
+  is asked for it. Its id — `checkout:<account>:<requestKey>` — is both the
+  idempotency key of the call to Stripe and the session's
+  `client_reference_id`, and sits in the subscription's metadata. So an event
+  finds its record by our own reference, never by searching Stripe; a webhook
+  that outruns the save finds the row and attaches the session to it; and a
+  request sent again — the browser names each attempt, and asks again under
+  the same name when an answer never arrives — is answered with the session
+  already made, or from the row if it completed. The same name for another
+  plan is refused (409). One checkout is open at a time, an account: a link
+  left open in another tab is expired at Stripe when a new one is asked for.
+- `billing_operations` is the same record for every other call that changes
+  something at Stripe — making a product, cancelling or resuming, the portal
+  link, ending a duplicate subscription: the parameters exactly as sent, and
+  Stripe's answer once it came.
+- The membership's **products** are made in Stripe by the first checkout
+  (`POST /v1/products`, with `tax_code` — *Software as a service, business
+  use* — and a `default_price_data` of the advertised terms) and remembered
+  in that table; a Price named in the environment is sold by instead. Either
+  way a Price is checked to be the advertised terms before anything is sold
+  by it. A change of terms makes a new product rather than moves a Price that
+  members are already on.
+- The account carries the subscription's state as Stripe last said it
+  (`users.membership_status`), with the moment it was read
+  (`membership_synced_at`): a write lands only if nothing read later has
+  landed, so an older event cannot undo a newer one. `past_due` is still a
+  member — Stripe is retrying the card — and the plans dialog and the banner
+  say so; `unpaid`, `incomplete` and `paused` are not, and say why.
+
+**Webhooks.** An event is trusted for *which* object it tells of and nothing
+more: the session or subscription is read back from Stripe before anything is
+stored of it, and the event's own copy is never stored from. At a checkout's
+completion the subscription must be on the Price and at the amount the record
+holds, and carry the record's reference; if it is not, the event is
+**refused** — applied in nothing, acknowledged so it is not sent again, and
+reported to the operator. A state is written and its event marked processed
+in `webhook_events` **in one transaction**, or not at all; whatever could not
+be applied — a checkout complete before Stripe has written its subscription,
+Stripe not answering, a write that failed — is a **500**, so Stripe sends it
+again. A second subscription paid for by an account already a member is ended
+at Stripe at once, and reported: what was paid for it is owed a refund.
+
+**In Stripe's dashboard, before the first sale** (each is a setting, not
+code; test mode and live mode are separate):
+
+1. *Managed Payments* (`dashboard.stripe.com/settings/managed-payments`):
+   accept the terms. It is for digital products — SaaS among them — and for
+   businesses in the countries it covers; a business outside them sells with
+   `STRIPE_MANAGED_PAYMENTS=off` and sees to the tax itself.
+2. *Customer Portal* (`dashboard.stripe.com/settings/billing/portal`):
+   activate and configure it, for **Manage payment** to open.
+3. *Webhooks* (`dashboard.stripe.com/webhooks`): an endpoint at
+   `https://<your domain>/api/webhooks/stripe` with the events listed under
+   `STRIPE_WEBHOOK_SECRET` above, made with the API version the Worker names
+   (`STRIPE_API_VERSION`); copy its signing secret into
+   `STRIPE_WEBHOOK_SECRET`.
+4. Then buy one in test mode with card `4242 4242 4242 4242`, any future
+   date and any CVC, and try different billing addresses to see the tax
+   change. Tax is added on top of the price unless the dashboard's *Tax
+   settings → Include tax in prices* is on.
+
+As far as this pass knows none of these has been switched for item.place,
+and nothing here has run against real Stripe: every test stands a double in
+its place.
+
+**The trial.** An account's first checkout starts **30 free days and asks for
+no card** (`payment_method_collection=if_required`), once an account
+(`users.membership_trial_used_at`). A trial with no card behind it cancels
+itself the day it ends (`trial_settings[end_behavior][missing_payment_method]
+= cancel`), so nothing is ever charged unasked; a card added before then —
+**Manage payment** — keeps it going.
+
+**A membership by hand.** An account that is owed one is given a date —
+membership runs through that day, whatever Stripe says:
+
+```sql
+UPDATE users SET member_until = '2027-12-31' WHERE id = '<user id>';
+```
+
+Do this for the accounts that must keep working **before**
+`STRIPE_SECRET_KEY` is set: the limits come into force for every other
+account the moment a deployment has it.
 
 `POST /api/auth/plan/portal` (signed in, 20/min) opens Stripe's **Customer
 Portal** — change card, see an invoice — for an account on the plan
 (`createPortalSession` in `src/stripe.ts`): one Stripe call makes a
 short-lived link, and the dialog's **Manage payment** sends the browser there.
-It answers 400 when the plan is not for sale, 409 for an account with no
+It answers 400 when the membership is not for sale, 409 for an account with no
 billing history (never through Checkout), and 502 when Stripe refuses — which
 it does until the portal is activated in its dashboard (test mode and live
 mode are separate; no redeploy is needed). One more switch lives in Stripe's
 dashboard too: "Send emails when card payments fail" decides whether Stripe
-mails the owner when a renewal fails. As far as this pass knows neither has
-been switched for item.place, and the portal link has never run against real
-Stripe.
+mails the owner when a renewal fails.
 
 `/plan/confirm` answers by what went wrong when the browser comes back
-([how a request is refused](#how-a-request-is-refused)): 400 when the plan is
-not for sale or the session id cannot be one, **403** for another account's
-checkout, **409** when the payment has not completed yet, and **502** when the
-call to Stripe failed — the person gets one plain sentence and Stripe's
-wording goes to the log (`PlanError` in `src/stripe.ts` says which is which).
+([how a request is refused](#how-a-request-is-refused)): 400 when the
+membership is not for sale or the session id cannot be one, **403** for
+another account's checkout (the session id in the return address says which
+checkout it is; whose it is, is known only from our own record of it), **409**
+when the payment has not completed yet, is still on its way by a slow method,
+or the checkout has expired, and **502** when the call to Stripe failed — the
+person gets one plain
+sentence and Stripe's wording goes to the log (`PlanError` in `src/stripe.ts`
+says which is which).
 
 What is metered (`src/photos.ts`): a product's **original** photo only, charged
 to the uploading account at upload, by the stored bytes. Crops (`image-crop`)
@@ -224,11 +336,13 @@ everyone signs in again.
 `src/audit.ts` keeps `audit_log` (migration `027-audit`): one row per recorded
 action — who did what to which store — written only after the action has
 succeeded, and best-effort (a log that cannot be written is reported, and the
-request goes on). Twelve actions, `AUDIT_ACTIONS`: `member.invite`,
-`member.role`, `member.remove`, `member.join`, `store.delete`,
+request goes on). Nineteen actions, `AUDIT_ACTIONS` (`shared/auditActions.ts`):
+`member.invite`, `member.role`, `member.remove`, `member.join`, `store.delete`,
 `store.duplicate`, `store.import`, `shopify.connect`, `shopify.disconnect`,
-`shopify.sync` (a sync started by hand, never the hourly one), `apikey.create`
-and `apikey.revoke` — an API key's entry names its label and prefix, never the
+`shopify.sync` (a sync started by hand, never the hourly one),
+`google.connect`, `google.disconnect`, `order.create`, `order.send`,
+`order.receive`, `order.cancel`, `stock.count`, `apikey.create` and
+`apikey.revoke` — an API key's entry names its label and prefix, never the
 key. The table has no foreign key to `stores`, so a deleted store's history
 outlives it. Migration 027 also adds `invited_by` to invitations and members.
 
@@ -238,6 +352,91 @@ entry listed. Managers and owners only: a member below manager gets 403, a
 stranger the 404 of a store that does not exist, an anonymous caller 401. The
 Team modal in the dashboard shows it ("recent activity", the latest 30) and
 who invited each member.
+
+## Low stock, counting and orders
+
+Every change to a count is one row in `stock_movements` — by hand, a CSV
+import, Shopify, the API, a file read from another system, an order received,
+or a count — so the ledger is the one history of the shop's stock
+(`src/stock.ts`, `src/orders.ts`; migration `031-stock-control`).
+
+- **Low stock.** An item's *minimum* (`reorder_point`) is set by hand, in a
+  CSV (`minimum`), or through `POST /api/stores/:id/stock/minimum` and the
+  API's `POST /api/v1/stock/minimum`.
+  `GET /api/stores/:id/stock/low` lists what is at or under it, with what is
+  already on order — the units outstanding on the account's draft and sent
+  orders. Part of the free plan.
+- **A count** — `POST /api/stores/:id/stock/count`, `{ lines: [{ product_id,
+  quantity }], note }` — writes only the lines that differ from the book, each
+  a movement whose reason says it was counted (`source` `stocktake`). Part of
+  the free plan.
+- **Suppliers and purchase orders** (member-only) — `GET/POST
+  /api/stores/:id/suppliers`, `PATCH/DELETE …/suppliers/:supplierId`,
+  `GET/POST /api/stores/:id/orders`, and `POST …/orders/:orderId/order`,
+  `/receive`, `/cancel`. An order goes draft → ordered → received, or is
+  cancelled; goods received are movements in the ledger (reason *Received on
+  order N*, `source` `purchase`), and a part-delivery leaves it open. An order's
+  `number` is unique to its store. Items carry `supplier_id`, `supplier_code`,
+  `cost_price` and `pack_size`, which the CSV import reads (`supplier`, `cost`;
+  `qty` is another name for `quantity`) and the export writes.
+
+## Connectors to other stock systems
+
+`src/connectors.ts`. Both are rows of `integrations` — providers
+`stock-source` and `stock-webhook` — with what is secret sealed at rest.
+
+- **A stock file** — `GET/POST/DELETE
+  /api/stores/:id/integrations/stock-source`, `POST …/stock-source/sync`. A
+  CSV, tab-separated or JSON file at an http(s) address, with an optional
+  token sent as a Bearer. Read on the hour and on request: each row's count
+  (`quantity`, by SKU or barcode) becomes the item's. It never makes an item,
+  and how many rows matched is the owner's to see on the page.
+- **A webhook** — `GET/POST/DELETE /api/stores/:id/integrations/webhook`,
+  `POST …/webhook/send`. Told of every change to the shop's counts. A trigger
+  on `stock_movements` (migration `031-stock-control`) writes a row of
+  `stock_events` for each movement of a store that has a webhook, so no write
+  path has to remember to announce itself. The change is sent behind the
+  request that made it (`announceStock`), and what is not taken is retried
+  each hour, in batches of 500, until it is — let go as `failed` after 8 tries,
+  which the owner's page says.
+- **What a delivery is.** A `POST` of `{ "type": "stock.changed", "store_id",
+  "at", "movements": [{ "product_id", "sku", "barcode", "name", "delta",
+  "quantity", "reason", "source", "at" }] }`, oldest first, with
+  `X-StoreMap-Event: stock.changed`, `X-StoreMap-Delivery` (an id, so a
+  repeat can be told) and `X-StoreMap-Signature: sha256=<hex>` — the
+  HMAC-SHA256 of the body with the secret. Any 2xx answer means taken. The
+  secret is made anew each time the address is saved and shown once; the server
+  keeps only a sealed copy.
+
+Turning either on is the membership's (`memberOnly(…, 'api_keys')`, as an API
+key is); what is on keeps running whatever the account's standing afterwards —
+the hourly run, a read or a send by hand, the status and turning it off are
+never gated.
+
+## Google's local inventory feeds
+
+`src/feeds.ts`. A store can be given two addresses for Google Merchant Center
+— fetched by Google, so nothing is pushed from here — in Google's own format,
+tab-separated under Google's own column names:
+
+- `GET /api/feeds/google/<token>/products.tsv` — one row per item: `id,title,
+  description,link,image_link,availability,price,condition,brand,gtin,mpn,
+  identifier_exists`.
+- `GET /api/feeds/google/<token>/inventory.tsv` — one row per item with the
+  shop's store code (from its Google Business Profile) and how many it holds:
+  `id,store_code,availability,quantity,price,pickup_method,pickup_sla`. It
+  answers 422 until the owner has set the store code.
+
+An item with no price or no photo is left out by default (what Google would
+turn away anyway). Of what is counted, 3 or more is *in stock*, 1–2
+*limited*, 0 *out of stock*; an item never counted is *in stock* with no
+quantity said. The token (`gf_…`) is the whole of the lock, as Google sends
+nothing but the address: it is long, lives in the path, is looked up by its
+hash, and can be changed (`POST /api/stores/:id/integrations/google/rotate`).
+A wrong token or file is a 404. Set up and changed on the store tab's Google
+panel (`GET/POST/DELETE /api/stores/:id/integrations/google`) — turning it on
+or changing it is the membership's (`memberOnly(…, 'feeds')`), and the address
+goes on answering whatever the account's standing afterwards.
 
 ## Circuit breaker
 
@@ -313,7 +512,7 @@ status to a meaning:
 | --- | --- |
 | 400 | The request itself is wrong — a field missing or malformed. |
 | 401 | Not signed in, or no valid key. |
-| 402 | Payment needed (the photo storage is full). |
+| 402 | Payment needed: the photo storage is full, or a free plan's limit is met. The answer carries `upgrade: true`, and `limit` where it is a plan's. |
 | 403 | Signed in, and not allowed. |
 | 404 | The thing named is not there for this caller — a stranger's is as good as missing, so its existence is not given away. |
 | 409 | Refused by a state it is in (already on the plan; not paid yet; a map changed under a cursor). |
@@ -352,20 +551,28 @@ The local run in full — what a fresh checkout gives you, hot reload, the
 # from the repo root (the wrangler.jsonc lives there)
 npm install --prefix worker && npm install --prefix frontend
 npm run build --prefix frontend                                  # the Worker serves frontend/dist
-npm run typecheck --prefix worker && npm run lint --prefix worker && npm test --prefix worker   # 626 tests — see Tests
+npm run typecheck --prefix worker && npm run lint --prefix worker && npm test --prefix worker   # 696 tests — see Tests
 cd worker && npm run dev            # = wrangler dev --config ../wrangler.jsonc
 # first request migrates: open http://localhost:8787
 ```
 
 ## Tests
 
-`npm test` in this directory runs **626 tests in 52 files** (Vitest):
+`npm test` in this directory runs **696 tests in 57 files** (Vitest):
 
-- **561 unit tests in 42 files**, over a D1 double backed by a real in-memory
+- **627 unit tests in 47 files**, over a D1 double backed by a real in-memory
   SQLite (`test/helpers/d1.ts`) — the Worker's SQL runs exactly as written.
   Crypto and sessions, Hanko and Access token verification, element
-  validation, CSV, the photo meter, the Photo plan against a stand-in for
-  Stripe's API, Shopify sync and webhooks, bootstrap, the stored demo photos,
+  validation, CSV, the photo meter, the membership (the trial, the limits and
+  what is never gated) against a stand-in for Stripe's API — products and
+  Prices, Checkout Sessions, subscriptions and the portal, honouring
+  idempotency keys as Stripe does (`test/helpers/stripe.ts`; the same
+  stand-in serves the integration and browser suites) — including a request
+  retried after a lost answer, a request made again after it completed, an
+  event sent twice, an older event handled slowly after a newer one, and an
+  event that outruns the save of its checkout; Shopify sync and
+  webhooks, Google's feeds, low stock, orders and counting, the connectors,
+  the barcode lookup, bootstrap, the stored demo photos,
   backups (a dump round-trips a database and
   the restore drill), the audit log, error reports, the deploy chain and the
   source-map upload; the search index and the public search, analytics,
@@ -376,14 +583,18 @@ cd worker && npm run dev            # = wrangler dev --config ../wrangler.jsonc
   deleting and duplicating a store, the public search and its limit, the
   public pager and its cursor, the CSV import's report, the cross-site check,
   the transfer bundle.
-- **65 integration tests in 10 files** (`test/integration/`) through the
+- **69 integration tests in 10 files** (`test/integration/`) through the
   **real Worker runtime**: `test/harness.ts` (`startServer()`) boots Wrangler's
   test harness with the deployed `wrangler.jsonc` — a local D1, a local R2,
   the built SPA, real HTTP and the declared rate-limit bindings — and a local
   stand-in for Stripe's API, selected by `STRIPE_API_BASE`. They need
   `frontend/dist` built first.
 
-The same harness drives the Playwright suite in `e2e/` (11 journeys).
+The same harness drives the Playwright suite in `e2e/` (15 journeys — among
+them the membership's: a first checkout's 30 free days with no card, the trial
+cancelled and the trial skipped to pay at once, a checkout whose answer is
+lost on the way and asked for again under the same name, and the plans where
+Stripe is not configured).
 `npm run typecheck` (`tsc --noEmit`) is clean, and `npm run lint` (ESLint, flat
 config) reports no errors.
 
@@ -419,6 +630,14 @@ config) reports no errors.
   cache by exact address, and each cursor is an address of its own. So a
   cursor carries the store's `updated_at`: a page asked for after an edit
   answers 409 (`stale: true`, `no-store`) and the viewer reloads the map.
+- **A barcode finds its item.** `GET /api/public/stores/:slug/lookup?code=`
+  (`src/routes/public.ts`) answers the item behind a barcode or a SKU, as
+  `/products/:id` does — the product with everywhere it faces. A UPC-A and the
+  EAN-13 it is a zero in front of are twins. The store view's **Scan** reads
+  the pack with the camera, which the Worker allows for its own origin
+  (`Permissions-Policy: camera=(self)`; the browser still asks the shopper's
+  leave) — the policy used to refuse the camera site-wide, which would have
+  stopped the scanner in production.
 - **Bulk writes.** `importCsvRows` (`src/stock.ts`) plays a whole CSV import
   out in a handful of D1 batches instead of six round trips a row
   (`IMPORT_BATCH_STATEMENTS` 560), and `GET /api/stores/:id/catalog.csv`

@@ -8,6 +8,7 @@ import { api, ApiError } from '../api';
 import { useAuth, usePlanModal } from '../contexts';
 import { Modal, Field, copyToClipboard } from './ui';
 import { TeamModal } from './Team';
+import PlanBanner from './PlanBanner';
 import type { StoreSummary } from '../types';
 
 /** Stable per-store accent color for the card header strip. */
@@ -82,6 +83,7 @@ export default function Dashboard() {
         </div>
       </div>
 
+      <PlanBanner />
       {error && <div className="error-note">{error}</div>}
       {stores === null ? (
         <p className="muted">Loading…</p>
@@ -196,7 +198,16 @@ function StoreCard({ store, onChanged, onQR, onTeam }: { store: StoreSummary; on
           <Link className="btn primary sm" to={`/dashboard/stores/${store.id}`} style={{ flex: 1 }}>
             ✎ Edit map
           </Link>
-          <Link className="btn sm" to={`/dashboard/stores/${store.id}/stock`} title="Stock tracking">📦</Link>
+          {/* D2: how many are at or under their minimum, badged on the store's Stock button */}
+          <Link
+            className="btn sm"
+            to={`/dashboard/stores/${store.id}/stock`}
+            title={store.low_stock ? `${store.low_stock} product${store.low_stock === 1 ? '' : 's'} at or under their minimum — Stock` : 'Stock tracking'}
+            aria-label={store.low_stock ? `Stock — ${store.low_stock} low` : 'Stock'}
+          >
+            📦{store.low_stock ? <span className="badge count-badge low">{store.low_stock}</span> : null}
+          </Link>
+          <Link className="btn sm" to={`/dashboard/stores/${store.id}/prints`} title="Print QR codes — a door sign, category labels, item labels">🖨</Link>
           <button
             className="btn sm ghost"
             title="Duplicate this store (as a draft)"
@@ -306,7 +317,7 @@ function CreateStoreModal({
   );
 }
 
-/** D2: store health checklist — tells owners what "done" looks like. */
+/** D8: store health checklist — tells owners what "done" looks like. */
 function StoreChecklist({ store }: { store: StoreSummary }) {
   const prods = store.product_count ?? 0;
   // the entrance marker lives in the element rows, not the summary — fetch

@@ -7,18 +7,26 @@
  * stacks in front of the planogram popup (equal z-index, later DOM wins).
  * "＋ New item" hands off to the create-product flow, also in front of the
  * planogram.
+ *
+ * Above the list, the shelf can be stocked from its items in one go: "Add a
+ * whole category" puts every product of a category that is not on the shelf
+ * yet, and the planogram is then arranged for them (EditorPage).
  */
 import { useMemo, useState } from 'react';
 import { Modal } from './ui';
 import type { Product } from '../types';
 
 export default function ShelfItemPicker({
-  products, onShelfProductIds, onPick, onCreateNew, onClose,
+  products, onShelfProductIds, onPick, onPickMany, onCreateNew, onClose, busy = false,
 }: {
   products: Product[];
   /** product ids that already have a facing on this shelf — excluded */
   onShelfProductIds: Set<string>;
   onPick: (productId: string) => void;
+  /** put all of these on the shelf, and arrange the planogram from what is on it */
+  onPickMany?: (productIds: string[]) => void;
+  /** the products are on their way: nothing more is picked until they land */
+  busy?: boolean;
   onCreateNew: () => void;
   onClose: () => void;
 }) {
@@ -34,8 +42,40 @@ export default function ShelfItemPicker({
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [products, q, onShelfProductIds]);
 
+  /** The categories with something left to add: each with the products of its not on this shelf yet. */
+  const categories = useMemo(() => {
+    const byCategory = new Map<string, Product[]>();
+    for (const p of products) {
+      const name = p.category_name?.trim();
+      if (!name || onShelfProductIds.has(p.id)) continue;
+      byCategory.set(name, [...(byCategory.get(name) ?? []), p]);
+    }
+    return [...byCategory.entries()]
+      .filter(([, list]) => list.length)
+      .sort(([a], [b]) => a.localeCompare(b));
+  }, [products, onShelfProductIds]);
+
   return (
     <Modal title="Add item to this shelf" onClose={onClose} wide>
+      {onPickMany && categories.length > 0 && (
+        <div className="shelf-picker-categories" role="group" aria-label="Add a whole category">
+          <span className="muted">Add a whole category — the planogram arranges itself:</span>
+          {categories.map(([name, list]) => (
+            <button
+              key={name}
+              type="button"
+              className="badge shelf-picker-category"
+              disabled={busy}
+              style={{ borderColor: list[0]!.category_color || 'var(--line)' }}
+              title={`Put all ${list.length} ${list.length === 1 ? 'item' : 'items'} of ${name} on this shelf, in one block, and arrange the shelf`}
+              onClick={() => onPickMany(list.map((p) => p.id))}
+            >
+              <span className="dot" style={{ background: list[0]!.category_color || '#2f6f3e' }} aria-hidden />
+              {name} · {list.length}
+            </button>
+          ))}
+        </div>
+      )}
       <input
         className="input"
         placeholder="Find a product… name, brand, SKU"

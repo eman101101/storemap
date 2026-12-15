@@ -417,7 +417,7 @@ describe('importBundle — refused before a single row is written', () => {
     await tight.room(PNG.length); // one photo's room is not two's
     await expect(importBundle(tight.env, 'importer', two, slugs().uniqueSlug)).rejects.toMatchObject({
       status: 402,
-      message: 'This import needs 1 MB of photo storage — more than this account has left. Remove photos you no longer use, or take the Photo plan.',
+      message: 'This import needs 1 MB of photo storage — more than this account has left. Remove photos you no longer use, or join.',
     });
     expect(await tight.stores()).toBe(0);
     expect(tight.media.put).toEqual([]);

@@ -316,3 +316,39 @@ describe('useProductPlacement — dropping an existing product on a shelf', () =
     expect(h.result.current.placement.newItemAt).toEqual({ x: 2, y: 2.5, shelfId: 'A' });
   });
 });
+
+describe('useProductPlacement — stocking a shelf from its items in one go', () => {
+  it('puts every product on the shelf along its length; the first is the group\'s one pin, the rest are planogram-only', async () => {
+    const h = setup();
+    let made: ProductLocation[] = [];
+    await act(async () => {
+      made = await h.result.current.placement.addManyToShelf(['p1', 'p2', 'p3'], A);
+    });
+    expect(made.map((l) => l.id)).toEqual(['new-1', 'new-2', 'new-3']);
+    // a sixth, a half and five sixths of the way along the 4 m shelf
+    expect(h.bodies().map((b) => [+(b.x as number).toFixed(3), b.y, b.shelfId, b.shelfLevel, b.facingW, b.groupPin, b.groupOnly])).toEqual([
+      [0.667, 2.5, 'A', 1, 1, true, undefined],
+      [2, 2.5, 'A', 1, 1, undefined, true],
+      [3.333, 2.5, 'A', 1, 1, undefined, true],
+    ]);
+    expect(h.bodies()[0]).toMatchObject({ floor_id: 'f1', pinW: 3, pinH: 0.3 });
+    // they are on the shelf at once, and known as its
+    const { locations, ownerOf } = h.result.current.pins;
+    expect(locations).toHaveLength(3);
+    expect(locations.every((l) => ownerOf(l) === 'A')).toBe(true);
+  });
+
+  it('a shelf that already has its pin gets planogram-only facings only; a product that would not place is left out, and the rest go on', async () => {
+    const h = setup();
+    h.load([loc('f1', 'p1', 0.5, 2.5, JSON.stringify({ shelfId: 'A', groupPin: true }))]);
+    h.apix.setProductLocation.mockRejectedValueOnce(new Error('nope'));
+    let made: ProductLocation[] = [];
+    await act(async () => {
+      made = await h.result.current.placement.addManyToShelf(['p2', 'p3'], A);
+    });
+    expect(made.map((l) => l.product_id)).toEqual(['p3']);
+    expect(h.bodies().every((b) => b.groupOnly === true && b.groupPin === undefined)).toBe(true);
+    expect(h.result.current.pins.locations).toHaveLength(2);
+  });
+});
+

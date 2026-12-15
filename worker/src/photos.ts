@@ -1,5 +1,5 @@
 /**
- * Photo storage metering. Every account has a free allowance; the Photo plan
+ * Photo storage metering. Every account has a free allowance; the membership
  * raises it while the subscription is active. Only a product's ORIGINAL image
  * is metered — its crop is derived from it and free. Bytes are charged to the
  * account that uploaded the image and returned when that image is replaced or

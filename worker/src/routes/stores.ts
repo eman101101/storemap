@@ -15,6 +15,8 @@ import { recordAudit, storeLabel } from '../audit';
 import { locationJson } from './catalog';
 import { purgeStoreSlug } from '../cache';
 import { deleteImage } from '../storage';
+import { lowStockCount } from '../stock';
+import { limitMet, roomFor } from '../membership';
 
 const app = new Hono<AuthedEnv>();
 // Every route here is a signed-in owner's or member's: 401 for anybody else.
@@ -68,7 +70,9 @@ app.get('/mine', async (c) => {
   for (const s of owned) {
     const f = await first(env, 'SELECT COUNT(*) c FROM floors WHERE store_id = ?', s.id);
     const p = await first(env, 'SELECT COUNT(*) c FROM products WHERE store_id = ?', s.id);
-    rows.push({ ...s, floor_count: f?.c ?? 0, product_count: p?.c ?? 0 });
+    // what is at or under its low-stock line, for the badge on the store's stock button
+    const low_stock = await lowStockCount(env, String(s.id));
+    rows.push({ ...s, floor_count: f?.c ?? 0, product_count: p?.c ?? 0, low_stock });
   }
   return json(c, 200, { stores: rows.map((r) => storeJson(c, r)) });
 });
@@ -84,10 +88,23 @@ app.get('/:id/export', async (c) => {
   return json(c, 200, bundle);
 });
 
+/** The free plan's limits on an account making one more store — with as many
+ *  products as it brings. Null when there is room for all of it. */
+async function noRoomFor(c: Context<AuthedEnv>, products: number): Promise<Response | null> {
+  const ownerId = c.get('user').id;
+  if ((await roomFor(c.env, c.get('config'), ownerId, 'stores')) === 0) return limitMet(c, 'stores');
+  const room = await roomFor(c.env, c.get('config'), ownerId, 'products');
+  if (room !== null && room < products) return limitMet(c, 'products');
+  return null;
+}
+
 /** POST /api/stores/import — restore an export bundle as a new draft store. */
 app.post('/import', async (c) => {
   const env = c.env;
   const bundle = await c.req.json().catch(() => null);
+  const products = Array.isArray((bundle as { products?: unknown } | null)?.products) ? (bundle as { products: unknown[] }).products.length : 0;
+  const limit = await noRoomFor(c, products);
+  if (limit) return limit;
   try {
     const { storeId } = await importBundle(env, c.get('user').id, bundle, (name) => uniqueSlug(env, name));
     const created = await first(env, 'SELECT * FROM stores WHERE id = ?', storeId);
@@ -111,6 +128,8 @@ app.post('/', async (c) => {
   if (!name) return badRequest(c, 'Store name is required');
   const invalid = invalidField(fields);
   if (invalid) return badRequest(c, `Invalid value for ${invalid}`);
+  const limit = await noRoomFor(c, 0);
+  if (limit) return limit;
   const id = newId();
   await run(
     env,
@@ -281,6 +300,10 @@ app.post('/:id/duplicate', async (c) => {
   const store = await ownedStore(c, env, c.req.param('id'), 'manager');
   const body = await jsonBody(c);
   const name = str(body?.name, { max: 100, allowEmpty: false }) || `${store.name} (copy)`;
+  // the copy belongs to whoever makes it, so their plan decides whether there is room
+  const productCount = await first(env, 'SELECT COUNT(*) c FROM products WHERE store_id = ?', store.id);
+  const limit = await noRoomFor(c, Number(productCount?.c ?? 0));
+  if (limit) return limit;
   const cloneId = newId();
   const idMap = new Map<string, string>();
   const remap = (v: unknown) => idMap.get(String(v)) ?? v;

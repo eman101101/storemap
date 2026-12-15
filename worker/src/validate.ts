@@ -96,6 +96,12 @@ export const PRODUCT_FIELDS = {
   description: { text: { max: 1000 } },
   image_url: { text: { max: 400 } },
   price: { number: { min: 0, nullable: true } },
+  // what the shop pays for one, as it comes packed from the supplier
+  cost_price: { number: { min: 0, nullable: true } },
+  // units to a pack as it is ordered: 12 to a case of bottles, 1 for a loose loaf
+  pack_size: { number: { min: 0, nullable: true } },
+  // the supplier's own code for the item — what its order form and invoices use
+  supplier_code: { text: { max: 60 } },
 } as const satisfies FieldSchema;
 
 /** A category. `color` is a hex value, checked where it is read. */

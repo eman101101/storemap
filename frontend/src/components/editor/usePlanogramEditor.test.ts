@@ -9,6 +9,9 @@ import type { Floor, MapElement, ProductLocation } from '../../types';
 import type { ChangeElements } from './shared';
 import { usePinStore } from './usePinStore';
 import { usePlanogramEditor } from './usePlanogramEditor';
+import { computeShelfLayout } from '../../lib/shelfLayout';
+import { afterEach, beforeEach } from 'vitest';
+import type { Product } from '../../types';
 
 const floor: Floor = { id: 'f1', store_id: 's1', name: 'Ground', level: 0, width_m: 20, height_m: 10, background_url: '' };
 /** A rect shelf `x` metres along, 4 m long and 1 m deep, on y 2–3. */
@@ -216,3 +219,83 @@ describe("usePlanogramEditor — the shelf's planogram options", () => {
     expect(h.changeElements).not.toHaveBeenCalled();
   });
 });
+
+describe('usePlanogramEditor — arranging the shelf automatically', () => {
+  beforeEach(() => vi.useFakeTimers()); // the pin saves are debounced
+  afterEach(() => vi.useRealTimers());
+  const product = (id: string, name: string, category?: string): Product => ({
+    id, store_id: 's1', category_id: null, name, brand: '', sku: '', barcode: '', description: '', price: null, image_url: '', image_crop_url: '', category_name: category,
+  });
+  const P = { p1: product('p1', 'Milk', 'Dairy'), p2: product('p2', 'Bread', 'Bakery'), p3: product('p3', 'Cheese', 'Dairy') };
+  /** Three facings dropped wherever — one Dairy on the top row, the Bakery one in the middle of the bottom, the other Dairy at the end. */
+  const scattered = () => [
+    loc('f1', 'p1', 3.5, 2.5, JSON.stringify({ shelfId: 'A', shelf_level: 4, w: 0.5 })),
+    loc('f2', 'p2', 1.5, 2.5, JSON.stringify({ shelfId: 'A', shelf_level: 1, w: 0.5 })),
+    loc('f3', 'p3', 0.2, 2.5, JSON.stringify({ shelfId: 'A', shelf_level: 1, w: 0.5 })),
+  ];
+  const flush = () => act(() => vi.advanceTimersByTime(700));
+
+  it('stands each category together and fills the bottom row from the left — every facing moved and saved where it fits', () => {
+    const h = setup();
+    h.load(scattered());
+    const pins = h.result.current.pins.locations.map((location) => ({ location, product: P[location.product_id as keyof typeof P] }));
+    act(() => h.result.current.planogram.autoArrange(computeShelfLayout(A, pins)!));
+    // the 2 m planogram over a 4 m shelf: a facing a quarter of the way along it is 1 m from its left end
+    const where = Object.fromEntries(h.result.current.pins.locations.map((l) => [l.id, [l.x, l.y, JSON.parse(l.meta).shelf_level]]));
+    expect(where).toEqual({ f2: [0.5, 2.5, 1], f3: [1.5, 2.5, 1], f1: [2.5, 2.5, 1] }); // Bread, then Cheese, then Milk
+    expect(h.changeElements).not.toHaveBeenCalled(); // it all fits: the planogram stays as it was
+    // the saves go out together, a moment later — each the pin it moved, with its row
+    expect(h.apix.setProductLocation).not.toHaveBeenCalled();
+    flush();
+    // (one a facing, in the order the store keeps them)
+    expect(h.apix.setProductLocation.mock.calls.map(([pid, b]) => [pid, b.locationId, b.x, b.y, b.shelfId, b.shelfLevel, b.facingW])).toEqual([
+      ['p1', 'f1', 2.5, 2.5, 'A', 1, 0.5],
+      ['p2', 'f2', 0.5, 2.5, 'A', 1, 0.5],
+      ['p3', 'f3', 1.5, 2.5, 'A', 1, 0.5],
+    ]);
+  });
+
+  it('a shelf too full for its planogram has its rows filled evenly — and the planogram itself is left as the owner set it', () => {
+    const twoRows = shelf('A', 0, { meta: JSON.stringify({ levels: 2 }) });
+    const h = setup({ shelfPreview: twoRows });
+    // forty facings of 0.5 m, all dropped on the bottom row: 20 m on two rows of a 2 m planogram
+    const items = Array.from({ length: 40 }, (_, i) => product(`q${i}`, `Item ${i}`, 'One'));
+    h.load(items.map((p, i) => loc(`g${i}`, p.id, 0.1 + i * 0.09, 2.5, JSON.stringify({ shelfId: 'A', shelf_level: 1, w: 0.5 }))));
+    const pins = h.result.current.pins.locations.map((location) => ({ location, product: items.find((p) => p.id === location.product_id)! }));
+    // (the layout the editor hands it is built with fitRows off: the facings at the widths they were given)
+    act(() => h.result.current.planogram.autoArrange(computeShelfLayout(twoRows, pins, { fitRows: false })!));
+    expect(h.changeElements).not.toHaveBeenCalled();
+    const levelOf = (l: ProductLocation) => JSON.parse(l.meta).shelf_level;
+    expect([1, 2].map((level) => h.result.current.pins.locations.filter((l) => levelOf(l) === level).length)).toEqual([20, 20]); // not all forty along the bottom
+    const xs = h.result.current.pins.locations.filter((l) => levelOf(l) === 1).map((l) => +l.x.toFixed(3));
+    expect(new Set(xs).size).toBe(20); // none on top of another
+  });
+
+  it('blocks that each need a row of their own give the shelf another row — as one edit, in the history', () => {
+    const twoRows = shelf('A', 0, { meta: JSON.stringify({ levels: 2 }) });
+    const h = setup({ shelfPreview: twoRows });
+    const items = [product('q1', 'A1', 'One'), product('q2', 'A2', 'One'), product('q3', 'B', 'Two'), product('q4', 'C1', 'Three'), product('q5', 'C2', 'Three')];
+    const widths = [0.75, 0.75, 1, 0.75, 0.75];
+    h.load(items.map((p, i) => loc(`g${i}`, p.id, 0.1 + i * 0.09, 2.5, JSON.stringify({ shelfId: 'A', shelf_level: 1, w: widths[i] }))));
+    const pins = h.result.current.pins.locations.map((location) => ({ location, product: items.find((p) => p.id === location.product_id)! }));
+    act(() => h.result.current.planogram.autoArrange(computeShelfLayout(twoRows, pins, { fitRows: false })!));
+    const { after, mode, label } = h.edited();
+    expect(JSON.parse(after.meta)).toMatchObject({ levels: 3 });
+    expect([mode, label]).toEqual(['push', 'arrange the planogram']);
+    const onRow = (level: number) => h.result.current.pins.locations.filter((l) => JSON.parse(l.meta).shelf_level === level).map((l) => l.id).sort();
+    // One along the bottom; Three needs a row of its own; Two gets a third
+    expect([onRow(1), onRow(2), onRow(3)]).toEqual([['g0', 'g1'], ['g3', 'g4'], ['g2']]);
+  });
+
+  it('facings just placed, whose rows the store has not handed back yet, are arranged with the rest', () => {
+    const h = setup();
+    h.load(scattered().slice(0, 1)); // the store knows one facing so far
+    const fresh = [loc('n1', 'p2', 2, 2.5, JSON.stringify({ shelfId: 'A', shelf_level: 1, w: 0.5 }))];
+    const all = [...h.result.current.pins.locations, ...fresh];
+    const pins = all.map((location) => ({ location, product: P[location.product_id as keyof typeof P] }));
+    expect(h.result.current.planogram.arrangeFacings(computeShelfLayout(A, pins)!, all)).toBe(2);
+    flush();
+    expect(h.apix.setProductLocation.mock.calls.map(([, b]) => (b as Record<string, unknown>).locationId)).toEqual(['f1', 'n1']); // in the order given
+  });
+});
+

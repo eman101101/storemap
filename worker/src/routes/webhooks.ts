@@ -45,7 +45,8 @@ webhooks.post('/shopify', async (c) => {
 });
 
 /** Stripe webhooks: POST /api/webhooks/stripe. Authenticated by Stripe-Signature
- *  HMAC-SHA256 over the raw body bytes. */
+ *  HMAC-SHA256 over the raw body bytes. An event says which object changed;
+ *  the object is read back from Stripe before anything is stored of it. */
 webhooks.post('/stripe', async (c) => {
   const env = c.env as Env;
   const secret = env.STRIPE_WEBHOOK_SECRET || '';
@@ -63,10 +64,20 @@ webhooks.post('/stripe', async (c) => {
   }
   try {
     const result = await handleStripeWebhookEvent(env, event);
+    // Stripe's object not being the one on record is refused, never applied.
+    // Sending it again would only refuse it again, so it is acknowledged —
+    // and the operator is told, as nothing here will right itself.
+    if (result.rejected) {
+      const detail = `Stripe webhook rejected (${String(event?.type)}): ${String(result.rejected)}`;
+      console.error(detail);
+      void reportError(new Error(detail), { request: c, tags: { webhook: 'stripe', event_type: event?.type, event: event?.id } }, env, executionCtxOf(c));
+    }
     return json(c, 200, { ok: true, result });
   } catch (err) {
     console.error('Stripe webhook failed:', (err as Error).message);
     void reportError(err, { request: c, tags: { webhook: 'stripe', event_type: event?.type, event: event?.id } }, env, executionCtxOf(c));
+    // not a 2xx: whatever could not be applied — a record not ready, Stripe
+    // not answering, a write that failed — Stripe sends again
     return fail(c, 500, 'Webhook could not be processed', { ok: false });
   }
 });

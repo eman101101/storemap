@@ -203,7 +203,8 @@ export default function CsvImportModal({
         <form onSubmit={(e) => { e.preventDefault(); run(); }}>
           <p className="muted" style={{ fontSize: 13 }}>
             Columns: <code>name</code>, <code>sku</code>, <code>barcode</code>, <code>brand</code>, <code>price</code>,{' '}
-            <code>quantity</code> (aliases like <code>Product Name</code>, <code>Stock</code>, <code>RRP</code> also work).
+            <code>quantity</code>, <code>minimum</code>, <code>supplier</code>, <code>cost</code> (aliases like <code>Product Name</code>,{' '}
+            <code>Stock</code>, <code>RRP</code> also work).
             Rows with a matching SKU update the existing product.
           </p>
           <div

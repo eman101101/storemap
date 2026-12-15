@@ -1,11 +1,12 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Routes, Route, Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { api } from './api';
+import { api, ApiError, PLAN_LIMIT_MET } from './api';
 import type { AuthInfo } from './types';
 import { AuthContext, LoginModalContext, PlanModalContext, useLoginModal } from './contexts';
 import { ThemeProvider } from './theme';
 import { BlockText } from './components/GridHero';
 import Landing from './components/Landing';
+import WhyMap from './components/WhyMap';
 import LoginModal from './components/Login';
 import ViewerPage from './components/ViewerPage';
 import AccountMenu from './components/AccountMenu';
@@ -19,6 +20,7 @@ const EditorPage = lazy(() => import('./components/EditorPage'));
 const TryEditor = lazy(() => import('./components/TryEditor'));
 const Dashboard = lazy(() => import('./components/Dashboard'));
 const StockPage = lazy(() => import('./components/StockPage'));
+const PrintPage = lazy(() => import('./components/PrintPage'));
 const StoreDirectory = lazy(() => import('./components/StoreDirectory'));
 const InviteAcceptPage = lazy(() => import('./components/Team'));
 
@@ -74,9 +76,9 @@ export default function App() {
     hadUser.current = signedIn;
   }, [auth.user, navigate]);
 
-  // The Photo plan's Stripe Checkout return (?plan=success&session_id=… or
+  // The membership's Stripe Checkout return (?plan=success&session_id=… or
   // ?plan=cancel): confirm the subscription idempotently, refresh the account,
-  // strip the query params, and open the plan modal with the outcome.
+  // strip the query params, and open the plans with the outcome.
   const [planModal, setPlanModal] = useState<{ open: boolean; notice?: string; error?: string }>({ open: false });
   const openPlan = useCallback((error?: string) => setPlanModal({ open: true, error }), []);
   const planCtrl = useMemo(() => ({ openPlan }), [openPlan]);
@@ -101,7 +103,7 @@ export default function App() {
     // the subscription belongs to an account: without one there is nothing to confirm
     if (!auth.user || !sessionId) {
       cleanUrl();
-      setPlanModal({ open: true, error: 'Sign in to see whether the Photo plan is active.' });
+      setPlanModal({ open: true, error: 'Sign in to see whether your membership is active.' });
       return;
     }
     if (confirmedRef.current === sessionId) return;
@@ -111,17 +113,34 @@ export default function App() {
       .then(async (r) => {
         await refresh();
         cleanUrl();
-        const renews = r.photo_plan.renews_at ? new Date(r.photo_plan.renews_at).toLocaleDateString(undefined, { dateStyle: 'long' }) : '';
-        setPlanModal({ open: true, notice: `You're on the Photo plan — ${r.photo_plan.gb} GB of photo storage${renews ? `, renews on ${renews}` : ''}.` });
-      })
-      .catch((e) => {
-        cleanUrl();
+        const m = r.membership;
+        const date = (iso: string) => (iso ? new Date(iso).toLocaleDateString(undefined, { dateStyle: 'long' }) : '');
         setPlanModal({
           open: true,
-          error: e instanceof Error ? e.message : 'Could not confirm the subscription with Stripe',
+          // a trial has just begun, or a membership has just been paid for: say which
+          notice:
+            m.state === 'trial'
+              ? `Your free trial has started — everything is yours until ${date(m.trial_ends_at)}. No card is needed until then.`
+              : `You're a member — ${m.gb} GB of photo storage${m.renews_at ? `, renews on ${date(m.renews_at)}` : ''}.`,
         });
+      })
+      .catch((e: unknown) => {
+        cleanUrl();
+        const message = e instanceof Error ? e.message : 'Could not confirm the subscription with Stripe';
+        // a payment still on its way is not a failure: Stripe says when it clears, and the account follows then
+        const processing = e instanceof ApiError && e.status === 409 && /being processed/.test(message);
+        setPlanModal(processing ? { open: true, notice: message } : { open: true, error: message });
       });
   }, [location.pathname, location.search, loading, auth.user, navigate, refresh]);
+
+  // A limit of the free plan met anywhere (api.ts fires this on a 402 that
+  // carries `upgrade`): the plans are the answer, so they open — with the
+  // server's own sentence — on whichever page made the call.
+  useEffect(() => {
+    const onLimit = (e: Event) => setPlanModal({ open: true, error: (e as CustomEvent<string>).detail });
+    window.addEventListener(PLAN_LIMIT_MET, onLimit);
+    return () => window.removeEventListener(PLAN_LIMIT_MET, onLimit);
+  }, []);
 
   // the context value must be referentially stable, or every useAuth consumer
   // re-renders on each navigation
@@ -140,11 +159,13 @@ export default function App() {
                 <Route path="/" element={<Landing />} />
                 <Route path="/login" element={<LoginEntry />} />
                 <Route path="/invite/:token" element={<InviteAcceptPage />} />
+                <Route path="/why" element={<WhyMap />} />
                 <Route path="/stores" element={<StoreDirectory />} />
                 <Route path="/dashboard" element={<Dashboard />} />
                 <Route path="/try/:slug" element={<TryEditor />} />
                 <Route path="/dashboard/stores/:storeId" element={<EditorPage />} />
                 <Route path="/dashboard/stores/:storeId/stock" element={<StockPage />} />
+                <Route path="/dashboard/stores/:storeId/prints" element={<PrintPage />} />
                 <Route path="/s/:slug" element={<ViewerPage />} />
                 <Route path="*" element={<NotFound />} />
               </Routes>
@@ -180,6 +201,7 @@ function TopNav() {
         <BlockText text="item.place" cell={2.4} />
       </Link>
       <div className="spacer" />
+      <Link to="/why" className="topnav-link">Why map a Store?</Link>
       <Link to="/stores" className="topnav-link">Find a store</Link>
       <AccountMenu />
     </nav>

@@ -9,6 +9,7 @@ import {
 } from '../members';
 import { recordAudit, listAudit } from '../audit';
 import { touchStore } from '../ownership';
+import { memberOnly } from '../membership';
 
 /** The member routes are about one store — `/stores/:id/members…` — with the caller's own role on it. */
 type MemberEnv = AuthedEnv & { Variables: { member: MemberContext } };
@@ -38,11 +39,15 @@ app.get('/stores/:id/members', requireAuth, memberOf('viewer'), async (c) => {
 app.post('/stores/:id/members/invite', requireAuth, memberOf('manager'), async (c) => {
   const env = c.env;
   const m = c.get('member');
+  // inviting is the owner's plan to allow, whoever sends the invitation
+  const owner = await first(env, 'SELECT owner_id FROM stores WHERE id = ?', m.store.id);
+  const limit = await memberOnly(c, env, c.get('config'), String(owner?.owner_id ?? ''), 'team');
+  if (limit) return limit;
   const body = await c.req.json().catch(() => ({}));
   const email = String(body?.email || '').trim().toLowerCase().slice(0, 200);
   const role = String(body?.role || '');
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return badRequest(c, 'A valid email is required');
-  if (!INVITE_ROLES.includes(role)) return badRequest(c, 'Role must be manager, stock or viewer');
+  if (!INVITE_ROLES.includes(role)) return badRequest(c, 'Role must be manager, layout, stock or viewer');
   if (role === 'manager' && m.role !== 'owner') {
     return fail(c, 403, 'Only the owner can invite managers');
   }
@@ -68,7 +73,7 @@ app.patch('/stores/:id/members/:userId', requireAuth, memberOf('owner'), async (
   const m = c.get('member');
   const body = await c.req.json().catch(() => ({}));
   const role = String(body?.role || '');
-  if (!INVITE_ROLES.includes(role)) return badRequest(c, 'Role must be manager, stock or viewer');
+  if (!INVITE_ROLES.includes(role)) return badRequest(c, 'Role must be manager, layout, stock or viewer');
   const row = await first(env, 'SELECT * FROM store_members WHERE store_id = ? AND user_id = ?', m.store.id, c.req.param('userId'));
   if (!row) return notFound(c, 'Member not found');
   await run(env, 'UPDATE store_members SET role = ? WHERE id = ?', role, row.id);

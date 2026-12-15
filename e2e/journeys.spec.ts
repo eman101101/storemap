@@ -3,11 +3,13 @@
  * local R2 behind the same wrangler.jsonc that is deployed. Covers the flows
  * this project checks by hand — shopper search → route → 2D/3D, the
  * multi-stop trip, editor draw → autosave → history, the
- * sign-in surface, and buying the Photo plan with Stripe standing in for itself.
+ * sign-in surface, and the membership — its trial, paying, cancelling — with
+ * Stripe standing in for itself.
  */
 import { test, expect } from '@playwright/test';
 import http from 'node:http';
 import { startServer, type SignedIn, type TestServer } from '../worker/test/harness.ts';
+import { stripeFake } from '../worker/test/helpers/stripe.ts';
 
 const E2E_EMAIL = 'e2e@storemap.test';
 
@@ -169,128 +171,176 @@ test('3D map: WebGL draws it, a search still routes on it, and a device without 
   await expect(map).toHaveAttribute('data-engine', 'webgl');
 });
 
-/* ---- the Photo plan, over the browser, with Stripe standing in for itself ---- */
+/* ---- the membership, over the browser, with Stripe standing in for itself ---- */
 
-/** The calls the plan makes on Stripe's API, plus a "Checkout" page that sends the browser straight back. */
-function stripeStub() {
-  const price = { id: 'price_photo', object: 'price', active: true, unit_amount: 200, currency: 'usd', recurring: { interval: 'month' } };
-  const MONTH = 30 * 24 * 3600;
-  const state = { cancelled: false, successUrl: '' };
-  const sessions = new Map<string, { user: string }>();
-  const app = http.createServer((req, res) => {
-    const url = new URL(req.url || '/', 'http://stripe.test');
-    const reply = (body: unknown) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
-    if (url.pathname === '/v1/prices/price_photo') return reply(price);
-    if (url.pathname === '/v1/checkout/sessions' && req.method === 'POST') {
-      let body = '';
-      req.on('data', (c) => { body += c; });
-      return req.on('end', () => {
-        const params = new URLSearchParams(body);
-        const id = `cs_test_${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`;
-        state.successUrl = (params.get('success_url') || '').replace('{CHECKOUT_SESSION_ID}', id);
-        sessions.set(id, { user: params.get('client_reference_id') || '' });
-        reply({ id, url: `${origin}/pay/${id}` });
-      });
-    }
-    const session = sessions.get(url.pathname.split('/').pop() || '');
-    if (session && url.pathname.startsWith('/v1/checkout/sessions/')) {
-      return reply({
-        id: url.pathname.split('/').pop(), mode: 'subscription', payment_status: 'paid',
-        customer: 'cus_test_e2e', subscription: 'sub_test_e2e_12345678',
-        metadata: { user_id: session.user }, client_reference_id: session.user,
-      });
-    }
-    if (url.pathname === '/v1/subscriptions/sub_test_e2e_12345678') {
-      const periodEnd = Math.floor(Date.now() / 1000) + MONTH;
-      if (req.method === 'POST') {
-        let body = '';
-        req.on('data', (c) => { body += c; });
-        return req.on('end', () => {
-          state.cancelled = new URLSearchParams(body).get('cancel_at_period_end') === 'true';
-          reply({ id: 'sub_test_e2e_12345678', status: 'active', current_period_end: periodEnd, cancel_at: state.cancelled ? periodEnd : null });
-        });
+/** Stripe's API on a local port, as the membership uses it (see
+ *  worker/test/helpers/stripe.ts) — with a "Checkout" page of its own: one
+ *  that is paid for at once and sends the browser straight back. */
+async function stripeStandIn() {
+  const stripe = stripeFake();
+  const server = http.createServer((req, res) => {
+    void stripe.serve(req, res).then((answered) => {
+      if (answered) return;
+      const url = new URL(req.url || '/', 'http://stripe.test');
+      const session = stripe.sessions.get(url.pathname.split('/').pop() || '');
+      if (url.pathname.startsWith('/pay/') && session) {
+        stripe.pay(session.id);
+        res.writeHead(302, { location: session.success_url });
+        return res.end();
       }
-      return reply({ id: 'sub_test_e2e_12345678', status: 'active', current_period_end: periodEnd, cancel_at: state.cancelled ? periodEnd : null });
-    }
-    // Stripe Checkout itself, as far as this suite is it: a page that completes at once
-    if (url.pathname.startsWith('/pay/')) {
-      res.writeHead(302, { location: state.successUrl });
-      return res.end();
-    }
-    res.writeHead(500, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ error: { message: `no stub for ${req.method} ${url.pathname}` } }));
+      res.writeHead(500);
+      res.end();
+    });
   });
-  let origin = '';
-  return {
-    state,
-    listen: () => new Promise<string>((resolve) => app.listen(0, '127.0.0.1', () => {
-      origin = `http://127.0.0.1:${(app.address() as { port: number }).port}`;
-      resolve(origin);
-    })),
-    close: () => new Promise<void>((resolve) => app.close(() => resolve())),
-  };
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  // a Checkout Session's link leads to the stand-in's own page, not Stripe's
+  stripe.links.checkout = (id) => `${origin}/pay/${id}`;
+  return { stripe, origin, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
 }
 
-test.describe('the Photo plan', () => {
+test.describe('the membership', () => {
   let billing: TestServer;
-  let buyer: SignedIn;
-  const stub = stripeStub();
+  let triallist: SignedIn;
+  let payer: SignedIn;
+  let trier: SignedIn;
+  let stripe: ReturnType<typeof stripeFake>;
+  let standIn: Awaited<ReturnType<typeof stripeStandIn>> | null = null;
+  /** The subscription the last checkout made. */
+  const lastSubscription = () => [...stripe.subscriptions.values()].at(-1)!;
 
   test.beforeAll(async () => {
-    const origin = await stub.listen();
-    billing = await startServer({
-      STRIPE_SECRET_KEY: 'sk_test_e2e',
-      STRIPE_PHOTO_PRICE_ID: 'price_photo',
-      STRIPE_API_BASE: `${origin}/v1`,
-    });
-    buyer = await billing.signIn('buyer@storemap.test', 'Buyer');
+    standIn = await stripeStandIn();
+    stripe = standIn.stripe;
+    // no Prices named: the Worker makes the membership's products in Stripe itself
+    billing = await startServer({ STRIPE_SECRET_KEY: 'sk_test_e2e', STRIPE_API_BASE: `${standIn.origin}/v1` });
+    triallist = await billing.signIn('trial@storemap.test', 'Triallist');
+    payer = await billing.signIn('payer@storemap.test', 'Payer');
+    trier = await billing.signIn('trier@storemap.test', 'Trier');
   });
   test.afterAll(async () => {
     await billing?.close();
-    await stub.close();
+    await standIn?.close();
   });
 
-  test('buy it: Subscribe → Stripe → back home with 10 GB; then cancel and resume', async ({ page }) => {
-    const at2 = (pathname: string) => billing.origin + pathname;
-    await page.context().addCookies([{ name: 'st_session', value: buyer.token, url: billing.origin }]);
-    await page.goto(at2('/dashboard'));
+  /** The plans dialog, opened from the account menu; `planItem` is the menu's line about the plan. */
+  async function openPlans(page: import('@playwright/test').Page, who: SignedIn) {
+    await page.context().addCookies([{ name: 'st_session', value: who.token, url: billing.origin }]);
+    await page.goto(billing.origin + '/dashboard');
     await page.getByRole('button', { name: 'Account' }).click();
-    const planItem = page.getByRole('menuitem', { name: /^Photo plan/ });
-    await expect(planItem).toContainText('200 MB free');
-    await planItem.click();
-    const dialog = page.getByRole('dialog', { name: 'Plans & photo storage' });
-    await expect(dialog.getByText('$2.00 / month', { exact: true })).toBeVisible();
-    await expect(dialog.getByText('10 GB of photo storage — 51× the free allowance')).toBeVisible();
-    // off to "Stripe", which sends the browser straight back to where it was
-    await dialog.getByRole('button', { name: 'Subscribe · $2.00 / month' }).click();
+    const planItem = page.getByRole('menuitem', { name: /^Plan · / });
+    await expect(planItem).toBeVisible();
+    return { planItem, open: async () => { await planItem.click(); return page.getByRole('dialog', { name: 'Plans' }); } };
+  }
+
+  test('the free plan is explained first — with how much of it is used — and a first checkout starts 30 free days, no card asked for', async ({ page }) => {
+    const { planItem, open } = await openPlans(page, triallist);
+    await expect(planItem).toContainText('Plan · Free · ');
+    const dialog = await open();
+    await expect(dialog.getByText('$20 a year · $2 a month')).toBeVisible();
+    await expect(dialog.getByText('0 of 1 store · 0 of 500 products')).toBeVisible(); // a new account, and what it may add
+    await expect(dialog.getByText('Tax, where it applies, is worked out by Stripe at checkout.')).toBeVisible(); // Stripe is the merchant of record
+    // off to "Stripe", which asks for nothing and sends the browser straight back to where it was
+    await dialog.getByRole('button', { name: 'Start 30 days free — no card' }).click();
     await expect(page).toHaveURL(/\/dashboard\?plan=success&session_id=cs_test_/, { timeout: 15_000 });
-    // the return confirms the subscription; the query is stripped and the plan modal explains
-    await expect(page.getByRole('dialog', { name: 'Plans & photo storage' })).toContainText("You're on the Photo plan — 10 GB of photo storage", { timeout: 10_000 });
+    // the membership's product was made in Stripe for it, with a tax code, and the checkout is a Managed Payments one
+    expect(stripe.on('/products')[0].body.get('tax_code')).toBe('txcd_10103001');
+    const asked = stripe.on('/checkout/sessions')[0];
+    expect(asked.apiVersion).toBe('2026-02-25.preview');
+    expect(asked.body.get('managed_payments[enabled]')).toBe('true');
+    expect(asked.idempotencyKey).toBe(asked.body.get('client_reference_id')); // the record made before the call
+    // nothing is collected until the trial ends
+    expect(lastSubscription().status).toBe('trialing');
+    // the return confirms the trial; the query is stripped and the plans dialog says where things stand
+    await expect(page.getByRole('dialog', { name: 'Plans' })).toContainText('Your free trial has started — everything is yours until', { timeout: 10_000 });
+    await expect(page.getByRole('dialog', { name: 'Plans' })).toContainText('No card is needed until then.');
     await expect(page).toHaveURL(/\/dashboard$/, { timeout: 10_000 });
     await page.getByRole('button', { name: 'Close', exact: true }).click();
-    // the quota followed: the menu counts what is left of 10 GB
+    // the menu counts the days, and the limits are lifted: no free-plan banner
     await page.getByRole('button', { name: 'Account' }).click();
-    await expect(planItem).toContainText('10 GB left');
+    await expect(planItem).toContainText(/Plan · Free trial, (29|30) days left/); // 30 whole days, from now
     await planItem.click();
-    await expect(dialog.getByText('Active')).toBeVisible();
-    await expect(dialog.getByText(/Renews on /)).toBeVisible();
-    await dialog.getByRole('button', { name: 'Cancel plan' }).click();
-    await expect(dialog.getByText(/^The Photo plan will end on /)).toBeVisible();
+    await expect(dialog.getByText('Free trial')).toBeVisible();
     await expect(dialog.getByText(/Ends on /)).toBeVisible();
-    await dialog.getByRole('button', { name: 'Resume the plan' }).click();
-    await expect(dialog.getByText(/^The Photo plan will renew on /)).toBeVisible();
-    expect(stub.state.cancelled).toBe(false);
+    await expect(dialog.getByText(/Add a card before the trial ends/)).toBeVisible();
+    await expect(dialog.getByRole('button', { name: /Start 30 days|Join ·/ })).toHaveCount(0); // one trial to an account
+    // the trial can be let go: nothing is ever charged
+    await dialog.getByRole('button', { name: 'Cancel the trial' }).click();
+    await expect(dialog.getByText(/^The trial will end on /)).toContainText('nothing is charged');
+    expect(lastSubscription().cancel_at_period_end).toBe(true);
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(page.getByText(/^Free plan/)).toHaveCount(0);
   });
 
-  test('without Stripe the plan is explained, but not sold', async ({ page }) => {
+  test('the trial can be skipped: pay at once — then cancel, and resume', async ({ page }) => {
+    const { open } = await openPlans(page, payer);
+    const dialog = await open();
+    await dialog.getByRole('button', { name: '$2 a month' }).click();
+    await dialog.getByRole('button', { name: 'Skip the trial and pay $2 a month now' }).click();
+    await expect(page).toHaveURL(/\/dashboard\?plan=success&session_id=cs_test_/, { timeout: 15_000 });
+    const paid = lastSubscription();
+    expect(paid.status).toBe('active');
+    expect(paid.items.data[0].price.recurring.interval).toBe('month');
+    await expect(page.getByRole('dialog', { name: 'Plans' })).toContainText("You're a member —", { timeout: 10_000 });
+    await expect(page).toHaveURL(/\/dashboard$/, { timeout: 10_000 });
+    await expect(dialog.getByText('Active')).toBeVisible();
+    await expect(dialog.getByText(/Renews on /)).toBeVisible();
+    await dialog.getByRole('button', { name: 'Cancel membership' }).click();
+    await expect(dialog.getByText(/^The membership will end on /)).toBeVisible();
+    await expect(dialog.getByText(/Ends on /)).toBeVisible();
+    expect(paid.cancel_at_period_end).toBe(true);
+    await dialog.getByRole('button', { name: 'Resume the membership' }).click();
+    await expect(dialog.getByText(/^The membership will renew on /)).toBeVisible();
+    expect(paid.cancel_at_period_end).toBe(false);
+  });
+
+  test('an answer lost on the way is asked for again under the same name — and is the same checkout, not a second one', async ({ page }) => {
+    const names: string[] = [];
+    let dropped = false;
+    await page.route('**/api/auth/plan/checkout', async (route) => {
+      names.push(String(route.request().postDataJSON().requestKey));
+      const answer = await route.fetch(); // the Worker records the checkout, asks Stripe, saves the session…
+      if (!dropped) {
+        dropped = true;
+        return route.abort('failed'); // …and its answer never reaches the browser
+      }
+      return route.fulfill({ response: answer });
+    });
+    const sessionsBefore = stripe.sessions.size;
+    const askedBefore = stripe.on('/checkout/sessions').length;
+    const { open } = await openPlans(page, trier);
+    const dialog = await open();
+    await dialog.getByRole('button', { name: 'Start 30 days free — no card' }).click();
+    await expect(page).toHaveURL(/\/dashboard\?plan=success&session_id=cs_test_/, { timeout: 15_000 });
+    expect(names).toHaveLength(2); // the page asked again…
+    expect(names[1]).toBe(names[0]); // …under the same name
+    // the first request had completed: the second is answered from the record, and Stripe is asked for nothing again
+    expect(stripe.on('/checkout/sessions')).toHaveLength(askedBefore + 1);
+    expect(stripe.sessions.size).toBe(sessionsBefore + 1);
+    expect(await billing.env.DB.prepare('SELECT COUNT(*) AS n FROM membership_checkouts WHERE user_id = ?').bind(trier.user.id).first()).toEqual({ n: 1 });
+    await expect(page.getByRole('dialog', { name: 'Plans' })).toContainText('Your free trial has started', { timeout: 10_000 });
+  });
+
+  test('without Stripe the plans are explained, but nothing is sold', async ({ page }) => {
     await page.context().addCookies([{ name: 'st_session', value: owner.token, url: server.origin }]);
     await page.goto(at('/dashboard'));
     await page.getByRole('button', { name: 'Account' }).click();
-    await page.getByRole('menuitem', { name: /^Photo plan/ }).click();
-    const dialog = page.getByRole('dialog', { name: 'Plans & photo storage' });
-    await expect(dialog.getByText('Free w/ 1000 Photos')).toBeVisible();
-    await expect(dialog.getByText(/isn't on sale on this instance/)).toBeVisible();
-    await expect(dialog.getByRole('button', { name: /Subscribe/ })).toHaveCount(0);
+    await page.getByRole('menuitem', { name: /^Plan · / }).click();
+    const dialog = page.getByRole('dialog', { name: 'Plans' });
+    await expect(dialog.getByText('Yours for good')).toBeVisible();
+    await expect(dialog.getByText(/aren't on sale on this instance/)).toBeVisible();
+    await expect(dialog.getByRole('button', { name: /Start 30 days|Join ·|Skip the trial/ })).toHaveCount(0);
+  });
+
+  test('“Why map a Store?” is a header link away: four short paragraphs, each with a picture, ending on the free plan', async ({ page }) => {
+    await page.goto(at('/'));
+    await page.getByRole('link', { name: 'Why map a Store?' }).first().click();
+    await expect(page).toHaveURL(/\/why$/);
+    await expect(page.getByRole('heading', { level: 1, name: 'Why map a Store?' })).toBeVisible();
+    await expect(page.locator('.why-step')).toHaveCount(4);
+    await expect(page.locator('.why-step svg').first()).toBeVisible();
+    await page.getByRole('button', { name: 'See the plans' }).click();
+    await expect(page.getByRole('dialog', { name: 'Plans' })).toBeVisible();
   });
 });
 

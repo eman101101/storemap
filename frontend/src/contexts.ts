@@ -1,6 +1,6 @@
 /**
  * The three app-wide contexts: who is signed in, the sign-in popup and the
- * Photo-plan popup. They live apart from the router (App.tsx) — the pages the
+ * plans popup. They live apart from the router (App.tsx) — the pages the
  * router renders read them, so defining them there had every reader importing
  * the router and the router importing every reader.
  */
@@ -23,7 +23,7 @@ export const LoginModalContext = createContext<LoginModalCtrl>({ openLogin: () =
 export const useLoginModal = () => useContext(LoginModalContext);
 
 interface PlanModalCtrl {
-  /** Open the Photo plan — from wherever the server refused a photo for lack of space. */
+  /** Open the plans — from the Account menu, or wherever the server refused something for lack of a plan. */
   openPlan: (error?: string) => void;
 }
 export const PlanModalContext = createContext<PlanModalCtrl>({ openPlan: () => {} });

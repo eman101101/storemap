@@ -110,10 +110,12 @@ describe('setStock over HTTP', () => {
 describe('catalog.csv on D1', () => {
   /** The export as it was built before it streamed: one SELECT over the whole store, then toCsv. */
   const ONE_SHOT = `SELECT p.name, p.brand, p.sku, p.barcode, p.price, c.name AS category,
-       COALESCE(sl.quantity, '') AS quantity
+       COALESCE(sl.quantity, '') AS quantity, COALESCE(sl.reorder_point, '') AS minimum,
+       COALESCE(s.name, '') AS supplier, COALESCE(p.cost_price, '') AS cost
      FROM products p
      LEFT JOIN categories c ON c.id = p.category_id
      LEFT JOIN stock_levels sl ON sl.product_id = p.id
+     LEFT JOIN suppliers s ON s.id = p.supplier_id
      WHERE p.store_id = ? ORDER BY p.name COLLATE NOCASE`;
 
   it('streams out a page at a time, byte for byte as the one-shot builder wrote it', async () => {

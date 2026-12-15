@@ -1,8 +1,8 @@
 /**
  * The Account menu — the one control in the site's top bar. "Account" opens a
  * dropdown with everything account-level in one place: the light/dark
- * toggle, sign in (or, once signed in, the owner's pages and sign out), FAQ
- * and Settings. (The shopper's store view has no site chrome and keeps its
+ * toggle, sign in (or, once signed in, the owner's pages, the plan and sign
+ * out), FAQ and Settings. (The shopper's store view has no site chrome and keeps its
  * own compact theme toggle — see ThemeSettings.)
  */
 import { useEffect, useRef, useState } from 'react';
@@ -12,7 +12,7 @@ import { logoutHanko } from '../lib/hankoSession';
 import { useAuth, useLoginModal } from '../contexts';
 import { useTheme } from '../theme';
 import { FaqModal, SettingsModal } from './Help';
-import PricingModal, { photoSize } from './PricingModal';
+import PricingModal, { photoSize, daysUntil } from './PricingModal';
 import { MOON_ICON, SUN_ICON } from './ThemeSettings';
 
 const ACCOUNT_ICON = (
@@ -62,8 +62,16 @@ export default function AccountMenu() {
     await refresh(); // or the avatar stays and authed calls keep 401ing
     navigate('/');
   };
-  const freeBytes = (user?.photo_bytes_quota ?? 0) - (user?.photo_bytes_used ?? 0);
-  const planLine = `Photo plan · ${photoSize(Math.max(0, freeBytes))} ${user?.photo_plan?.active ? 'left' : 'free'}`;
+  // the plan the account is on: the trial and how long it has, a member, or the free plan
+  const plan = user?.membership;
+  const photosLeft = photoSize(Math.max(0, (user?.photo_bytes_quota ?? 0) - (user?.photo_bytes_used ?? 0)));
+  const trialLeft = plan?.trial_ends_at ? Math.max(0, daysUntil(plan.trial_ends_at)) : 0;
+  const planLine =
+    plan?.state === 'trial'
+      ? `Plan · Free trial, ${trialLeft === 1 ? '1 day' : `${trialLeft} days`} left`
+      : plan?.active
+        ? 'Plan · Member'
+        : `Plan · Free · ${photosLeft} of photos left`;
 
   return (
     <div className="nav-user" ref={rootRef}>

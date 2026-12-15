@@ -164,7 +164,7 @@ export function pinInShelf(shelf: MapElement, pin: ShelfPin, tol = 0.35): boolea
  * everything is placed by its real pin coordinates, so what you see is what
  * the shopper sees on the map.
  */
-export function computeShelfLayout(shelf: MapElement, pins: ShelfPin[]): ShelfLayout | null {
+export function computeShelfLayout(shelf: MapElement, pins: ShelfPin[], { fitRows = true }: { fitRows?: boolean } = {}): ShelfLayout | null {
   if (shelf.shape !== 'rect') return null;
   const r = shelf.geom;
   const meta = metaOf(shelf);
@@ -221,11 +221,15 @@ export function computeShelfLayout(shelf: MapElement, pins: ShelfPin[]): ShelfLa
   // hold a dozen on a row. Fit the row by scaling its facings' widths down
   // together (their proportions kept), so what is drawn can be read and
   // clicked. A row that already fits is left exactly as its facings say.
+  // (`fitRows` off: a layout for autoArranged, which must see the facings'
+  // own widths to share the whole shelf out.)
   const rowWidth = new Map<number, number>();
   for (const s of slots) rowWidth.set(s.level, (rowWidth.get(s.level) ?? 0) + s.facingWidth);
-  for (const s of slots) {
-    const total = rowWidth.get(s.level) ?? 0;
-    if (total > width) s.facingWidth = (s.facingWidth * width) / total;
+  if (fitRows) {
+    for (const s of slots) {
+      const total = rowWidth.get(s.level) ?? 0;
+      if (total > width) s.facingWidth = (s.facingWidth * width) / total;
+    }
   }
 
   const bays: ShelfBay[] = Array.from({ length: bayCount }, (_, i) => ({
@@ -456,4 +460,71 @@ function clampNum(v: unknown, min: number, max: number): number | null {
   const n = asNumber(v);
   if (n === undefined) return null;
   return Math.min(max, Math.max(min, n));
+}
+
+/** A shelf's facings as autoArranged places them. */
+export interface AutoArrangement {
+  slots: ShelfSlot[];
+  /** the planogram they fill: its length as it stands — arranging never changes it */
+  width: number;
+  /** how many rows they take — the shelf's own count, or more */
+  levels: number;
+}
+
+/**
+ * Arrange a shelf's facings automatically, from the items on it — the order a
+ * shelf is dressed in. Each category stands together in a block of its own
+ * (by name; items with no category go last), and within a block by brand,
+ * then name. The blocks are then flowed onto the boards like a stocked shelf:
+ * the bottom row from the left end, the next row up when that one is full,
+ * every facing at its own width (the width it was given — `layout` here is
+ * built with `fitRows` off, so no row has been shrunk to fit already). A
+ * block never straddles two rows while it would fit whole on a row of its own.
+ *
+ * The planogram keeps its length. A shelf too full for it is filled evenly
+ * instead: every facing is narrowed by the same share, so the rows fill edge
+ * to edge and nothing piles up. (A block may straddle two rows then — the
+ * shelf is packed.) A block that starts a row of its own can take the count
+ * of rows past the shelf's: the arrangement says so in `levels`.
+ *
+ * Pure: the caller writes the places to the pins (usePlanogramEditor). (E4)
+ */
+export function autoArranged(layout: ShelfLayout): AutoArrangement {
+  const slots = layout.bays.flatMap((b) => b.slots);
+  const levels = Math.max(1, layout.levels);
+  const width = layout.width;
+  const blockOf = (s: ShelfSlot) => (s.product.category_name ?? '').trim();
+  const blocks = new Map<string, ShelfSlot[]>();
+  for (const s of slots) blocks.set(blockOf(s), [...(blocks.get(blockOf(s)) ?? []), s]);
+  // "": no category — after every named one
+  const inOrder = [...blocks.keys()]
+    .sort((a, b) => (a && b ? a.localeCompare(b) : a ? -1 : b ? 1 : 0))
+    .map((key) =>
+      (blocks.get(key) ?? []).sort(
+        (a, b) => (a.product.brand ?? '').localeCompare(b.product.brand ?? '') || a.product.name.localeCompare(b.product.name)
+      )
+    );
+
+  const total = slots.reduce((n, s) => n + s.facingWidth, 0);
+  const fit = total > width * levels ? (width * levels) / total : 1;
+
+  const placed: ShelfSlot[] = [];
+  let level = 1;
+  let x = 0;
+  const nextRow = () => {
+    level += 1;
+    x = 0;
+  };
+  for (const block of inOrder) {
+    const blockWidth = block.reduce((n, s) => n + s.facingWidth * fit, 0);
+    // a block about to straddle two rows starts a row of its own, if it fits on one
+    if (fit === 1 && x > 0 && x + blockWidth > width + 1e-6 && blockWidth <= width + 1e-6) nextRow();
+    for (const s of block) {
+      const w = s.facingWidth * fit;
+      if (x > 0 && x + w > width + 1e-6) nextRow();
+      placed.push({ ...s, u: (x + w / 2) / width, level, facingWidth: w });
+      x += w;
+    }
+  }
+  return { slots: placed, width, levels: Math.max(levels, placed.length ? level : 1) };
 }

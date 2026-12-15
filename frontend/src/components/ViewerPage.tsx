@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, ApiError } from '../api';
+import BarcodeScanner from './BarcodeScanner';
 import MapCanvas from './MapCanvas';
 import { shelfContaining } from '../lib/departments';
 import Map3D from './Map3D';
@@ -98,6 +99,9 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   const [error, setError] = useState('');
   const [q, setQ] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  // the camera is open on a barcode; and what became of the last one read
+  const [scanning, setScanning] = useState(false);
+  const [scanNote, setScanNote] = useState('');
   // A store too big for its map lists the items it has loaded while nothing
   // is searched, this many at a time. "Show more" at the end of the list
   // brings the next of them, and asks the server for a page only once all
@@ -289,6 +293,22 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   // through every item as one trip. Payload items resolve at once; catalogue
   // items (not in the payload) are asked of the server, as ?p= does. Entries
   // that match nothing are listed so the shopper knows what was not found.
+  // /s/:slug?q=<words> — a search waiting in the link. A printed category
+  // label sends the shopper here with the category's name: it goes into the
+  // box, and the answers open under it. Once per link: changing the search
+  // afterwards is the shopper's own doing.
+  // A10: /s/:slug?q=<words> opens the map with a search waiting — what a printed
+  // category label leaves in the box
+  const qAsked = useRef('');
+  useEffect(() => {
+    const asked = params.get('q');
+    // a label's text, not a page of it: the box holds 80 characters
+    if (!data || !asked || asked.length > 80 || qAsked.current === `${slug}:${asked}`) return;
+    qAsked.current = `${slug}:${asked}`;
+    setQ(asked);
+    setSearchOpen(true);
+  }, [data, params, slug]);
+
   useEffect(() => {
     const list = params.get('list');
     if (!data || listSeeded.current || !list) return;
@@ -795,6 +815,26 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   nearestFacingRef.current = nearestFacing;
   focusResultRef.current = focusResult;
 
+  /** A9: a barcode read off the pack — the server names the item, and the map
+   *  goes to it as if it had been searched for. An item the store does not
+   *  carry is said so under the search box — nothing else moves. */
+  const scanned = async (code: string) => {
+    setScanning(false);
+    if (!data) return;
+    const seq = ++focusSeq.current;
+    try {
+      const { product, facings } = await api.publicLookup(data.store.slug, code);
+      // where it faces is in hand already: the map will not ask again
+      facingsOf.current.set(product.id, facings);
+      if (seq !== focusSeq.current) return;
+      setScanNote('');
+      focusResult(product);
+    } catch {
+      if (seq !== focusSeq.current) return;
+      setScanNote(`No ${tv(data.store, 'item')} here has that barcode.`);
+    }
+  };
+
   const focusRemote = async (product: Product, picked: ProductLocation | null): Promise<void> => {
     if (!data) return;
     const seq = ++focusSeq.current;
@@ -1176,6 +1216,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
             activeSectionKey={section?.key ?? null}
             open={searchOpen}
             setOpen={setSearchOpen}
+            onScan={() => setScanning(true)}
             placeholder={`Search for ${withArticle(tv(data?.store, 'item'))}… e.g. ${tv(data?.store, 'example')}`}
             focusedId={focusPinLocationId}
             // under the list of a store too big for its map: the next of its items, a page at a time
@@ -1212,6 +1253,13 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
 
         {/* the stack: on a phone these share the bottom-left, one above the other — display: contents elsewhere */}
         <div className="viewer-stack">
+          {/* a barcode the store does not carry — said here, where the shopper is looking */}
+          {scanNote && (
+            <div className="viewer-note" role="status">
+              {scanNote}
+              <button type="button" className="route-badge-x" onClick={() => setScanNote('')} aria-label="Dismiss">✕</button>
+            </div>
+          )}
           {activeRoute && !hasSearch && (
             <div className="route-badge">
               <span className="route-badge-dot" aria-hidden />
@@ -1345,6 +1393,9 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
           {reportProduct && slug && (
             <ReportModal slug={slug} product={reportProduct} onClose={() => setReportProduct(null)} />
           )}
+
+          {/* the camera on a barcode, until one is read or the shopper closes it */}
+          {scanning && <BarcodeScanner onCode={scanned} onClose={() => setScanning(false)} />}
 
           {/* A1/A2/A3: multi-stop trip panel — and the "not in this store" note
               stacked above it. One positioned wrapper: the note follows the

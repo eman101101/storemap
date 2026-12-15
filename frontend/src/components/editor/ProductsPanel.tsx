@@ -343,7 +343,7 @@ export function ProductModal({
   const [imgBusy, setImgBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  // the last photo was refused for lack of storage: the error comes with a way to the Photo plan
+  // the last photo was refused for lack of storage: the error comes with a way to the plans
   const [needPlan, setNeedPlan] = useState(false);
   const { openPlan } = usePlanModal();
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -602,7 +602,7 @@ export function ProductModal({
             <span style={{ flex: 1, minWidth: 200 }}>{error}</span>
             {needPlan && (
               <button type="button" className="btn sm" onClick={() => { onClose(); openPlan(error); }}>
-                See the Photo plan
+                See plans
               </button>
             )}
           </div>

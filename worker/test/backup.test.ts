@@ -922,11 +922,12 @@ describe('reading within the query budget', () => {
     const sql = chunks.join('');
     const pages = Object.values(plan.pages).reduce((sum, n) => sum + n, 0);
     expect(pages).toBeGreaterThan(10);
-    // three for the schema and the plan (every table's columns and keys in one
-    // batch), then one query per read batch: far inside the 50 the Free plan allows
+    // four for the schema and the plan (every table's columns and keys, two
+    // statements a table, in as many batches as that takes), then one query per
+    // read batch: far inside the 50 the Free plan allows
     expect(plan.reads.length).toBeLessThanOrEqual(8);
     expect(spy.queries[0]).toMatch(/FROM sqlite_master m/);
-    expect(spy.queries.slice(1)).toEqual([...Array(plan.reads.length + 2).fill('batch')]);
+    expect(spy.queries.slice(1)).toEqual([...Array(plan.reads.length + 3).fill('batch')]);
     expect(spy.queries.length).toBeLessThanOrEqual(44);
     // the pages of a dozen narrow tables are one query; a wide one's are its own
     expect(plan.reads.length).toBeLessThan(pages);

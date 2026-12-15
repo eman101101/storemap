@@ -35,18 +35,24 @@ describe('auth routes (Worker)', () => {
     }
   });
 
-  it('/me tells the browser which sign-in to show, and whether the Photo plan is for sale here', async () => {
+  it('/me tells the browser which sign-in to show, and whether the membership is for sale here', async () => {
     const res = await request(authApp(), '/api/auth/me');
     expect(res.status).toBe(200);
-    const body = (await res.json()) as { providers: Record<string, unknown>; user: unknown };
-    expect(Object.keys(body.providers).sort()).toEqual(['hanko', 'hankoApiUrl', 'photoPlan']);
-    expect(body.providers.photoPlan).toEqual({ available: false, priceCents: 200, gb: 10 });
+    const body = (await res.json()) as { providers: Record<string, any>; user: unknown };
+    expect(Object.keys(body.providers).sort()).toEqual(['hanko', 'hankoApiUrl', 'membership']);
+    // where nothing is for sale there are no limits: every account has everything
+    expect(body.providers.membership).toEqual({
+      available: false, trialDays: 30, gb: 10, prices: { year: { priceCents: 2000 }, month: { priceCents: null } },
+      free: { stores: 1, products: 500, limited: false },
+    });
     expect(body.user).toBeNull();
 
-    // the plan is for sale only with both the key and the plan's Price
-    const half = await request(authApp({ STRIPE_SECRET_KEY: 'sk_test_x' }), '/api/auth/me');
-    expect(((await half.json()) as any).providers.photoPlan.available).toBe(false);
-    const whole = await request(authApp({ STRIPE_SECRET_KEY: 'sk_test_x', STRIPE_PHOTO_PRICE_ID: 'price_photo' }), '/api/auth/me');
-    expect(((await whole.json()) as any).providers.photoPlan.available).toBe(true);
+    // the membership is for sale once the key is set — the free plan's limits
+    // with it — and both intervals with it: the Prices to sell by are the
+    // app's to make in Stripe, or the operator's where they name them
+    const keyed = await request(authApp({ STRIPE_SECRET_KEY: 'sk_test_x' }), '/api/auth/me');
+    expect(((await keyed.json()) as any).providers.membership).toMatchObject({
+      available: true, prices: { year: { priceCents: 2000 }, month: { priceCents: 200 } }, free: { limited: true },
+    });
   });
 });

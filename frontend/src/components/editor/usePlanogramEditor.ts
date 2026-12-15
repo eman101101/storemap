@@ -1,12 +1,13 @@
 /** The planogram editor's actions on the shelf being edited: moving, copying
- *  and removing a facing, and the shelf's planogram options (length, row
- *  height, rows, default view — all planogram-only, never its footprint). */
+ *  and removing a facing, arranging the whole shelf automatically, and the
+ *  shelf's planogram options (length, row height, rows, default view — all
+ *  planogram-only, never its footprint). */
 import { useCallback, type Dispatch, type SetStateAction } from 'react';
 import type { EditorApi } from '../../localStore';
-import { facingFootprints, findFreeFacingU, shelfLocalToWorld, worldToShelfLocal } from '../../lib/shelfLayout';
-import { locationFlags, metaOf, type Floor, type MapElement, metaNumber } from '../../types';
+import { autoArranged, facingFootprints, findFreeFacingU, shelfLocalToWorld, worldToShelfLocal, type ShelfLayout } from '../../lib/shelfLayout';
+import { locationFlags, metaOf, type Floor, type MapElement, type ProductLocation, metaNumber } from '../../types';
 import type { ChangeElements } from './shared';
-import type { PinStore } from './usePinStore';
+import type { PinSave, PinStore } from './usePinStore';
 
 export function usePlanogramEditor({
   apix, floor, floorElements, changeElements, shelfPreview, pins, selectedPinProductId, setSelectedPinProductId,
@@ -21,7 +22,7 @@ export function usePlanogramEditor({
   selectedPinProductId: string | null;
   setSelectedPinProductId: Dispatch<SetStateAction<string | null>>;
 }) {
-  const { locations, setLocations, ownerOf, stampOwner, forgetOwner, promoteGroupPin, persistPinUpdate } = pins;
+  const { locations, setLocations, ownerOf, stampOwner, forgetOwner, promoteGroupPin, persistPinUpdate, schedulePinSaves } = pins;
 
   /** File a change to the edited shelf's planogram options (kept in its meta). */
   const setShelfMeta = useCallback((patch: Record<string, unknown>, label: string) => {
@@ -89,6 +90,54 @@ export function usePlanogramEditor({
     }
   }, [locations, apix, setLocations, forgetOwner, promoteGroupPin, selectedPinProductId, setSelectedPinProductId]);
 
+  /**
+   * Arrange the shelf automatically, from the items on it (lib/shelfLayout:
+   * autoArranged): every facing is put in its new place on the map, at once,
+   * and saved with the queue the drags use. `layout` is the shelf's with
+   * `fitRows` off — the facings at the widths they were given. `facings` are
+   * the shelf's facings as they stand now — the ones in the store, plus any
+   * just added whose rows the store has not handed back yet.
+   * (B12)
+   */
+  const arrangeFacings = useCallback((layout: ShelfLayout, facings: ProductLocation[]) => {
+    if (!shelfPreview || shelfPreview.shape !== 'rect') return 0;
+    const r = shelfPreview.geom;
+    const whole = autoArranged(layout);
+    const byId = new Map(whole.slots.map((s) => [s.locationId, s] as const));
+    const saves: PinSave[] = [];
+    const moved = new Map<string, PinSave>();
+    for (const loc of facings) {
+      const s = byId.get(loc.id);
+      if (!s) continue;
+      const m = metaOf(loc);
+      const p = shelfLocalToWorld(r, Math.min(r.w, Math.max(0, s.u * r.w)), r.h / 2);
+      const save: PinSave = {
+        productId: loc.product_id, locationId: loc.id, x: p.x, y: p.y, floorId: loc.floor_id,
+        shelfId: ownerOf(loc) ?? shelfPreview.id,
+        shelfLevel: s.level,
+        facingW: metaNumber(m, 'w'),
+        pinW: metaNumber(m, 'pinW'),
+        pinH: metaNumber(m, 'pinH'),
+      };
+      saves.push(save);
+      moved.set(loc.id, save);
+    }
+    // shown at once where it now stands; the saves go out together, a moment later
+    setLocations((prev) =>
+      prev.map((l) => {
+        const to = moved.get(l.id);
+        return to ? { ...l, x: to.x, y: to.y, meta: JSON.stringify({ ...metaOf(l), shelf_level: to.shelfLevel }) } : l;
+      })
+    );
+    schedulePinSaves(saves);
+    // a block that had to start a row of its own can take the shelf past its rows: it is given them
+    if (whole.levels > layout.levels) setShelfMeta({ levels: Math.min(8, whole.levels) }, 'arrange the planogram');
+    return saves.length;
+  }, [shelfPreview, ownerOf, setLocations, schedulePinSaves, setShelfMeta]);
+
+  /** Arrange the shelf as it stands. */
+  const autoArrange = useCallback((layout: ShelfLayout) => arrangeFacings(layout, locations), [arrangeFacings, locations]);
+
   /** Planogram-only length (metres) — stored as a planogram option on the
    *  shelf's meta. The shelf's footprint on the map is never touched. */
   const resizeShelfArea = useCallback((w: number) => {
@@ -112,7 +161,7 @@ export function usePlanogramEditor({
     setShelfMeta({ planogramView: view }, 'set planogram view');
   }, [setShelfMeta]);
 
-  return { moveFacing, addFacingCopy, removeFacing, resizeShelfArea, setShelfRowH, changeShelfRows, setPlanogramView };
+  return { moveFacing, addFacingCopy, removeFacing, arrangeFacings, autoArrange, resizeShelfArea, setShelfRowH, changeShelfRows, setPlanogramView };
 }
 
 export type PlanogramEditor = ReturnType<typeof usePlanogramEditor>;

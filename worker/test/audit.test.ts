@@ -116,6 +116,8 @@ describe('the actions the log knows', () => {
       'member.invite', 'member.role', 'member.remove', 'member.join',
       'store.delete', 'store.duplicate', 'store.import',
       'shopify.connect', 'shopify.disconnect', 'shopify.sync',
+      'google.connect', 'google.disconnect',
+      'order.create', 'order.send', 'order.receive', 'order.cancel', 'stock.count',
       'apikey.create', 'apikey.revoke',
     ]);
   });

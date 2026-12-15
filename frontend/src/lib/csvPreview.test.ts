@@ -73,9 +73,10 @@ describe('mapColumns — the server’s header aliases, mirrored', () => {
   });
 
   it('names every header it does not know as ignored', () => {
+    // "Qty" is one of the server's own names for the count, as "Stock" is
     expect(mapColumns(['name', 'Qty', 'Description', 'Department'])).toEqual([
       { header: 'name', field: 'name', backup: false },
-      { header: 'Qty', field: null, backup: false },
+      { header: 'Qty', field: 'quantity', backup: false },
       { header: 'Description', field: null, backup: false },
       { header: 'Department', field: null, backup: false },
     ]);
@@ -85,8 +86,9 @@ describe('mapColumns — the server’s header aliases, mirrored', () => {
 describe('previewCsv', () => {
   it('shows the columns, the first five rows, and how many rows there are', () => {
     const p = previewOf('Product Name,Item Code,Stock,Qty\n' + Array.from({ length: 9 }, (_, i) => `Item ${i},S-${i},${i},x`).join('\n'));
-    expect(p.columns.map((c) => `${c.header} → ${c.field}`)).toEqual(['Product Name → name', 'Item Code → sku', 'Stock → quantity', 'Qty → null']);
-    expect(p.ignored).toEqual(['Qty']);
+    // two names for the count: the first with something in its cells is read, the second stands behind it
+    expect(p.columns.map((c) => `${c.header} → ${c.field}`)).toEqual(['Product Name → name', 'Item Code → sku', 'Stock → quantity', 'Qty → quantity']);
+    expect(p.ignored).toEqual([]);
     expect(p.rows).toBe(9);
     expect(p.sample).toHaveLength(5);
     expect(p.sample[4]).toEqual(['Item 4', 'S-4', '4', 'x']);

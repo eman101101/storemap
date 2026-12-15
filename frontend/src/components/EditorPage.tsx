@@ -16,7 +16,7 @@ import { fitCamera, cameraStep, MODERN_THEME, DARK_THEME, type Camera3D } from '
 import { useTheme } from '../theme';
 import { CameraPad, CameraToggle, ZoomPad } from './ui';
 import { EditorTour, GlossaryModal } from './EditorHelp';
-import { shelfLocalToWorld, worldToShelfLocal } from '../lib/shelfLayout';
+import { computeShelfLayout, shelfLocalToWorld, worldToShelfLocal } from '../lib/shelfLayout';
 import { EditorApiContext, TOOL_HINTS } from './editor/shared';
 import { ElementPanel, shiftGeom } from './editor/ElementPanel';
 import { FloorPanel } from './editor/FloorPanel';
@@ -159,6 +159,8 @@ export default function EditorPage({
   const [shelfPreviewId, setShelfPreviewId] = useState<string | null>(null);
   /** shelf whose "＋ Add item" picker is open (renders in front of the planogram modal) */
   const [itemPickerFor, setItemPickerFor] = useState<string | null>(null);
+  // a whole category is on its way onto the shelf: the picker waits for it
+  const [stockingCategory, setStockingCategory] = useState(false);
   // a product pin selected on the map — shows the pin card (size + planogram)
   // in the side panel's Map tab
   const [selectedPinProductId, setSelectedPinProductId] = useState<string | null>(null);
@@ -300,12 +302,12 @@ export default function EditorPage({
   const {
     placeProductId, setPlaceProductId, pinQueue, setPinQueue, newItemAt, setNewItemAt,
     addMode, setAddMode, groupCreatorFor, setGroupCreatorFor, hintFlash,
-    placeProduct, createGroupOnShelf, addExistingToShelf, openNewItemFor,
+    placeProduct, createGroupOnShelf, addExistingToShelf, addManyToShelf, openNewItemFor,
   } = useProductPlacement({
     apix, session, tryMode, store, floor, floorElements, products, categories, setProducts,
     changeElements, setTool, selectPin, pins: pinStore,
   });
-  const { moveFacing, addFacingCopy, removeFacing, resizeShelfArea, setShelfRowH, changeShelfRows, setPlanogramView } = usePlanogramEditor({
+  const { moveFacing, addFacingCopy, removeFacing, autoArrange, arrangeFacings, resizeShelfArea, setShelfRowH, changeShelfRows, setPlanogramView } = usePlanogramEditor({
     apix, floor, floorElements, changeElements, shelfPreview, pins: pinStore, selectedPinProductId, setSelectedPinProductId,
   });
 
@@ -940,6 +942,12 @@ export default function EditorPage({
               onShelfResize={resizeShelfArea}
               onRowHeightChange={setShelfRowH}
               onRowsChange={changeShelfRows}
+              onAutoArrange={() => {
+                // (the shelf is a rectangle here — its planogram is open — so this always
+                // lays out; fitRows off, so the arrangement sees each facing's own width)
+                const layout = computeShelfLayout(shelfPreview, visibleFloorPins, { fitRows: false });
+                if (layout) autoArrange(layout);
+              }}
               onAddItem={() => setItemPickerFor(shelfPreview.id)}
               onEditItem={(productId) => {
                 const p = products.find((x) => x.id === productId) ?? null;
@@ -974,6 +982,22 @@ export default function EditorPage({
                 onPick={(productId) => {
                   addExistingToShelf(productId, pickShelf);
                   setItemPickerFor(null);
+                }}
+                busy={stockingCategory}
+                onPickMany={(ids) => {
+                  // the planogram is made from the items: put them all on the
+                  // shelf, then arrange everything on it — them included
+                  setStockingCategory(true);
+                  void addManyToShelf(ids, pickShelf).then((added) => {
+                    setStockingCategory(false);
+                    setItemPickerFor(null);
+                    const merged = [...locations.filter((l) => !added.some((a) => a.id === l.id)), ...added];
+                    const facings = merged
+                      .map((location) => ({ location, product: products.find((p) => p.id === location.product_id) }))
+                      .filter((x): x is { location: ProductLocation; product: Product } => !!x.product);
+                    const layout = computeShelfLayout(pickShelf, facings, { fitRows: false });
+                    if (layout) arrangeFacings(layout, merged);
+                  });
                 }}
                 onCreateNew={() => {
                   setItemPickerFor(null);

@@ -109,6 +109,13 @@ describe('recent activity', () => {
         entry('store.delete', { detail: 'Doomed Mart (doomed-mart)' }),
         entry('shopify.disconnect', { detail: 'shop.myshopify.com' }),
         entry('shopify.sync', { detail: '12 created, 30 updated' }),
+        entry('google.connect', { detail: 'store code shop_1' }),
+        entry('google.disconnect', { detail: '' }),
+        entry('order.create', { detail: 'order 3 to Acme Foods, 120 units' }),
+        entry('order.send', { detail: 'order 3 to Acme Foods' }),
+        entry('order.receive', { detail: 'order 3: 12 lines, 120 units in' }),
+        entry('order.cancel', { detail: 'order 3 to Acme Foods' }),
+        entry('stock.count', { detail: '312 counted, 45 changed' }),
       ],
     });
     const list = within(await waitFor(() => screen.getByRole('list', { name: 'Recent activity' })));
@@ -122,6 +129,13 @@ describe('recent activity', () => {
       'Ana deleted the store Doomed Mart',
       'Ana disconnected Shopify (shop.myshopify.com)',
       'Ana synced Shopify (12 created, 30 updated)',
+      'Ana turned on the Google feeds (store code shop_1)',
+      'Ana turned off the Google feeds',
+      'Ana raised order 3 to Acme Foods, 120 units',
+      'Ana sent order 3 to Acme Foods',
+      'Ana received order 3: 12 lines, 120 units in',
+      'Ana cancelled order 3 to Acme Foods',
+      'Ana counted stock (312 counted, 45 changed)',
     ]) {
       expect(list.getByText(line), line).toBeInTheDocument();
     }

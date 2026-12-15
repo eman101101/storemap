@@ -224,6 +224,19 @@ describe('a store too big for its map', () => {
     expect(publicProduct).toHaveBeenCalledWith('big-mart', 'x9');
   });
 
+  it('a search waiting in the link (?q=) is in the box when the map opens, with its answers under it — as a printed category label leaves it', async () => {
+    const hit: SearchResult = {
+      id: 'p7', name: name(7), brand: '', sku: '', price: null, image_url: '', category_name: '', category_color: '',
+      floor_id: 'f1', x: 3, y: 4, floor_name: 'Ground floor', location_meta: JSON.stringify({ shelfId: 'sh1' }), shelf_label: 'Aisle 1',
+    };
+    searchPublic.mockResolvedValue([hit]);
+    await openView('/s/big-mart?q=Item%20007');
+    await waitFor(() => expect(search()).toHaveValue('Item 007'));
+    // the words are searched as if typed — once the keystrokes settle
+    await waitFor(() => expect(searchPublic).toHaveBeenCalledWith('big-mart', 'item 007')); // as a typed search goes out: settled and lower-case
+    expect(await screen.findByRole('option', { name: new RegExp(name(7)) })).toBeInTheDocument();
+  });
+
   it('asks the server for the items of a linked list that the map did not carry', async () => {
     const found: Product = { ...product('x9', 'Xylophone Gum') };
     publicProduct.mockResolvedValue({ product: found, facings: [{ location: pin('l-x9', 'x9'), product: found }] });

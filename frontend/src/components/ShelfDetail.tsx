@@ -525,7 +525,7 @@ export function PlanogramSvg({
  * once its facing comes into view.
  */
 export default function ShelfDetail({
-  shelf, pins, onClose, onPickProduct, editing, onEditFacing, onMoveFacing, onAddCopy, onRemoveFacing, onShelfResize, onRowHeightChange, onRowsChange, onAddItem, onEditItem, highlightLocationId, onViewModeChange, onAddToList,
+  shelf, pins, onClose, onPickProduct, editing, onEditFacing, onMoveFacing, onAddCopy, onRemoveFacing, onShelfResize, onRowHeightChange, onRowsChange, onAddItem, onEditItem, onAutoArrange, highlightLocationId, onViewModeChange, onAddToList,
   shelfStrip, windowLoading, elsewhere, onVisibleStretch, openAt,
 }: {
   shelf: MapElement;
@@ -575,6 +575,9 @@ export default function ShelfDetail({
   onRowsChange?: (levels: number) => void;
   /** open a picker of store products to place onto this shelf */
   onAddItem?: () => void;
+  /** editor: arrange the shelf automatically — each category together, flowed
+   *  onto the rows from the bottom left (editor: usePlanogramEditor) */
+  onAutoArrange?: () => void;
   /** open the product edit menu for a facing's item */
   onEditItem?: (productId: string) => void;
 }) {
@@ -803,6 +806,17 @@ export default function ShelfDetail({
             <b>{layout.meta.rowH} px</b>
           </label>
           <span className="muted planogram-toolbar-hint">Click an item to edit · drag to move</span>
+          {onAutoArrange && (
+            <button
+              type="button"
+              className="btn sm"
+              disabled={totalSlots < 2}
+              onClick={onAutoArrange}
+              title="Stand each category together, then fill the rows from the bottom left — every facing where it fits"
+            >
+              ✨ Auto arrange
+            </button>
+          )}
           {onAddItem && (
             <button type="button" className="btn primary sm" onClick={onAddItem}>
               ＋ Add item

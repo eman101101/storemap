@@ -2,11 +2,12 @@
  *  the GraphQL catalogue sync and webhook handling, with credentials sealed
  *  at rest (sealed.ts). D1 has no transactions, so each write is its own
  *  statement; the sync is idempotent, so a run cut short mid-way is safe. */
-import type { Env } from './config';
+import { makeConfig, type Env } from './config';
 import { first, all, run, runMeta } from './db';
 import { encodeBase64 } from 'hono/utils/encode';
 import { newId, timingSafeEqual, utf8 } from './util';
 import { upsertProduct, setStock, adjustStock } from './stock';
+import { roomFor } from './membership';
 import * as sealed from './sealed';
 
 const API_VERSION = '2026-10';
@@ -119,6 +120,10 @@ export async function syncStore(env: Env, storeId: string): Promise<SyncSummary>
   const shop = cfg.shop as string | undefined;
   if (!creds?.token || !shop) throw new Error('Shopify is not connected');
   const summary: SyncSummary = { created: 0, updated: 0, stock: 0, variants: 0 };
+  // how many new products the owner's plan still has room for: past it, the
+  // sync updates what the store has and leaves the rest for when there is room
+  const owner = await first(env, 'SELECT owner_id FROM stores WHERE id = ?', storeId);
+  let room = await roomFor(env, makeConfig(env, ''), String(owner?.owner_id ?? ''), 'products');
   const itemToProduct: Record<string, string> = {};
   let after: string | null = null;
   for (let page = 0; page < 40; page++) {
@@ -134,8 +139,9 @@ export async function syncStore(env: Env, storeId: string): Promise<SyncSummary>
           name: p.title + (variants.length > 1 && v.title !== 'Default Title' ? ` — ${v.title}` : ''),
           brand: p.vendor ?? '', sku, barcode,
           price: v.price != null ? Number(v.price) : null,
-        }, { source: 'shopify' });
+        }, { source: 'shopify', canCreate: room === null || room > 0 });
         if (!result) continue;
+        if (result.created && room !== null) room -= 1;
         const productId = String(result.product.id);
         summary[result.created ? 'created' : 'updated'] += 1;
         await run(env, 'UPDATE products SET external_id = ? WHERE id = ?', String(v.id), productId);

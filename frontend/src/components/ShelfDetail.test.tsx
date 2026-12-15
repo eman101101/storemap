@@ -838,3 +838,24 @@ describe('ShelfDetail: a shelf of a store with a loaded catalogue — one long p
     expect(dialog).not.toHaveTextContent('could not be reached');
   });
 });
+
+describe('the planogram\'s own tools', () => {
+  const shelf = parseElement(row);
+  const pins = [pin('l1', 'p1', 1, 0.5), pin('l2', 'p2', 3, 0.5)].map((location) => ({ location, product: product(location.product_id, `Item ${location.product_id}`) }));
+
+  it('"Auto arrange" is the editor\'s: it asks for the shelf to be arranged, once there are two facings to arrange', () => {
+    const onAutoArrange = vi.fn();
+    const { rerender } = render(<ShelfDetail shelf={shelf} pins={pins} onClose={() => {}} editing onAutoArrange={onAutoArrange} />);
+    fireEvent.click(screen.getByRole('button', { name: '✨ Auto arrange' }));
+    expect(onAutoArrange).toHaveBeenCalledTimes(1);
+    // one facing is already "arranged"
+    rerender(<ShelfDetail shelf={shelf} pins={pins.slice(0, 1)} onClose={() => {}} editing onAutoArrange={onAutoArrange} />);
+    expect(screen.getByRole('button', { name: '✨ Auto arrange' })).toBeDisabled();
+  });
+
+  it('a shopper\'s planogram has no arranging to do', () => {
+    render(<ShelfDetail shelf={shelf} pins={pins} onClose={() => {}} />);
+    expect(screen.queryByRole('button', { name: /Auto arrange/ })).toBeNull();
+  });
+});
+

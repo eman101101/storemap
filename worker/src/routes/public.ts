@@ -447,6 +447,46 @@ app.get('/stores/:slug/shelves/:shelfId/window', async (c) => {
 });
 
 /** A product with everywhere it faces — for an item the payload did not carry. */
+/** A code as a phone reads it off a pack, and the same code as it is written
+ *  the other way round: a UPC-A is an EAN-13 with a zero in front, and a
+ *  catalogue may hold either. */
+export function barcodeTwins(code: string): string[] {
+  const twins = [code];
+  if (/^\d{12}$/.test(code)) twins.push(`0${code}`);
+  if (/^0\d{12}$/.test(code)) twins.push(code.slice(1));
+  return [...new Set(twins)];
+}
+
+/** GET /stores/:slug/lookup?code=… — the item behind a barcode (or a SKU):
+ *  what a shopper's phone reads off the pack in their hand. Answers as
+ *  /products/:id does — the product with everywhere it faces, none if it is
+ *  not on the map yet. */
+app.get('/stores/:slug/lookup', async (c) => {
+  const env = c.env;
+  const slug = String(c.req.param('slug')).slice(0, 120);
+  const code = String(c.req.query('code') || '').trim().slice(0, 60);
+  if (!code) return badRequest(c, 'code is required');
+  const store = await publicStore(c, slug);
+  const twins = barcodeTwins(code);
+  const product = await first(
+    env,
+    `SELECT p.id FROM products p WHERE p.store_id = ? AND p.barcode IN (SELECT value FROM json_each(?))
+     ORDER BY CASE WHEN p.barcode = ? THEN 0 ELSE 1 END, p.rowid LIMIT 1`,
+    store.id, JSON.stringify(twins), code,
+  );
+  // a SKU reads the same way, for the staff who know theirs
+  const row = product ?? (await first(env, 'SELECT p.id FROM products p WHERE p.store_id = ? AND p.sku = ? ORDER BY p.rowid LIMIT 1', store.id, code));
+  if (!row) return notFound(c, 'Product not found');
+  const rows = await all(env, `${FACING_SELECT} WHERE p.store_id = ? AND p.id = ? ORDER BY l.rowid`, store.id, row.id);
+  if (!rows.length) {
+    // not on the map: the item is still answered, with nowhere to stand
+    const alone = await first(env, `SELECT p.*, c.name AS category_name, c.color AS category_color FROM products p LEFT JOIN categories c ON c.id = p.category_id WHERE p.id = ?`, row.id);
+    if (!alone) return notFound(c, 'Product not found');
+    return json(c, 200, { product: alone, facings: [] });
+  }
+  return json(c, 200, { product: facingJson(rows[0]!).product, facings: rows.map(facingJson) });
+});
+
 app.get('/stores/:slug/products/:id', async (c) => {
   const env = c.env;
   const slug = String(c.req.param('slug')).slice(0, 120);

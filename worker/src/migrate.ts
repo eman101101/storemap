@@ -575,6 +575,146 @@ const MIGRATIONS: { name: string; sql: string; batch?: boolean }[] = [
       CREATE INDEX IF NOT EXISTS idx_products_store_inventory_item ON products(store_id, inventory_item_id);
     `,
   },
+
+  // ---- 030–: the membership ----
+  {
+    // The membership on the account. The subscription itself stays in the
+    // photo_plan_* columns of 025, which it has always been: the plan began as
+    // photo storage alone, and grew into everything a member gets. What is
+    // new: how the member pays, when the free trial ends, that the trial has
+    // been had (once an account), and a membership given by hand —
+    // member_until, a date, set in the database for an account that is owed one.
+    name: '030-membership',
+    sql: `
+      ALTER TABLE users ADD COLUMN membership_interval TEXT NOT NULL DEFAULT '';
+      ALTER TABLE users ADD COLUMN membership_trial_ends_at TEXT NOT NULL DEFAULT '';
+      ALTER TABLE users ADD COLUMN membership_trial_used_at TEXT NOT NULL DEFAULT '';
+      ALTER TABLE users ADD COLUMN member_until TEXT NOT NULL DEFAULT '';
+    `,
+  },
+  {
+    // Stock control: who the shop buys from, the orders it raises to them and
+    // what came of each, and what each item costs and comes packed as. A
+    // physical count and the low-stock line need no tables of their own: a
+    // count is movements in the ledger, as every change is.
+    //
+    // stock_events is the way out to other systems: one row per movement of a
+    // store that has a webhook, written by the trigger below — from wherever
+    // the movement came (a count, an order received, a file, Shopify, the API)
+    // — until it has been delivered. The trigger is what makes that complete:
+    // no write path has to remember to announce itself.
+    name: '031-stock-control',
+    sql: `
+      CREATE TABLE IF NOT EXISTS suppliers (
+        id TEXT PRIMARY KEY,
+        store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        contact TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_suppliers_store ON suppliers(store_id);
+
+      CREATE TABLE IF NOT EXISTS purchase_orders (
+        id TEXT PRIMARY KEY,
+        store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+        supplier_id TEXT NOT NULL REFERENCES suppliers(id) ON DELETE CASCADE,
+        number INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'draft',
+        note TEXT NOT NULL DEFAULT '',
+        created_by TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+        ordered_at TEXT,
+        received_at TEXT
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_purchase_orders_number ON purchase_orders(store_id, number);
+
+      CREATE TABLE IF NOT EXISTS purchase_order_lines (
+        id TEXT PRIMARY KEY,
+        order_id TEXT NOT NULL REFERENCES purchase_orders(id) ON DELETE CASCADE,
+        product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+        quantity REAL NOT NULL,
+        cost_price REAL,
+        received_quantity REAL
+      );
+      CREATE INDEX IF NOT EXISTS idx_purchase_order_lines_order ON purchase_order_lines(order_id);
+      CREATE INDEX IF NOT EXISTS idx_purchase_order_lines_product ON purchase_order_lines(product_id);
+
+      CREATE TABLE IF NOT EXISTS stock_events (
+        id TEXT PRIMARY KEY,
+        store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+        movement_id TEXT NOT NULL REFERENCES stock_movements(id) ON DELETE CASCADE,
+        state TEXT NOT NULL DEFAULT 'pending',
+        attempts INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        delivered_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_stock_events_pending ON stock_events(store_id, state);
+
+      CREATE TRIGGER IF NOT EXISTS stock_movement_event AFTER INSERT ON stock_movements
+      WHEN EXISTS (SELECT 1 FROM integrations i JOIN products pr ON pr.store_id = i.store_id
+                   WHERE pr.id = NEW.product_id AND i.provider = 'stock-webhook')
+      BEGIN
+        INSERT INTO stock_events (id, store_id, movement_id)
+        SELECT lower(hex(randomblob(16))), pr.store_id, NEW.id FROM products pr WHERE pr.id = NEW.product_id;
+      END;
+
+      ALTER TABLE products ADD COLUMN supplier_id TEXT NOT NULL DEFAULT '';
+      ALTER TABLE products ADD COLUMN supplier_code TEXT NOT NULL DEFAULT '';
+      ALTER TABLE products ADD COLUMN cost_price REAL;
+      ALTER TABLE products ADD COLUMN pack_size REAL;
+    `,
+  },
+  {
+    // The membership's billing, as records of its own (stripe.ts). A checkout
+    // is written here BEFORE Stripe is asked for it, under an id of our own
+    // that travels to Stripe as both the idempotency key and the session's
+    // client_reference_id: so a request that is retried — after a crash, a
+    // timeout — is answered with the session the first attempt made, and an
+    // event that outruns the save still finds its row. billing_operations is
+    // the same record for every other call that changes something at Stripe.
+    //
+    // The account also carries the subscription's own status as Stripe last
+    // said it, with the moment that was read: a write lands only if nothing
+    // read later has landed, so an older event cannot undo a newer one.
+    name: '032-membership-billing',
+    sql: `
+      ALTER TABLE users ADD COLUMN membership_status TEXT NOT NULL DEFAULT '';
+      ALTER TABLE users ADD COLUMN membership_synced_at TEXT NOT NULL DEFAULT '';
+
+      CREATE TABLE IF NOT EXISTS membership_checkouts (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        interval TEXT NOT NULL,
+        trial INTEGER NOT NULL,
+        price_id TEXT NOT NULL,
+        amount_cents INTEGER NOT NULL,
+        currency TEXT NOT NULL,
+        state TEXT NOT NULL,
+        session_id TEXT NOT NULL DEFAULT '',
+        customer_id TEXT NOT NULL DEFAULT '',
+        subscription_id TEXT NOT NULL DEFAULT '',
+        request TEXT NOT NULL,
+        result TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_membership_checkouts_user ON membership_checkouts(user_id, created_at);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_membership_checkouts_session ON membership_checkouts(session_id) WHERE session_id <> '';
+
+      CREATE TABLE IF NOT EXISTS billing_operations (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        user_id TEXT NOT NULL DEFAULT '',
+        state TEXT NOT NULL,
+        request TEXT NOT NULL,
+        result TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+    `,
+  },
 ];
 
 /**

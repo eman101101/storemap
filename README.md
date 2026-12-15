@@ -13,7 +13,7 @@ with **Hanko**
         ┌───────▼──────────────────────────▼───────┐
         │  Cloudflare Worker (Hono).               │
         │  · Hanko sign-in (RS256 JWT, verified)   │
-        │  · REST API  · Photo plan (Stripe)       │
+        │  · REST API  · Membership (Stripe)     │
         │  · D1 (SQLite)  · R2 media  · static SPA │
         └──────────────────────────────────────────┘
 ```
@@ -39,6 +39,11 @@ then open http://localhost:8787.
   owns its website (a meta tag or DNS record on its own domain).
 - **Report an item out of place** — signed-in shoppers can flag an item that is
   not where the map says; the store's team sees it and resolves it.
+- **Scan a barcode** — **Scan** by the search opens the phone's camera on the
+  pack's barcode, and the map goes to the item as if it had been searched
+  for. The digits can be typed where there is no camera. The decoder is
+  loaded only when someone presses Scan (about 130 KB compressed), so a
+  shopper who never does never downloads it.
 - **Full-screen immersive 3D** — the map fills the browser window behind a single
   floating search box (no menus, no panels); drag to orbit, scroll/pinch to zoom.
 - Instant product search (name, brand, SKU, barcode, category) in the floating
@@ -82,6 +87,36 @@ then open http://localhost:8787.
   camera sideways; fully responsive
 
 **For store owners & their teams** — Hanko sign-in
+- **Plans** — a **free plan for good** (one store, up to 500 products, the
+  owner alone — with planograms, low-stock alerts, QR printouts and counting
+  stock included) and a **membership** — $20 a year or $2 a month, after 30
+  free days with no card asked for — that adds the whole team, every store and
+  product, 10 GB of photos, Shopify, API keys, search analytics, Google's
+  feeds, suppliers and orders, and the connectors. **Limits stop adding and
+  never hide or delete anything**: shoppers never see a limit, what a lapsed
+  account already has stays whole and editable, and what it connected keeps
+  running. The limits are in force only where the instance sells memberships
+  (Stripe configured); a membership can also be given by hand.
+- **“Why map a Store?”** — the case in four short paragraphs with a picture
+  each, a link in the header and a button on the homepage, ending on the free
+  plan (`/why`).
+- **Automatic planograms** — **✨ Auto arrange** orders a shelf's facings by
+  category, then brand, then name, from the bottom row up; adding a whole
+  category to a shelf arranges it as it goes.
+- **Low-stock alerts** — a minimum per item (by hand, in a file, or through
+  the API); what is at or under it is listed on the Stock page and badged on
+  the dashboard, with what is already on order said first.
+- **QR printouts** — a door sign, a label per category and a label per item,
+  each with its QR code, on A4 sheets.
+- **Google local inventory** — two files in Google Merchant Center's own
+  format, fetched from addresses the owner copies into Merchant Center: the
+  items, and what the shop holds under its store code.
+- **Stock control** — suppliers, purchase orders raised from what is low (to
+  the pack), sent, and received as the goods come in; a physical count that
+  writes only what differs from the book.
+- **Connectors to other stock systems** — a stock file at an address (CSV,
+  tab-separated or JSON), read on the hour; and a webhook told of every change
+  to the counts, signed with a secret and retried until taken.
 - **Search analytics** — what shoppers looked for, what they found, and the
   "searched for, not in the store" list (one click adds the item). A day-by-day
   chart and a click-through rate, per store.
@@ -99,8 +134,9 @@ then open http://localhost:8787.
   *Viewer* (read-only). Invite links work 48h and only for the invited email;
   the owner keeps billing & deletion and can change anyone's role later.
 - **Activity log** — who invited, removed or changed the role of a member,
-  connected Shopify, created an API key or deleted a store, in the Team modal
-  (managers and owners).
+  connected Shopify or Google's feeds, raised, sent, received or cancelled an
+  order, counted stock, created an API key or deleted a store, in the Team
+  modal (managers and owners).
 - **Move a store** — export it as one file (floors, map, catalogue, pins,
   stock and its images) and import it into another account. Every embedded
   image is verified before anything is written, and the photos it brings
@@ -139,21 +175,38 @@ then open http://localhost:8787.
 - Publish toggle, public link, printable QR code
 - Store profile: hours, address, phone, website, logo
 
-**Product photos** — metered storage and the Photo plan
+**Product photos** — metered storage, and the membership's 10 GB
 - Attach a photo to any product from the editor; shoppers see thumbnails in
   search results and the item sheet.
 - Every account starts with **200 MB** of photo storage (about 1,000 product
-  photos). The **Photo plan** — the only paid plan — is **$2 a month for
-  10 GB**; cancelling runs to the end of the month paid for, then the account
-  goes back to 200 MB, and nothing is deleted.
+  photos). The **membership** — $20 a year or $2 a month, after 30 free days
+  with no card — holds **10 GB** (about 50,000); when it ends the account goes
+  back to 200 MB, and nothing is deleted.
 - Storage is metered by the bytes a product's original photo takes. Replacing
   a photo swaps the charge; removing a photo, a product or a whole store gives
   the space back.
+- The membership is sold through Stripe Checkout as a **Managed Payments**
+  sale: Stripe is the merchant of record, and calculates and remits the sales
+  tax, VAT and GST. The membership's products are made in Stripe by the first
+  checkout. Every call that changes anything there is recorded before it is
+  made and sent under that record's id as its idempotency key, so a retried
+  request is answered with what the first one made; a webhook only says which
+  object changed — the object is read back from Stripe before anything is
+  stored of it, and the event is marked processed in the same transaction that
+  applies it.
 - **Manage payment** — from the plan dialog, a subscriber opens Stripe's
   Customer Portal to change card or see an invoice.
 
 **Stock**
 - Built-in stock tracking: per-product levels, adjust/set counts, full movement log
+- **Four pages** on the Stock page: Levels, **Count** (the shelf against the
+  book — type what is there, or **Scan** an item's barcode to be taken to its
+  row; only what differs is written), **Orders** (suppliers; an order raised
+  from what is low, sent, received as goods arrive, printed for the supplier)
+  and **Connections** (a stock file read from an address; a webhook told of
+  every change, its secret shown once)
+- Every count change — by hand, a delivery, a count, a file, Shopify, the API —
+  is a movement in one ledger, and is what the webhook is told of
 - **CSV import** — under Products in the editor (and on the Stock page): drop or
   paste a file, check which column feeds what, and get a row-by-row report of
   what was saved; export `catalog.csv` any time
@@ -178,13 +231,14 @@ from its own folder once that package's dependencies are installed:
 cd worker
 npm run typecheck     # tsc --noEmit
 npm run lint          # ESLint (flat config)
-npm test              # 626 tests in 52 files
+npm test              # 696 tests in 57 files
 ```
 
-561 unit tests in 42 files run over a SQLite-backed D1 double
+627 unit tests in 47 files run over a SQLite-backed D1 double
 (`worker/test/helpers/d1.ts`), so the real SQL runs: crypto and sessions,
 Hanko and Access token verification, element validation, CSV, the photo meter,
-the Photo plan against a stand-in for Stripe, Shopify,
+the membership against a stand-in for Stripe, Shopify, Google's feeds, stock
+control, the connectors, low stock,
 backups, the audit log, error reports, the deploy chain, the search index and
 the public search, analytics, geocoding, store ownership and verification,
 misplaced-item reports, the response cache, the transfer bundle — and the
@@ -192,7 +246,7 @@ routes themselves, called in process through the real Hono app
 (`worker/test/helpers/api.ts`): who may do what, what each field accepts,
 deleting and duplicating a store, the public search and its limit, the public
 pager, the cross-site check, the transfer bundle. The
-other 65, in 10 files under `worker/test/integration/`, run the **real Worker
+other 69, in 10 files under `worker/test/integration/`, run the **real Worker
 runtime** through Wrangler's test harness (`worker/test/harness.ts`) — a local
 D1, a local R2, the built SPA, real HTTP and the declared rate-limit
 bindings — so they need the SPA built first
@@ -203,7 +257,7 @@ bindings — so they need the SPA built first
 ```bash
 cd frontend
 npm run lint           # ESLint (flat config); react-hooks/exhaustive-deps is an error
-npm test               # 975 tests in 69 files: coordinate transforms, hit-testing, resize/translate,
+npm test               # 1105 tests in 81 files: coordinate transforms, hit-testing, resize/translate,
                        # the pointer gestures of the 2D map and what it picks up,
                        # shelf planogram computation, element parse/serialise,
                        # ShelfDetail component (bays, levels, facings, interactions),
@@ -214,7 +268,10 @@ npm test               # 975 tests in 69 files: coordinate transforms, hit-testi
                        # what stands on a 3D map's shelves and the shelf photos,
                        # the Photos switch,
                        # the paged viewer, the CSV import, the error reporter,
-                       # the Account menu, the Photo plan dialog,
+                       # the Account menu, the plans dialog and its banner,
+                       # the barcode scanner, the “Why map a Store?” page,
+                       # automatic planograms, QR printouts, low stock, the
+                       # stock pages (count, orders, connections), Google's panel,
                        # the 3D map's hooks (scene, camera, layers, photos,
                        # frames, pointer), drawn over a stand-in for WebGL,
                        # the editor hooks (pins, autosave, side panel, product
@@ -235,10 +292,14 @@ drawing, selection and tapping rely on.
 
 ```bash
 cd e2e && npm ci && npx playwright install chromium && npm test
-# 12 journeys: shopper search→route→2D/3D, multi-stop trips, OG meta,
+# 15 journeys: shopper search→route→2D/3D, multi-stop trips, OG meta,
 # Hanko-only sign-in, signing out ends the session on the server, the 3D
-# map on WebGL, buying the Photo plan against a Stripe stand-in, the plan
-# without Stripe, editor draw→autosave→history snapshots, an upload
+# map on WebGL, the membership against a Stripe stand-in (a first checkout
+# starts 30 free days with no card, and the trial can be cancelled; the trial
+# skipped to pay at once, then cancel and resume; a checkout whose answer is
+# lost on the way, asked for again under the same name; the plans without
+# Stripe),
+# “Why map a Store?”, editor draw→autosave→history snapshots, an upload
 # (a logo traced to SVG and a photo as AVIF, served back), a floor plan
 # photographed on a desk traced onto a new floor, and the offline
 # service worker (a returning shopper gets the current map; with no signal,
@@ -268,15 +329,26 @@ first, then typecheck + tests) and `e2e`.
   (timing-safe); a re-serialised body can never verify. Access tokens are
   sealed with AES-256-GCM before they are stored
 - Stripe webhooks are verified the same way (HMAC-SHA256 over the raw body,
-  5-minute replay window), and the Photo plan's Price is checked against the
-  advertised terms before anything is sold
+  5-minute replay window); an event is read back from Stripe, applied and
+  marked processed in one transaction, and an older event cannot overwrite a
+  newer one. The membership's Prices are checked against the advertised terms
+  before anything is sold, and the Stripe key and webhook secret are read from
+  the server's configuration — in no answer, log line or page
 - Every nested resource is ownership- and role-checked server-side
 - Cross-site requests: a mutating `/api` route that can carry the session
   cookie is refused with 403 when the browser says `Sec-Fetch-Site: cross-site`,
   or when `Origin` names another site — unless the browser says `same-origin`
   (a proxy in front). Webhooks (verified by signature) and `/api/v1/*`
   (opened with an API key) are exempt
-- Parameterized SQL only; uploads limited to PNG/JPEG/WebP ≤ 10 MB
+- Google's feeds and the stock connectors are open to whoever holds their
+  address (or token): the feed address is long and can be changed, the other
+  two's secrets are sealed at rest, and each webhook delivery is signed with
+  an HMAC of the body
+- The store view asks for the camera (`Permissions-Policy: camera=(self)`) for
+  the barcode scanner; the browser still asks the shopper's leave. Microphones
+  stay off
+- Parameterized SQL only; uploads limited to 10 MB, and to PNG, JPEG, WebP, AVIF
+  or SVG line art — each checked by what its bytes say, not its name
   with magic-byte validation (the same gate applies to every image inside an
   imported store bundle); the open and expensive routes rate-limited on five
   shared Rate Limiting bindings (in memory where a binding is absent); standard hardening headers
@@ -293,13 +365,22 @@ wrangler.jsonc     the Worker's deploy config: D1 binding DB, R2 binding MEDIA,
 worker/            the only engine — a Cloudflare Worker (Hono + D1 + R2)
   src/index.ts     entry point: middleware, route mounting, the hourly cron
   src/routes/      auth, stores, floors, catalog, public, uploads, stock,
-                   data (CSV + StockTrack v1), features, members, webhooks
-  src/photos.ts    the photo meter  ·  src/stripe.ts  the Photo plan
+                   data (CSV + StockTrack v1), features, members, webhooks,
+                   orders (suppliers, purchase orders, a count), feeds (Google's)
+  src/photos.ts    the photo meter  ·  src/stripe.ts  the membership on Stripe
+                   (Managed Payments: products, Checkout, webhooks, the records of each)
+  src/membership.ts the free plan's limits  ·  src/feeds.ts  Google's two feeds
+  src/orders.ts    suppliers, orders, a count  ·  src/connectors.ts  a stock
+                   file read from an address; a webhook told of every change
   src/session.ts   one row per sign-in  ·  src/transfer.ts  store export/import
+  src/ownership.ts a store's people and their roles  ·  src/members.ts  roles, invitations
+  src/shopify.ts   the Shopify sync  ·  src/stock.ts  counts, movements, API keys
+  src/cache.ts     the public map at the edge  ·  src/geocode.ts  an address to a position
   src/backup.ts    the hourly backup  ·  src/audit.ts  the activity log
   src/errors.ts    error reports to Sentry or GlitchTip
   src/migrate.ts   migrations + first-boot bootstrap
-  test/            561 unit tests + 65 integration tests over the real runtime
+  test/            627 unit tests + 69 integration tests over the real runtime
+                   (helpers/stripe.ts — the stand-in for Stripe's API, shared with e2e/)
   scripts/         deploy.mjs — the deploy chain  ·  restore-drill.mjs — restore a backup
                    upload-sourcemaps.mjs — give a release its source maps
   credits/         the example stores' photo credits (ODbL, CC BY, CC BY-SA)
@@ -312,7 +393,12 @@ frontend/           React + TypeScript + Vite SPA
                     photos, frames), EditorPage (the editor's route) with its
                     tool rail, top bar and cards, EmptyFloorCard (how an empty
                     floor says to begin), ViewerPage (the shopper's view) with
-                    useTrip and useShelfWindow, Dashboard…
+                    useTrip and useShelfWindow, Dashboard, StockPage with
+                    stock/ (its count, orders and connections pages),
+                    BarcodeScanner (the camera on a pack), PrintPage (QR
+                    sheets), GooglePanel (Merchant Center's two addresses),
+                    PricingModal and PlanBanner (the plans), WhyMap (the case
+                    for a map)…
   src/components/editor/
                     the editor's panels (element, floor, history, pins,
                     products, store) and its hooks (pins, autosave, side panel,
@@ -331,6 +417,7 @@ frontend/           React + TypeScript + Vite SPA
                     planPhoto (a floor plan as a photo: its four corners,
                     the floor it makes, and straightening it)
                     prefs (the per-device 2D/3D and shelf-photos choices) ·
+                    prints (what there is to print, and how it lies on A4) ·
                     reporter (error reports)
 shared/             read by both: the error reporter, the audit-action list,
                     the CSV parser (see shared/README.md)
@@ -351,14 +438,17 @@ are kept outside this repository.
 | Area | Endpoints |
 |---|---|
 | Auth | `POST /api/auth/hanko` (exchange the Hanko session) · `GET /api/auth/me` (the user with their photo meter and plan, plus `providers`) · `POST /api/auth/logout` (the body `{ "everywhere": true }` ends every session of the account) |
-| Photo plan | `POST /api/auth/plan/{checkout,confirm,cancel,resume,portal}` (the last opens Stripe's Customer Portal) · webhook `POST /api/webhooks/stripe` — HMAC-verified |
+| Membership | `POST /api/auth/plan/{checkout,confirm,cancel,resume,portal}` (the last opens Stripe's Customer Portal) · webhook `POST /api/webhooks/stripe` — HMAC-verified; each event's object is read back from Stripe, applied and marked processed in one transaction. Met, a free plan's limit answers 402 with `upgrade` |
+| Stock control (owner) | `GET/POST /api/stores/:id/suppliers` · `PATCH/DELETE /api/stores/:id/suppliers/:supplierId` · `GET/POST /api/stores/:id/orders` · `POST /api/stores/:id/orders/:orderId/{order,receive,cancel}` · `POST /api/stores/:id/stock/count` (a physical count) · `GET /api/stores/:id/stock/low` · `POST /api/stores/:id/stock/minimum` |
+| Connectors (owner) | `GET/POST/DELETE /api/stores/:id/integrations/stock-source` · `POST …/stock-source/sync` · `GET/POST/DELETE /api/stores/:id/integrations/webhook` · `POST …/webhook/send` |
+| Google (owner) | `GET/POST/DELETE /api/stores/:id/integrations/google` · `POST …/google/rotate` — and for Merchant Center, open to the address: `GET /api/feeds/google/<token>/{products,inventory}.tsv` |
 | Stores | `GET /api/stores/mine` · `POST /api/stores` · `PATCH/DELETE /api/stores/:id` · `GET /api/stores/:id/full` · `POST /api/stores/:id/duplicate` |
 | Store transfer (owner) | `GET /api/stores/:id/export` (a bundle with its images embedded) · `POST /api/stores/import` (restores one as a new draft store) |
 | Floors & map | `POST /api/stores/:id/floors` · `PATCH/DELETE /api/floors/:id` · `PUT /api/floors/:id/elements` (bulk autosave) · `GET /api/floors/:id/snapshots[/:id]` (autosave history) |
 | Catalog | `POST /api/stores/:id/{categories,products}` · `PATCH/DELETE /api/{categories,products}/:id` · `POST /api/products/:id/locations` · `DELETE /api/locations/:id` |
 | Product images (owner) | `POST/DELETE /api/products/:id/image` (raw bytes; metered against the account's photo storage — 402 when it is full) · `POST/DELETE /api/products/:id/image-crop` (free, but needs an original) |
 | Team (owner) | `GET /api/stores/:id/members` · `POST /api/stores/:id/members/invite` · `PATCH/DELETE /api/stores/:id/members/:userId` · `GET /api/invitations/:token` · `POST /api/invitations/:token/accept` · `GET /api/stores/:id/audit` (the activity log; managers and owners) |
-| Public | `GET /api/public/stores?q=` or `?lat=&lng=&radius=` · `GET /api/public/geocode?q=` · `GET /api/public/stores/:slug` · `GET /api/public/stores/:slug/products?cursor=&limit=` (a page of a big store's items) · `GET /api/public/stores/:slug/search?q=` · `POST /api/public/stores/:slug/search/events` (analytics beacon) · `POST /api/public/stores/:slug/reports` (signed in) |
+| Public | `GET /api/public/stores?q=` or `?lat=&lng=&radius=` · `GET /api/public/geocode?q=` · `GET /api/public/stores/:slug` · `GET /api/public/stores/:slug/products?cursor=&limit=` (a page of a big store's items) · `GET /api/public/stores/:slug/lookup?code=` (the item behind a barcode or SKU) · `GET /api/public/stores/:slug/shelves/:shelfId/window` (a stretch of one shelf's planogram, for a big store) · `GET /api/public/stores/:slug/search?q=` · `POST /api/public/stores/:slug/search/events` (analytics beacon) · `POST /api/public/stores/:slug/reports` (signed in) |
 | Analytics (owner) | `GET /api/stores/:id/analytics/search?days=` |
 | Item reports (owner) | `GET /api/stores/:id/reports` · `PATCH /api/reports/:id` |
 | Directory (owner) | `POST /api/stores/:id/verify/token` · `POST /api/stores/:id/verify` · `DELETE /api/stores/:id/directory` |

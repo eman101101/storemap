@@ -206,7 +206,8 @@ describe('stock, API keys and CSV', () => {
     expect(sheet.status).toBe(200);
     expect(sheet.headers.get('content-type')).toBe('text/csv; charset=utf-8');
     expect(sheet.headers.get('content-disposition')).toMatch(/^attachment; filename=".*-catalog.csv"$/);
-    expect(await sheet.text()).toBe('name,brand,sku,barcode,price,category,quantity\r\nBeans,,ABC,,,,10\r\nBread,,BRD,,,,\r\nPeas,,PEA,,,,'); // joined by CRLF, none at the end
+    // the last three columns: the low-stock line, the supplier and the cost — blank where an item has none
+    expect(await sheet.text()).toBe('name,brand,sku,barcode,price,category,quantity,minimum,supplier,cost\r\nBeans,,ABC,,,,10,,,\r\nBread,,BRD,,,,,,,\r\nPeas,,PEA,,,,,,,'); // joined by CRLF, none at the end
   });
 
   it('opens the v1 API to its key alone, and explains a product it cannot find', async () => {

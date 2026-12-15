@@ -16,12 +16,15 @@ import storeRoutes from './routes/stores';
 import floorRoutes from './routes/floors';
 import catalogRoutes from './routes/catalog';
 import publicRoutes from './routes/public';
+import feedRoutes from './routes/feeds';
+import orderRoutes from './routes/orders';
 import uploadRoutes from './routes/uploads';
 import stockRoutes from './routes/stock';
 import { csv, v1 } from './routes/data';
 import { features, reportStatus } from './routes/features';
 import { webhooks } from './routes/webhooks';
 import { connectedStoreIds, syncStore } from './shopify';
+import { hourlyConnectors } from './connectors';
 import { run } from './db';
 import memberRoutes from './routes/members';
 import { sitemap, robots, serveSpa } from './seo';
@@ -68,8 +71,11 @@ app.use('*', async (c, next) => {
   c.header('X-Content-Type-Options', 'nosniff');
   c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
   c.header('X-Frame-Options', 'DENY');
-  // geolocation=(self): "maps in your area" asks the shopper where they are
-  c.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=(self)');
+  // geolocation=(self): "maps in your area" asks the shopper where they are.
+  // camera=(self): the store view reads the barcode on a shopper's pack with
+  // it (SearchBox's Scan) — the browser still asks the shopper's leave, every
+  // time the page is the one asking for it. Microphones stay off: nothing asks.
+  c.header('Permissions-Policy', 'camera=(self), microphone=(), geolocation=(self)');
   // API responses are dynamic — but keep a handler's own Cache-Control
   // (edge-cached public payloads set `public, s-maxage`), only defaulting
   // to no-store when none was set.
@@ -100,9 +106,11 @@ app.route('/api/stores', storeRoutes);
 app.route('/api/stores', stockRoutes);
 app.route('/api/stores', csv);
 app.route('/api/stores', features);
+app.route('/api/stores', orderRoutes); // suppliers, purchase orders, a physical count
 app.route('/api', reportStatus); // PATCH /api/reports/:id
 app.route('/api/floors', floorRoutes);
 app.route('/api/public', publicRoutes);
+app.route('/api/feeds', feedRoutes); // the addresses Google fetches: open to the token's holder
 app.route('/api/v1', v1);
 app.route('/api/webhooks', webhooks);
 app.route('/api', catalogRoutes);
@@ -149,6 +157,8 @@ async function hourlyJobs(env: Env): Promise<void> {
       await run(env, "UPDATE integrations SET last_error = ? WHERE store_id = ? AND provider = 'shopify'", String((err as Error).message).slice(0, 500), id).catch(() => {});
     }
   }
+  // other stock systems: every stock source fetched, every webhook brought up to date
+  await hourlyConnectors(env).catch((err) => console.error('[connectors] hourly run failed:', (err as Error).message));
   await pruneSessions(env);
   // Last: it is the longest job, and everything before it has now changed the
   // database for the last time this hour. A failure is logged and reported,

@@ -33,6 +33,13 @@ function auditLine(e: AuditEntry): string {
     case 'shopify.connect': return `${who} connected Shopify (${e.detail})`;
     case 'shopify.disconnect': return `${who} disconnected Shopify${e.detail ? ` (${e.detail})` : ''}`;
     case 'shopify.sync': return `${who} synced Shopify (${e.detail})`;
+    case 'google.connect': return `${who} turned on the Google feeds (${e.detail})`;
+    case 'google.disconnect': return `${who} turned off the Google feeds${e.detail ? ` (store code ${e.detail})` : ''}`;
+    case 'order.create': return `${who} raised ${e.detail}`;
+    case 'order.send': return `${who} sent ${e.detail}`;
+    case 'order.receive': return `${who} received ${e.detail}`;
+    case 'order.cancel': return `${who} cancelled ${e.detail}`;
+    case 'stock.count': return `${who} counted stock (${e.detail})`;
     case 'apikey.create': return `${who} created API key ${named(e.detail)}`;
     case 'apikey.revoke': return `${who} revoked API key ${named(e.detail)}`;
   }

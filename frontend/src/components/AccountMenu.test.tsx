@@ -150,7 +150,19 @@ describe('Account menu', () => {
     expect(screen.getByRole('menu')).toHaveTextContent('Ana');
     expect(screen.getByRole('menu')).toHaveTextContent('ana@shop.com');
     expect(menuItem('My maps')).toHaveAttribute('href', '/dashboard'); // a link to the dashboard
-    expect(menuItem(/^Photo plan/)).toHaveTextContent('199 MB free'); // 200 MB allowance, 1 MB used
+    expect(menuItem(/^Plan/)).toHaveTextContent('Free'); // no membership said: the free plan
+    expect(menuItem(/^Plan/)).toHaveTextContent('199 MB of photos left'); // 200 MB allowance, 1 MB used
+    cleanup();
+    // the trial and the membership each say what they are — a trial, with how long it has
+    const inDays = (n: number) => new Date(Date.now() + n * 86400_000).toISOString();
+    const membership = { state: 'member' as const, active: true, renews_at: '', cancel_at: '', trial_ends_at: '', interval: 'year' as const, price_cents: 2000, gb: 10, trial_used: true, gifted_until: '', status: '', limited: true, stores: { used: 1, max: null }, products: { used: 3, max: null } };
+    renderMenu({ user: { id: 'u1', email: 'ana@shop.com', name: 'Ana', avatar_url: '', provider: 'email', membership: { ...membership, state: 'trial', trial_ends_at: inDays(12) } } });
+    openMenu();
+    expect(menuItem(/^Plan/)).toHaveTextContent('Free trial, 12 days left');
+    cleanup();
+    renderMenu({ user: { id: 'u1', email: 'ana@shop.com', name: 'Ana', avatar_url: '', provider: 'email', membership: { ...membership, state: 'member', renews_at: inDays(300) } } });
+    openMenu();
+    expect(menuItem(/^Plan/)).toHaveTextContent('Member');
     expect(menuItem('Sign out')).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: 'Sign in' })).toBeNull();
     // FAQ and Settings are there whichever state the account is in

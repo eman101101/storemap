@@ -51,8 +51,9 @@ A new local database is empty, and nothing seeds it:
   configured on this instance yet. The site operator needs to connect a Hanko
   project." — so `/dashboard` and the account-backed editor are out of reach
   until a Hanko tenant is connected (see *Settings*).
-- The Photo plan is not sold: without Stripe's keys, `photoPlan.available` is
-  false.
+- Nothing is for sale and nothing is limited: without Stripe's key,
+  `providers.membership.available` is false, every account is a member, and
+  the free plan's limits are not in force.
 
 What works from the start:
 
@@ -90,7 +91,8 @@ one, and it still opens with no signal after a first visit.
 
 Comments in the frontend's source mark a behaviour with a tag — `// A6:
 /s/:slug?p=<productId> …`. No other document lists them, so this does. As the
-code uses them, `A` is the shopper's view, `B` the editor, `E` how something is
+code uses them, `A` is the shopper's view, `B` the editor, `D` the owner's
+pages off the dashboard (stock, plans, printing), `E` how something is
 computed and `G` a screen-reader announcement.
 
 | Tag | What it marks | Where it lives |
@@ -102,6 +104,8 @@ computed and `G` a screen-reader announcement.
 | A5 | A floor change keeps the shopper's angle and zoom; only the centre the camera looks at moves. | `components/map3d/useCameraCommands.ts` |
 | A6 | `/s/:slug?p=<productId>` opens the map on that item's route. | `components/ViewerPage.tsx` |
 | A8 | The viewer's keys, when not typing: `/` focuses the search, `2` and `3` choose the map, `Esc` clears the route or the trip. | `components/ViewerPage.tsx` |
+| A9 | **Scan** by the search: the phone's camera reads the barcode on the pack, and the map goes to the item as if it had been searched for. The digits can be typed where there is no camera; an item the store does not carry is said so under the search, and nothing else moves. | `components/BarcodeScanner.tsx`, `components/ViewerPage.tsx`, `components/SearchBox.tsx` |
+| A10 | `/s/:slug?q=<words>` opens the map with a search waiting in the box and its answers under it — what a printed category label leaves there. | `components/ViewerPage.tsx`, `lib/prints.ts` |
 | B1 | The element outline in the editor's Map tab. | `components/editor/ElementOutline.tsx` |
 | B2 | Shift-click adds an element to the multi-selection, or takes it off. | `components/MapCanvas.tsx`, `components/useMapGestures.ts` |
 | B3 | Align and distribute the multi-selection, as one undo step. | `components/EditorPage.tsx` |
@@ -111,7 +115,19 @@ computed and `G` a screen-reader announcement.
 | B9 | Placing from a queue goes on to the next queued item until the queue is empty. | `components/editor/useProductPlacement.ts` |
 | B10 | What restoring a snapshot would change, shown before it is confirmed. | `components/editor/HistoryPanel.tsx` |
 | B11 | A floor plan as a photo: straightened to the plan's four corners, put under the map to draw over — and an empty floor takes the plan's shape. | `lib/planPhoto.ts`, `components/editor/PlanPhotoModal.tsx`, `PlanTraceBar.tsx`, `EmptyFloorCard.tsx`, `components/EditorPage.tsx`, `components/TryEditor.tsx` |
+| B12 | **Auto arrange**: a shelf's facings put in order (by E4), written to the pins with the queue the drags use; adding a whole category to a shelf arranges it as it goes, and the shelf's rows grow where the arrangement needs more. | `components/editor/usePlanogramEditor.ts`, `components/ShelfDetail.tsx`, `components/ShelfItemPicker.tsx`, `components/EditorPage.tsx` |
+| D1 | The plans and the free plan's limits: a limit met anywhere is answered with 402, and the plans dialog opens with the reason. The trial's days, a card payment Stripe is still retrying, and the free plan's fullness are a banner on the owner's pages and a line in the Account menu; the dialog says that tax is worked out at checkout, and why a payment that did not complete did not. | `api.ts`, `App.tsx`, `components/PricingModal.tsx`, `components/PlanBanner.tsx`, `components/AccountMenu.tsx` |
+| D2 | Low stock: a minimum per item, the list of what is at or under it — with what is on order said first — and the badge on the dashboard. | `components/StockPage.tsx`, `components/Dashboard.tsx` |
+| D3 | Count stock: what is typed is held against the book; only what differs is applied, as movements saying so. **Scan** takes the counter to an item's row. | `components/stock/StockCount.tsx` |
+| D4 | Orders: raised from what is low, to the pack; sent; received as the goods come in; printed as a sheet for the supplier. Suppliers kept beside them. | `components/stock/StockOrders.tsx` |
+| D5 | Connections: a stock file at an address (read now, and on the hour) and a webhook told of every change — its secret shown once. | `components/stock/StockConnections.tsx` |
+| D6 | Google's feeds: turned on by the store code, the two addresses for Merchant Center, what is not ready in the catalogue, and when Google last came. | `components/GooglePanel.tsx` |
+| D7 | QR printouts: a door sign, category labels and item labels, on A4 sheets. | `components/PrintPage.tsx`, `components/editor/StorePanel.tsx` |
+| D8 | The store health checklist on the dashboard: what "done" looks like for a store. | `components/Dashboard.tsx` |
 | E3 | The nav grid is built once per change of the floor's fixtures, and reused for every route computed on it. | `components/ViewerPage.tsx` |
+| E4 | How a shelf is arranged for you: categories as blocks in alphabetical order (none last), by brand then name, flowed from the bottom row up; an overfull shelf is filled evenly across its rows. | `lib/shelfLayout.ts` |
+| E5 | What a QR code opens — the map, a category's search (A10), an item (A6) — and how the sheets are laid out. | `lib/prints.ts` |
+| E6 | Each attempt to start a checkout is named, and the name goes with the request: one that never got its answer is asked once more under the same name, and is answered with the checkout already made. | `components/PricingModal.tsx` |
 | G1 | A route or trip change announced to screen readers, through A3's text. | `components/ViewerPage.tsx` |
 
 A7, B5 and B8 are not in the code.
@@ -133,7 +149,7 @@ server is restarted.
 |---|---|
 | `HANKO_API_URL` | Turns sign-in on: `/api/auth/me` then reports `providers.hanko: true`, and the SPA loads Hanko's sign-in widget from this, the tenant's URL. |
 | `HANKO_APP_URL` | What the sign-in token has to be issued for. Defaults to `PUBLIC_BASE_URL`, else the origin of the request — locally `http://localhost:8787`; the token's `aud` may also be its bare host, `localhost`. |
-| `STRIPE_SECRET_KEY`, `STRIPE_PHOTO_PRICE_ID` | The Photo plan is sold once both are set. `STRIPE_WEBHOOK_SECRET` is needed for Stripe's webhooks; `STRIPE_API_BASE` points the Worker at a stand-in instead of Stripe, as the integration tests do. |
+| `STRIPE_SECRET_KEY` | The membership is sold — and the free plan's limits come into force for every account — once it is set, as a Managed Payments checkout (Stripe is the merchant of record). The first checkout makes the membership's products in Stripe; `STRIPE_YEAR_PRICE_ID` and `STRIPE_MONTH_PRICE_ID` name Prices made by hand to sell by instead. `STRIPE_WEBHOOK_SECRET` is needed for Stripe's webhooks; `STRIPE_API_VERSION` is the version every call names (the one Managed Payments was released in, by default); `STRIPE_MANAGED_PAYMENTS=off` sells without Managed Payments; `STRIPE_API_BASE` points the Worker at a stand-in instead of Stripe, as the tests do. |
 | `SENTRY_DSN` | Error reports from the Worker. The SPA's twin, `VITE_SENTRY_DSN`, is a build variable, not a `.dev.vars` one. |
 | `MAX_UPLOAD_BYTES` | The upload cap; 10 MB by default. |
 | `CREDENTIALS_KEY` | Seals Shopify tokens; unset, one is generated and kept in the local database. |

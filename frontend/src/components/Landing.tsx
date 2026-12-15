@@ -519,12 +519,15 @@ export default function Landing() {
           <Link to={user ? '/dashboard' : '/try/blank'} className="btn primary" aria-label="Create a Map">
             <BlockText text="Create a Map" cell={4} />
           </Link>
+          <Link className="btn" to="/why" title="Four short reasons — with pictures">
+            Why map a Store?
+          </Link>
           <button
             className="btn"
-            title="Free plan: every account comes with about 1,000 product photos · the Photo plan is $2 a month for 10 GB"
+            title="The free plan is yours for good: one store, 500 products, planograms, low-stock alerts and QR printouts · the membership is $20 a year after a 30-day free trial"
             onClick={() => setPricingOpen(true)}
           >
-            Free w/ 1000 Photos
+            See plans — there’s a free one
           </button>
         </div>
       </section>

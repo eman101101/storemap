@@ -2,6 +2,7 @@
  * The store panel.
  */
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import QRCode from 'qrcode';
 import { ListBuilder } from '../ListBuilder';
 import { STORE_KINDS, type StoreKind } from '../../lib/vocab';
@@ -9,6 +10,7 @@ import { AnalyticsPanel } from '../AnalyticsPanel';
 import { ReportsPanel } from '../ReportsPanel';
 import { DirectorySection } from '../DirectorySection';
 import { ShopifyPanel } from '../ShopifyPanel';
+import { GooglePanel } from '../GooglePanel';
 import type { Product, Store } from '../../types';
 import { Field } from '../ui';
 import { defaultWeek, parseStoreHours, serializeWeek } from '../../lib/storeHours';
@@ -125,6 +127,10 @@ export function StorePanel({
           <p className="muted" style={{ fontSize: 12.5 }}>
             {productCount} products mapped. Print the QR code for the entrance once your map is public.
           </p>
+          {/* D7: the way to the QR printouts — the door sign, category labels, item labels */}
+          <Link className="btn sm" to={`/dashboard/stores/${store.id}/prints`} title="Door sign, category labels and shelf-edge item labels — on A4">
+            🖨 Print QR codes
+          </Link>
         </div>
       )}
 
@@ -148,6 +154,8 @@ export function StorePanel({
       {!tryMode && <DirectorySection store={store} onUpdated={onUpdated} />}
 
       {!tryMode && <ShopifyPanel storeId={store.id} />}
+
+      {!tryMode && <GooglePanel storeId={store.id} />}
 
       {/* what shoppers searched for and what they flagged — sections of this
           tab rather than tabs of their own */}

@@ -1,6 +1,7 @@
 import type { StoreMember, MemberRole,
-  AuthInfo, Category, Floor, MapElementRow, Product, ProductFacings, ProductLocation, PhotoPlan, PublicStorePayload, SearchResult, ShelfWindow,
-  Store, StoreFull, StoreSummary, StockRow, StockMovement, ApiKeyRow, SearchAnalytics, ItemReport, DirectoryStore, AuditEntry, ProductsPage,
+  AuthInfo, Category, Floor, MapElementRow, Product, ProductFacings, ProductLocation, PublicStorePayload, SearchResult, ShelfWindow,
+  Store, StoreFull, StoreSummary, StockRow, StockLowItem, StockMovement, ApiKeyRow, SearchAnalytics, ItemReport, DirectoryStore, AuditEntry, ProductsPage, Membership,
+  GoogleFeedsSettings, GoogleFeedsStatus, Supplier, PurchaseOrder, StockCountLine, StockSourceStatus, StockWebhookStatus,
 } from './types';
 import { compressImage } from './lib/image';
 
@@ -34,10 +35,20 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     /* non-JSON response */
   }
   if (!res.ok) {
-    throw new ApiError(res.status, (body as ErrorBody | null)?.error || `Request failed (${res.status})`);
+    const message = (body as ErrorBody | null)?.error || `Request failed (${res.status})`;
+    // D1: a limit of the free plan, met anywhere in the app, is answered with 402
+    // and `upgrade`: the plans dialog is the one answer to all of them, so it is
+    // opened from here — whichever page made the call (App.tsx listens)
+    if (res.status === 402 && (body as { upgrade?: boolean } | null)?.upgrade) {
+      window.dispatchEvent(new CustomEvent<string>(PLAN_LIMIT_MET, { detail: message }));
+    }
+    throw new ApiError(res.status, message);
   }
   return body as T;
 }
+
+/** Fired on the window when a call met a limit of the free plan. */
+export const PLAN_LIMIT_MET = 'storemap:plan-limit';
 
 const json = (body: unknown) => JSON.stringify(body);
 
@@ -64,22 +75,27 @@ export interface CsvImportResult {
 
 export const api = {
   me: () => request<AuthInfo>('/api/auth/me'),
-  /** Start the Photo plan: a subscription, sold through Stripe Checkout.
-   *  `returnPath` is where Stripe sends the browser back to. */
-  planCheckout: (returnPath?: string) =>
+  /** Join: a subscription, sold through Stripe Checkout as a Managed Payments
+   *  sale — Stripe is the merchant of record, and works out the tax. An
+   *  account's first checkout is its free trial (no card) unless `skipTrial`
+   *  is set; `interval` is how it will pay afterwards — a year, or a month.
+   *  `returnPath` is where Stripe sends the browser back to. `requestKey`
+   *  names this one attempt: asked for again under the same name — its
+   *  answer lost on the way — it is answered with the checkout already made. */
+  planCheckout: ({ interval = 'year', skipTrial = false, returnPath, requestKey }: { interval?: 'year' | 'month'; skipTrial?: boolean; returnPath?: string; requestKey?: string } = {}) =>
     request<{ id: string; url: string }>('/api/auth/plan/checkout', {
       method: 'POST',
-      body: json({ returnPath }),
+      body: json({ interval, skipTrial, returnPath, requestKey }),
     }),
   /** Confirm the Checkout Session Stripe sent the browser back with. */
   planConfirm: (sessionId: string) =>
-    request<{ ok: boolean; photo_plan: PhotoPlan }>('/api/auth/plan/confirm', {
+    request<{ ok: boolean; membership: Membership }>('/api/auth/plan/confirm', {
       method: 'POST',
       body: json({ sessionId }),
     }),
-  /** End the plan when the month paid for runs out — and undo that. */
-  planCancel: () => request<{ ok: boolean; photo_plan: PhotoPlan }>('/api/auth/plan/cancel', { method: 'POST' }),
-  planResume: () => request<{ ok: boolean; photo_plan: PhotoPlan }>('/api/auth/plan/resume', { method: 'POST' }),
+  /** End the membership when the time paid for runs out — and undo that. */
+  planCancel: () => request<{ ok: boolean; membership: Membership }>('/api/auth/plan/cancel', { method: 'POST' }),
+  planResume: () => request<{ ok: boolean; membership: Membership }>('/api/auth/plan/resume', { method: 'POST' }),
   /** Open Stripe's Customer Portal (change card, see invoices) — a link the
    *  browser is sent to. `returnPath` is where Stripe sends it back from. */
   planPortal: (returnPath?: string) =>
@@ -205,6 +221,12 @@ export const api = {
   shopifySync: (id: string) =>
     request<{ created: number; updated: number; stock: number; variants: number }>(`/api/stores/${id}/integrations/shopify/sync`, { method: 'POST' }),
   shopifyDisconnect: (id: string) => request<{ ok: true }>(`/api/stores/${id}/integrations/shopify`, { method: 'DELETE' }),
+  /** Google's feeds for a store: see them, turn them on or change them, change the address, turn them off. */
+  googleStatus: (id: string) => request<GoogleFeedsStatus>(`/api/stores/${id}/integrations/google`),
+  googleSave: (id: string, body: Partial<GoogleFeedsSettings>) =>
+    request<GoogleFeedsStatus>(`/api/stores/${id}/integrations/google`, { method: 'POST', body: json(body) }),
+  googleRotate: (id: string) => request<GoogleFeedsStatus>(`/api/stores/${id}/integrations/google/rotate`, { method: 'POST' }),
+  googleDisconnect: (id: string) => request<{ ok: true }>(`/api/stores/${id}/integrations/google`, { method: 'DELETE' }),
   /** A typed place → coordinates (the server asks the geocoder). */
   geocode: (q: string) => request<{ lat: number; lng: number }>(`/api/public/geocode?q=${encodeURIComponent(q)}`),
   /** Start proving ownership of the store's website: get a token to publish there. */
@@ -317,6 +339,9 @@ export const api = {
     request<ShelfWindow>(`/api/public/stores/${slug}/shelves/${shelfId}/window?u=${u.toFixed(5)}&each=${each}`),
   /** a product with everywhere it faces — for an item the map payload did not carry */
   publicProduct: (slug: string, id: string): Promise<ProductFacings> => request<ProductFacings>(`/api/public/stores/${slug}/products/${id}`),
+  /** the product behind a barcode (or a sku) the shopper's camera read */
+  publicLookup: (slug: string, code: string): Promise<ProductFacings> =>
+    request<ProductFacings>(`/api/public/stores/${slug}/lookup?code=${encodeURIComponent(code)}`),
   /** the items after the map payload's (a store too big for the map: its
    *  `products_page`), a page at a time. No offline fallback, as the map has:
    *  the service worker keeps public store maps only, never a page — and a
@@ -347,6 +372,49 @@ export const api = {
     request<{ level: { quantity: number } }>(`/api/stores/${storeId}/stock/adjust`, { method: 'POST', body: json(body) }),
   setStock: (storeId: string, body: { product_id: string; quantity: number; reason?: string }) =>
     request<{ level: { quantity: number } }>(`/api/stores/${storeId}/stock/set`, { method: 'POST', body: json(body) }),
+  /** Set a product's low-stock line — the least it may have on hand before the
+   *  owner wants to know. `null` takes the line away. */
+  setStockMinimum: (storeId: string, body: { product_id: string; minimum: number | null }) =>
+    request<{ level: { product_id: string; reorder_point: number | null } }>(`/api/stores/${storeId}/stock/minimum`, { method: 'POST', body: json(body) }),
+  /** Everything at or under its low-stock line, the emptiest first — and how many there are. */
+  stockLow: (storeId: string) => request<{ low: StockLowItem[]; total: number }>(`/api/stores/${storeId}/stock/low`),
+  /** Write what was counted on the shelf: only what differs from the book is. */
+  countStock: (storeId: string, body: { lines: { product_id: string; quantity: number }[]; note?: string }) =>
+    request<{ counted: number; changed: number; lines: StockCountLine[] }>(`/api/stores/${storeId}/stock/count`, { method: 'POST', body: json(body) }),
+
+  // ---- stock control: suppliers and the orders raised to them ----
+  suppliers: (storeId: string) => request<{ suppliers: Supplier[] }>(`/api/stores/${storeId}/suppliers`),
+  createSupplier: (storeId: string, body: { name: string; contact?: string; notes?: string }) =>
+    request<{ supplier: Supplier }>(`/api/stores/${storeId}/suppliers`, { method: 'POST', body: json(body) }),
+  updateSupplier: (storeId: string, supplierId: string, body: { name?: string; contact?: string; notes?: string }) =>
+    request<{ supplier: Supplier }>(`/api/stores/${storeId}/suppliers/${supplierId}`, { method: 'PATCH', body: json(body) }),
+  deleteSupplier: (storeId: string, supplierId: string) => request<{ ok: true }>(`/api/stores/${storeId}/suppliers/${supplierId}`, { method: 'DELETE' }),
+  orders: (storeId: string) => request<{ orders: PurchaseOrder[] }>(`/api/stores/${storeId}/orders`),
+  /** Raise an order to a supplier: a draft, to be looked over before it goes. */
+  createOrder: (storeId: string, body: { supplier_id: string; lines: { product_id: string; quantity: number }[]; note?: string }) =>
+    request<{ order: PurchaseOrder }>(`/api/stores/${storeId}/orders`, { method: 'POST', body: json(body) }),
+  sendOrder: (storeId: string, orderId: string) => request<{ order: PurchaseOrder }>(`/api/stores/${storeId}/orders/${orderId}/order`, { method: 'POST' }),
+  /** Goods came in: each line so many units; none named, all that is left. */
+  receiveOrder: (storeId: string, orderId: string, lines?: { line_id: string; received: number }[]) =>
+    request<{ order: PurchaseOrder; movements: { product_id: string; received: number; quantity: number }[] }>(`/api/stores/${storeId}/orders/${orderId}/receive`, {
+      method: 'POST',
+      body: json({ lines: lines ?? [] }),
+    }),
+  cancelOrder: (storeId: string, orderId: string) => request<{ order: PurchaseOrder }>(`/api/stores/${storeId}/orders/${orderId}/cancel`, { method: 'POST' }),
+  // ---- connectors to other stock systems ----
+  stockSource: (storeId: string) => request<StockSourceStatus>(`/api/stores/${storeId}/integrations/stock-source`),
+  saveStockSource: (storeId: string, body: { url: string; token?: string }) =>
+    request<StockSourceStatus>(`/api/stores/${storeId}/integrations/stock-source`, { method: 'POST', body: json(body) }),
+  syncStockSource: (storeId: string) =>
+    request<{ rows: number; matched: number; changed: number }>(`/api/stores/${storeId}/integrations/stock-source/sync`, { method: 'POST' }),
+  disconnectStockSource: (storeId: string) => request<{ ok: true }>(`/api/stores/${storeId}/integrations/stock-source`, { method: 'DELETE' }),
+  stockWebhook: (storeId: string) => request<StockWebhookStatus>(`/api/stores/${storeId}/integrations/webhook`),
+  /** The secret comes back this once: the page never sees it again. */
+  saveStockWebhook: (storeId: string, body: { url: string }) =>
+    request<StockWebhookStatus & { secret: string }>(`/api/stores/${storeId}/integrations/webhook`, { method: 'POST', body: json(body) }),
+  sendStockWebhook: (storeId: string) =>
+    request<{ delivered: number; waiting: number; error: string | null; status: StockWebhookStatus }>(`/api/stores/${storeId}/integrations/webhook/send`, { method: 'POST' }),
+  disconnectStockWebhook: (storeId: string) => request<{ ok: true }>(`/api/stores/${storeId}/integrations/webhook`, { method: 'DELETE' }),
 
   apiKeys: (storeId: string) =>
     request<{ keys: ApiKeyRow[] }>(`/api/stores/${storeId}/keys`),

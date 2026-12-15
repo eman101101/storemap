@@ -1,14 +1,15 @@
-/** Auth routes (Hanko sign-in, session, the Photo plan). */
+/** Auth routes (Hanko sign-in, session, the membership). */
 import { Hono } from 'hono';
 import type { Context } from 'hono';
-import type { AppEnv, Env } from '../config';
+import type { AppEnv, Env, MembershipInterval } from '../config';
 import { providersConfigured } from '../config';
 import { verifyOidcToken } from '../crypto';
 import { json, rateLimit, badRequest, fail } from '../http';
 import { issueSession, clearSession, endSession, upsertUser, currentUser, requireAuth, type UserRow } from '../session';
 import { getCookie } from 'hono/cookie';
-import { createPlanCheckout, confirmPlanCheckout, setPlanCancellation, createPortalSession, planStatus, PlanError } from '../stripe';
+import { createMembershipCheckout, confirmMembershipCheckout, setMembershipCancellation, createPortalSession, membershipStatus, PlanError } from '../stripe';
 import { FREE_PHOTO_BYTES } from '../photos';
+import { standingFor } from '../membership';
 
 const app = new Hono<AppEnv>();
 
@@ -72,18 +73,20 @@ app.post('/hanko', hankoLimiter, async (c) => {
 
 app.get('/me', async (c) => {
   const u = await currentUser(c, c.env);
+  const cfg = c.get('config');
   return json(c, 200, {
     user: u ? {
       id: u.id, email: u.email, name: u.name, avatar_url: u.avatar_url, provider: u.provider,
       photo_bytes_used: u.photo_bytes_used ?? 0,
       photo_bytes_quota: u.photo_bytes_quota ?? FREE_PHOTO_BYTES,
-      photo_plan: planStatus(u),
+      // the plan the account is on, and how much of the free plan's limits it has used
+      membership: { ...membershipStatus(u), ...(await standingFor(c.env, cfg, u.id)) },
     } : null,
-    providers: providersConfigured(c.get('config')),
+    providers: providersConfigured(cfg),
   });
 });
 
-/* ---------------- The Photo plan ---------------- */
+/* ---------------- The membership ---------------- */
 
 const planLimiter = rateLimit({ binding: 'RL_STRICT', windowMs: 60_000, max: 20 });
 
@@ -95,20 +98,33 @@ const planLimiter = rateLimit({ binding: 'RL_STRICT', windowMs: 60_000, max: 20 
  */
 function planFailure(c: Context, what: string, err: unknown, again: string): Response {
   if (err instanceof PlanError) return fail(c, err.status, err.message);
-  console.error(`Photo plan ${what} failed:`, (err as Error).message);
+  console.error(`Membership ${what} failed:`, (err as Error).message);
   return fail(c, 502, again);
 }
 
-/** Start the subscription: the Stripe Checkout URL to send the browser to. */
+const intervalOf = (v: unknown): MembershipInterval | null => (v === 'year' || v === 'month' ? v : null);
+
+/** Start the subscription: the Stripe Checkout URL to send the browser to. An
+ *  account's first checkout is its free trial — no card — unless it says to
+ *  skip it. `interval` is how the member will pay: a year (the default) or a
+ *  month. `requestKey` names this one attempt for the browser: sent again
+ *  after a lost answer, it is answered with the link already made. */
 app.post('/plan/checkout', planLimiter, requireAuth, async (c) => {
   const env = c.env as Env;
   const cfg = c.get('config');
-  if (!cfg.stripe.enabled) return badRequest(c, 'The Photo plan is not for sale on this instance');
+  if (!cfg.stripe.enabled) return badRequest(c, 'The membership is not for sale on this instance');
   const u = c.get('user') as UserRow;
-  if (u.photo_plan_active) return fail(c, 409, 'This account is already on the Photo plan', { photo_plan: planStatus(u) });
-  const body = await c.req.json().catch(() => ({}) as { returnPath?: unknown });
+  if (u.photo_plan_active) return fail(c, 409, 'This account is already a member', { membership: membershipStatus(u) });
+  const body = await c.req.json().catch(() => ({}) as { interval?: unknown; skipTrial?: unknown; returnPath?: unknown; requestKey?: unknown });
+  const interval = intervalOf(body?.interval) ?? 'year';
   try {
-    const session = await createPlanCheckout(env, cfg.publicBaseUrl, { user: u, returnPath: body?.returnPath });
+    const session = await createMembershipCheckout(env, cfg.publicBaseUrl, {
+      user: u,
+      interval,
+      trial: body?.skipTrial !== true && !u.membership_trial_used_at,
+      returnPath: body?.returnPath,
+      requestKey: body?.requestKey,
+    });
     return json(c, 200, { url: session.url, sessionId: session.id });
   } catch (err) {
     // a misconfigured Price lands here too — the detail is for the operator's log
@@ -116,30 +132,34 @@ app.post('/plan/checkout', planLimiter, requireAuth, async (c) => {
   }
 });
 
-/** The browser is back from Stripe: confirm the session and turn the plan on. */
+/** The browser is back from Stripe: confirm the session and turn the membership
+ *  on. The session id in the request says which checkout it is; that the
+ *  signed-in account is the one it was made for is checked here, against our
+ *  own record of it. */
 app.post('/plan/confirm', planLimiter, requireAuth, async (c) => {
   const env = c.env as Env;
   const cfg = c.get('config');
-  if (!cfg.stripe.enabled) return badRequest(c, 'The Photo plan is not for sale on this instance');
+  if (!cfg.stripe.enabled) return badRequest(c, 'The membership is not for sale on this instance');
   const u = c.get('user') as UserRow;
   const body = await c.req.json().catch(() => ({}) as { sessionId?: unknown });
   const sessionId = String(body?.sessionId || '').trim();
   if (!sessionId) return badRequest(c, 'sessionId is required');
   try {
-    const plan = await confirmPlanCheckout(env, u.id, sessionId);
-    return json(c, 200, { ok: true, photo_plan: plan });
+    const membership = await confirmMembershipCheckout(env, u.id, sessionId);
+    return json(c, 200, { ok: true, membership });
   } catch (err) {
     return planFailure(c, 'confirm', err, 'Could not confirm the subscription just now. Please try again in a moment.');
   }
 });
 
-/** Cancel at the end of the period already paid for. Nothing is deleted. */
+/** Cancel at the end of the period already paid for (or of the trial). Nothing is deleted. */
 app.post('/plan/cancel', planLimiter, requireAuth, async (c) => {
   const u = c.get('user') as UserRow;
-  if (!u.photo_plan_active) return fail(c, 409, 'This account is not on the Photo plan');
+  if (!u.photo_plan_active) return fail(c, 409, 'This account is not a member');
+  const body = await c.req.json().catch(() => ({}) as { requestKey?: unknown });
   try {
-    const plan = await setPlanCancellation(c.env, u, true);
-    return json(c, 200, { ok: true, photo_plan: plan });
+    const membership = await setMembershipCancellation(c.env, u, true, { requestKey: body?.requestKey });
+    return json(c, 200, { ok: true, membership });
   } catch (err) {
     return planFailure(c, 'cancel', err, 'Could not cancel just now. Please try again.');
   }
@@ -148,10 +168,11 @@ app.post('/plan/cancel', planLimiter, requireAuth, async (c) => {
 /** Take a cancellation back. */
 app.post('/plan/resume', planLimiter, requireAuth, async (c) => {
   const u = c.get('user') as UserRow;
-  if (!u.photo_plan_active) return fail(c, 409, 'This account is not on the Photo plan');
+  if (!u.photo_plan_active) return fail(c, 409, 'This account is not a member');
+  const body = await c.req.json().catch(() => ({}) as { requestKey?: unknown });
   try {
-    const plan = await setPlanCancellation(c.env as Env, u, false);
-    return json(c, 200, { ok: true, photo_plan: plan });
+    const membership = await setMembershipCancellation(c.env as Env, u, false, { requestKey: body?.requestKey });
+    return json(c, 200, { ok: true, membership });
   } catch (err) {
     return planFailure(c, 'resume', err, 'Could not update just now. Please try again.');
   }
@@ -162,13 +183,13 @@ app.post('/plan/resume', planLimiter, requireAuth, async (c) => {
 app.post('/plan/portal', planLimiter, requireAuth, async (c) => {
   const env = c.env as Env;
   const cfg = c.get('config');
-  if (!cfg.stripe.enabled) return badRequest(c, 'The Photo plan is not for sale on this instance');
+  if (!cfg.stripe.enabled) return badRequest(c, 'The membership is not for sale on this instance');
   const u = c.get('user') as UserRow;
   // never through Checkout: there is no Stripe customer for a portal to open on
   if (!u.stripe_customer_id) return fail(c, 409, 'This account has no billing history');
-  const body = await c.req.json().catch(() => ({}) as { returnPath?: unknown });
+  const body = await c.req.json().catch(() => ({}) as { returnPath?: unknown; requestKey?: unknown });
   try {
-    const session = await createPortalSession(env, cfg.publicBaseUrl, { user: u, returnPath: body?.returnPath });
+    const session = await createPortalSession(env, cfg.publicBaseUrl, { user: u, returnPath: body?.returnPath, requestKey: body?.requestKey });
     return json(c, 200, { url: session.url });
   } catch (err) {
     const detail = (err as Error).message;
@@ -177,7 +198,7 @@ app.post('/plan/portal', planLimiter, requireAuth, async (c) => {
     const fix = /portal/i.test(detail)
       ? ' — activate and configure the Customer Portal at https://dashboard.stripe.com/settings/billing/portal (in the mode this key is for); no redeploy is needed'
       : '';
-    console.error(`Photo plan portal failed: ${detail}${fix}`);
+    console.error(`Membership portal failed: ${detail}${fix}`);
     return fail(c, 502, 'Could not open the payment pages just now. Please try again in a moment.');
   }
 });

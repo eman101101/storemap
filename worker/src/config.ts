@@ -21,13 +21,20 @@ export interface Env {
   HANKO_API_URL?: string;
   HANKO_APP_URL?: string;
   /**
-   * Stripe — the Photo plan (see stripe.ts). Billing is on when the secret key
-   * and the plan's Price id are both set; webhook events need the webhook
-   * secret too.
+   * Stripe — the membership (see stripe.ts). Billing is on when the secret
+   * key is set: the first checkout then makes the membership's products in
+   * Stripe, each with a tax code as Managed Payments needs, and remembers
+   * their Prices. A Price named here is sold by instead of the one made —
+   * the year's, or the month's. Webhook events need the webhook secret too.
    */
   STRIPE_SECRET_KEY?: string;
-  STRIPE_PHOTO_PRICE_ID?: string;
+  STRIPE_YEAR_PRICE_ID?: string;
+  STRIPE_MONTH_PRICE_ID?: string;
   STRIPE_WEBHOOK_SECRET?: string;
+  /** The API version every call is made on. Unset: the one Managed Payments was released in. */
+  STRIPE_API_VERSION?: string;
+  /** `off` sells without Managed Payments — for a business Stripe cannot be the merchant of record for. */
+  STRIPE_MANAGED_PAYMENTS?: string;
   /** Tests only: point Stripe API calls at a stub. */
   STRIPE_API_BASE?: string;
   CREDENTIALS_KEY?: string;
@@ -53,9 +60,18 @@ export interface Config {
   // widget. apiUrl is the tenant URL from the Hanko console; appUrl is the
   // "App URL" registered there — it is the token's audience.
   hanko: { apiUrl: string; appUrl: string };
-  // Stripe and the Photo plan (secrets stay in env).
-  stripe: { enabled: boolean; priceId: string };
+  // Stripe and the membership (secrets stay in env).
+  stripe: { enabled: boolean; apiVersion: string; managedPayments: boolean };
 }
+
+/**
+ * The API version every Stripe call names, and the webhooks are sent in:
+ * the release Managed Payments was introduced in (Stripe's changelog,
+ * February 2026) — a call that names an older one is refused for
+ * `managed_payments`. Not a guess to be moved on: it changes when the
+ * integration is upgraded and tested against the new release.
+ */
+export const STRIPE_API_VERSION = '2026-02-25.preview';
 
 /**
  * Shared Hono generics: every sub-app sees the same bindings, and the
@@ -82,7 +98,6 @@ export type StoreEnv = AuthedEnv & { Variables: { store: D1Row } };
 
 export function makeConfig(env: Env, origin: string): Config {
   const isProd = true; // Workers run production always — dev gates are explicit
-  const priceId = String(env.STRIPE_PHOTO_PRICE_ID || '').trim();
   return {
     isProd,
     sessionDays: 30,
@@ -94,35 +109,79 @@ export function makeConfig(env: Env, origin: string): Config {
       appUrl: (env.HANKO_APP_URL || env.PUBLIC_BASE_URL || origin).replace(/\/+$/, ''),
     },
     stripe: {
-      // billing needs the key to call Stripe and the Price to charge
-      enabled: Boolean(env.STRIPE_SECRET_KEY && priceId),
-      priceId,
+      // billing is on once there is a key to call Stripe by: the Prices to
+      // charge are made (or named) by the first checkout
+      enabled: Boolean(env.STRIPE_SECRET_KEY),
+      apiVersion: String(env.STRIPE_API_VERSION || '').trim() || STRIPE_API_VERSION,
+      managedPayments: String(env.STRIPE_MANAGED_PAYMENTS || '').trim().toLowerCase() !== 'off',
     },
   };
 }
 
 /** What the browser needs to know about the instance: which sign-in to show,
- *  and whether the Photo plan can be bought here (and on what terms). */
+ *  and whether the membership can be bought here (and on what terms). */
 export function providersConfigured(config: Config) {
+  const { stores, products } = FREE_PLAN;
   return {
     // Hanko sign-in appears once its API URL is configured; the URL is public
     // (the browser widget talks to it directly), so it travels to the client
     hanko: Boolean(config.hanko.apiUrl),
     hankoApiUrl: config.hanko.apiUrl,
-    photoPlan: {
+    membership: {
       available: config.stripe.enabled,
-      priceCents: PHOTO_PLAN.priceCents,
-      gb: PHOTO_PLAN.gb,
+      trialDays: MEMBERSHIP.trialDays,
+      gb: MEMBERSHIP.gb,
+      // both intervals are on sale wherever the membership is: a Price that
+      // is not configured is not on sale, and its price reads as null
+      prices: {
+        year: { priceCents: MEMBERSHIP.prices.year.priceCents },
+        month: { priceCents: config.stripe.enabled ? MEMBERSHIP.prices.month.priceCents : null },
+      },
+      free: {
+        stores,
+        products,
+        // unlimited while this instance sells no memberships at all
+        limited: config.stripe.enabled,
+      },
     },
   };
 }
 
-/** The Photo plan, as advertised. The Stripe Price it is sold by must match
- *  these terms — stripe.ts checks before the first checkout. */
-export const PHOTO_PLAN = {
-  name: 'StoreMap Photos',
-  priceCents: 200,
+/** How a member pays: a year at a time, or a month at a time. */
+export type MembershipInterval = 'year' | 'month';
+
+/**
+ * The membership, as advertised. Each Stripe Price it is sold by must match
+ * these terms — stripe.ts checks before the first checkout. The month costs
+ * more per year than the year does: the card fees on twelve small payments
+ * are the monthly plan's price, not the yearly plan's.
+ *
+ * The products the app makes in Stripe are named and described from here,
+ * and carry a tax code — as Managed Payments needs, so that Stripe, the
+ * merchant of record, can tax the sale. StoreMap is a tool a shop's owner
+ * runs their business on: "Software as a service — business use".
+ */
+export const MEMBERSHIP = {
+  trialDays: 30,
   currency: 'usd',
   gb: 10,
-  interval: 'month',
+  productName: 'StoreMap membership',
+  productDescription: 'Every store, the whole team, 10 GB of photos, and the stock systems and feeds.',
+  taxCode: 'txcd_10103001',
+  prices: {
+    year: { priceCents: 2000, interval: 'year' },
+    month: { priceCents: 200, interval: 'month' },
+  },
+} as const;
+
+/**
+ * The free plan, for good — what an account keeps whatever it decides about
+ * paying. These limits stop an owner ADDING past them; nothing already there
+ * is hidden, and a shopper never sees a limit (the public map is never one).
+ */
+export const FREE_PLAN = {
+  /** stores an account may own */
+  stores: 1,
+  /** products across everything the account owns */
+  products: 500,
 } as const;

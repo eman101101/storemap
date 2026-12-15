@@ -72,15 +72,81 @@ export async function setStock(
   return selectResult.results?.[0] ?? null;
 }
 
-/** All stock levels for a store, joined with product info. */
+/** The least a product may have on hand before the owner wants to know — its
+ *  low-stock line. null takes the line away: with none, a product is never low.
+ *  A count of 0 is a line too (nothing may be on hand at all). */
+export async function setMinimum(env: Env, productId: string, minimum: number | null): Promise<void> {
+  if (minimum === null) {
+    await run(env, 'UPDATE stock_levels SET reorder_point = NULL WHERE product_id = ?', productId);
+    return;
+  }
+  const m = Number(minimum);
+  if (!Number.isFinite(m) || m < 0) throw new Error('minimum must be a non-negative number');
+  await env.DB.batch([
+    stmt(env, 'INSERT OR IGNORE INTO stock_levels (product_id, quantity) VALUES (?, 0)', productId),
+    stmt(env, 'UPDATE stock_levels SET reorder_point = ? WHERE product_id = ?', m, productId),
+  ]);
+}
+
+/** The two statements a low-stock line is written with — for the bulk import,
+ *  which builds its own batches. */
+const minimumStatements = (env: Env, productId: string, minimum: number): D1PreparedStatement[] => [
+  stmt(env, 'INSERT OR IGNORE INTO stock_levels (product_id, quantity) VALUES (?, 0)', productId),
+  stmt(env, 'UPDATE stock_levels SET reorder_point = ? WHERE product_id = ?', minimum, productId),
+];
+
+/** Everything at or under its low-stock line: the furthest under first, by how
+ *  empty it is against its own line (a product with none of its 5 is worse off
+ *  than one with 9 of its 10). `shortfall` is how many more would see it right.
+ *  `total` says how many there are, however many were asked for. */
+export function lowStockForStore(env: Env, storeId: string, limit = 200) {
+  return all(
+    env,
+    `SELECT p.id AS product_id, p.name, p.sku, p.barcode, c.name AS category_name,
+            sl.quantity, sl.reorder_point AS minimum,
+            MAX(0, CEIL(sl.reorder_point - sl.quantity)) AS shortfall,
+            COALESCE(s.name, '') AS supplier_name, ${ON_ORDER} AS on_order,
+            COUNT(*) OVER () AS total
+     FROM stock_levels sl JOIN products p ON p.id = sl.product_id
+     LEFT JOIN categories c ON c.id = p.category_id
+     LEFT JOIN suppliers s ON s.id = p.supplier_id
+     WHERE p.store_id = ? AND sl.reorder_point IS NOT NULL AND sl.quantity <= sl.reorder_point
+     ORDER BY sl.quantity * 1.0 / MAX(sl.reorder_point, 1), shortfall DESC, p.name COLLATE NOCASE
+     LIMIT ?`,
+    String(storeId),
+    Math.max(1, Math.min(Number(limit) || 200, 1000))
+  );
+}
+
+/** How many of a store's products are at or under their line — for a store list's badge. */
+export async function lowStockCount(env: Env, storeId: string): Promise<number> {
+  const row = await first(
+    env,
+    `SELECT COUNT(*) AS c FROM stock_levels sl JOIN products p ON p.id = sl.product_id
+     WHERE p.store_id = ? AND sl.reorder_point IS NOT NULL AND sl.quantity <= sl.reorder_point`,
+    String(storeId)
+  );
+  return Number(row?.c ?? 0);
+}
+
+/** Units of a product still on orders that have not been received — a draft's
+ *  as much as an ordered one's: both are on their way, or meant to be. */
+const ON_ORDER = `(SELECT COALESCE(SUM(l.quantity - COALESCE(l.received_quantity, 0)), 0) FROM purchase_order_lines l
+     JOIN purchase_orders o ON o.id = l.order_id WHERE l.product_id = p.id AND o.status IN ('draft', 'ordered'))`;
+
+/** All stock levels for a store, joined with product info: who it is bought
+ *  from, for how much and packed how, and how many are on order. */
 export function stockForStore(env: Env, storeId: string) {
   return all(
     env,
     `SELECT p.id AS product_id, p.name, p.sku, p.barcode, c.name AS category_name,
-            sl.quantity, sl.reorder_point, sl.updated_at
+            p.supplier_id, s.name AS supplier_name, p.supplier_code, p.cost_price, p.pack_size,
+            sl.quantity, sl.reorder_point, sl.updated_at,
+            ${ON_ORDER} AS on_order
      FROM products p
      LEFT JOIN stock_levels sl ON sl.product_id = p.id
      LEFT JOIN categories c ON c.id = p.category_id
+     LEFT JOIN suppliers s ON s.id = p.supplier_id
      WHERE p.store_id = ? ORDER BY p.name COLLATE NOCASE`,
     String(storeId)
   );
@@ -102,12 +168,15 @@ export function movementsForStore(env: Env, storeId: string, limit = 50) {
 /**
  * Upsert a product by SKU (then barcode, then name) and optionally set its stock.
  * Returns { product, created, level }. Used by CSV sync and the v1 API.
+ * With `canCreate` false a row that would make a NEW product is not written
+ * (null, as a row with nothing to save against is) — the free plan's product
+ * limit, for a sync or a call that would go past it.
  */
 export async function upsertProduct(
   env: Env,
   storeId: string,
   input: Record<string, unknown>,
-  { source = 'api' }: { source?: string } = {}
+  { source = 'api', canCreate = true, canSetSupplier = true }: { source?: string; canCreate?: boolean; canSetSupplier?: boolean } = {}
 ): Promise<{ product: Record<string, unknown>; created: boolean; level: Record<string, unknown> | null } | null> {
   const s = (v: unknown, max = 200): string => (typeof v === 'string' ? v.trim().slice(0, max) : '');
   const sku = s(input.sku, 60);
@@ -125,7 +194,7 @@ export async function upsertProduct(
     // duplicate a SKU. SQLite requires the index's WHERE clause repeated in
     // the conflict target for a partial index.
     const before = await first(env, 'SELECT id FROM products WHERE store_id = ? AND sku = ?', storeId, sku);
-    if (!before && !name) return null;
+    if (!before && (!name || !canCreate)) return null;
     await run(
       env,
       `INSERT INTO products (id, store_id, name, brand, sku, barcode, price) VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -160,7 +229,7 @@ export async function upsertProduct(
       );
       product = (await first(env, 'SELECT * FROM products WHERE id = ?', existing.id))!;
     } else {
-      if (!name) return null;
+      if (!name || !canCreate) return null;
       const id = newId();
       await run(
         env,
@@ -172,6 +241,10 @@ export async function upsertProduct(
     }
   }
 
+  if (input.minimum !== undefined && input.minimum !== null && Number.isFinite(Number(input.minimum))) {
+    await setMinimum(env, String(product.id), Number(input.minimum));
+  }
+  if (canSetSupplier) await writeSupplierFields(env, storeId, [supplierFields(String(product.id), input)]);
   let level: Record<string, unknown> | null = null;
   if (input.quantity !== undefined && input.quantity !== null && Number.isFinite(Number(input.quantity))) {
     const cur = await first(env, 'SELECT quantity FROM stock_levels WHERE product_id = ?', product.id);
@@ -235,13 +308,21 @@ function bindableGroups(rows: { barcode: string; name: string }[]): { barcode: s
  *
  * Returns, per row, whether it was written — upsertProduct's non-null answer.
  * test/csv-import.test.ts imports one file both ways and compares every row.
+ *
+ * `createCap` is how many NEW products this import may make (the free plan's
+ * limit, less what the account already holds): a row past it that would make
+ * one is left out — it is not written, and its index goes to `capped` — while
+ * every row that updates a product the store has still goes in. Left unset,
+ * there is no cap.
  */
 export async function importCsvRows(
   env: Env,
   storeId: string,
   rows: Record<string, unknown>[],
-  { source = 'api' }: { source?: string } = {},
+  { source = 'api', createCap, capped, canSetSupplier = true }: { source?: string; createCap?: number | null; capped?: number[]; canSetSupplier?: boolean } = {},
 ): Promise<boolean[]> {
+  let made = 0; // new products so far
+  const pastCap = (): boolean => createCap !== undefined && createCap !== null && made >= createCap;
   // read as upsertProduct reads a row
   const s = (v: unknown, max = 200): string => (typeof v === 'string' ? v.trim().slice(0, max) : '');
   const read = rows.map((input) => {
@@ -253,8 +334,13 @@ export async function importCsvRows(
       brand: s(input.brand, 100),
       price: Number.isFinite(Number(input.price)) && input.price !== null && input.price !== '' ? Number(input.price) : null,
       count: input.quantity !== undefined && input.quantity !== null && Number.isFinite(Number(input.quantity)) ? Number(input.quantity) : null,
+      minimum: input.minimum !== undefined && input.minimum !== null && Number.isFinite(Number(input.minimum)) ? Number(input.minimum) : null,
+      supplier: s(input.supplier, 120),
+      cost: input.cost !== undefined && input.cost !== null && input.cost !== '' && Number.isFinite(Number(input.cost)) ? Number(input.cost) : null,
     };
   });
+  // what rows say of a supplier and a cost, for once their products are known
+  const sourced: { row: number; id: string; supplier: string; cost: number | null }[] = [];
   const skus = [...new Set(read.filter((r) => r.sku).map((r) => r.sku))];
   const loose = read.filter((r) => !r.sku && (r.barcode || r.name));
 
@@ -320,6 +406,8 @@ export async function importCsvRows(
     if (r.sku) {
       const before = bySku.get(r.sku);
       if (!before && !r.name) continue; // a new product needs a name
+      if (!before && pastCap()) { capped?.push(i); continue; }
+      if (!before) made += 1;
       const id = before?.id ?? newId();
       // upsertProduct's own statement: atomic on the UNIQUE(store_id, sku) partial index
       stmts = [stmt(
@@ -366,6 +454,8 @@ export async function importCsvRows(
         product = existing;
       } else {
         if (!r.name) continue; // a new product needs a name
+        if (pastCap()) { capped?.push(i); continue; }
+        made += 1;
         const id = newId();
         stmts = [stmt(env, `INSERT INTO products (id, store_id, name, brand, sku, barcode, price) VALUES (?, ?, ?, ?, ?, ?, ?)`,
           id, storeId, r.name, r.brand, '', r.barcode, r.price)];
@@ -387,12 +477,52 @@ export async function importCsvRows(
         stmt(env, `UPDATE stock_levels SET quantity = ?, updated_at = datetime('now') WHERE product_id = ?`, r.count, product.id),
       );
     }
+    if (r.minimum !== null && r.minimum >= 0) stmts.push(...minimumStatements(env, product.id, r.minimum));
+    if (r.supplier || r.cost !== null) sourced.push({ row: i, id: product.id, supplier: r.supplier, cost: r.cost });
     if (statements.length + stmts.length > IMPORT_BATCH_STATEMENTS) await flush();
     queued.push({ row: i, at: statements.length });
     statements.push(...stmts);
   }
   await flush();
+  if (canSetSupplier) await writeSupplierFields(env, storeId, sourced.filter((s) => written[s.row]).map(({ id, supplier, cost }) => ({ id, supplier, cost })));
   return written;
+}
+
+/** What one row said of a supplier and a cost, for the product it came to. */
+function supplierFields(productId: string, said: { supplier?: unknown; cost?: unknown }): { id: string; supplier: string; cost: number | null } {
+  return {
+    id: productId,
+    supplier: typeof said.supplier === 'string' ? said.supplier.trim().slice(0, 120) : '',
+    cost: said.cost !== undefined && said.cost !== null && said.cost !== '' && Number.isFinite(Number(said.cost)) ? Number(said.cost) : null,
+  };
+}
+
+/** Write what rows said of who an item is bought from and for how much. A
+ *  supplier is named, as a person says it: one of the store's by that name is
+ *  used, and a name not yet known is made — as a file's category would be.
+ *  A row that says nothing of either leaves the item as it was. */
+async function writeSupplierFields(env: Env, storeId: string, rows: { id: string; supplier: string; cost: number | null }[]): Promise<void> {
+  // nothing said is nothing written — and not one round trip
+  if (!rows.some((r) => r.supplier || r.cost !== null)) return;
+  const named = [...new Set(rows.map((r) => r.supplier).filter(Boolean))];
+  const known = named.length
+    ? await all(env, 'SELECT id, name FROM suppliers WHERE store_id = ? AND name IN (SELECT value FROM json_each(?))', storeId, JSON.stringify(named))
+    : [];
+  const byName = new Map(known.map((s) => [String(s.name), String(s.id)]));
+  for (const name of named.filter((n) => !byName.has(n))) {
+    const id = newId();
+    await run(env, 'INSERT INTO suppliers (id, store_id, name) VALUES (?, ?, ?)', id, storeId, name);
+    byName.set(name, id);
+  }
+  const updates = rows.map((r) =>
+    stmt(
+      env,
+      `UPDATE products SET supplier_id = CASE WHEN ? = '' THEN supplier_id ELSE ? END, cost_price = COALESCE(?, cost_price) WHERE id = ?`,
+      r.supplier, byName.get(r.supplier) ?? '', r.cost, r.id
+    )
+  );
+  // a hundred to a batch: well inside what one takes
+  for (let i = 0; i < updates.length; i += 100) await env.DB.batch(updates.slice(i, i + 100));
 }
 
 /* ---------------- API keys ---------------- */

@@ -29,6 +29,14 @@ export interface UserRow {
   photo_plan_cancel_at?: string;
   stripe_customer_id?: string;
   stripe_subscription_id?: string;
+  /** how the member pays ('year' | 'month'), when the trial ends, that the
+   *  trial has been had, and a membership given by hand (migrate.ts 030) */
+  membership_interval?: string;
+  membership_trial_ends_at?: string;
+  membership_trial_used_at?: string;
+  member_until?: string;
+  /** the subscription's state as Stripe last said it (migrate.ts 032; stripe.ts) */
+  membership_status?: string;
   [key: string]: unknown;
 }
 
@@ -90,7 +98,8 @@ export async function currentUser(c: Context<AppEnv>, env: Env): Promise<UserRow
         const user = await first(
           env,
           `SELECT u.id, u.email, u.name, u.avatar_url, u.provider, u.photo_bytes_used, u.photo_bytes_quota,
-                  u.photo_plan_active, u.photo_plan_renews_at, u.photo_plan_cancel_at, u.stripe_customer_id, u.stripe_subscription_id
+                  u.photo_plan_active, u.photo_plan_renews_at, u.photo_plan_cancel_at, u.stripe_customer_id, u.stripe_subscription_id,
+                  u.membership_interval, u.membership_trial_ends_at, u.membership_trial_used_at, u.member_until, u.membership_status
              FROM sessions s JOIN users u ON u.id = s.user_id
             WHERE s.id = ? AND s.user_id = ? AND s.expires_at > ?`,
           payload.sid, payload.sub, Math.floor(Date.now() / 1000)

@@ -40,10 +40,12 @@ function renderSettings(auth: Partial<AuthCtx>) {
 }
 
 describe('FAQ', () => {
-  it('explains the Photo plan and no longer sends anyone to a self-host page', () => {
+  it('explains the free plan and the membership, and no longer sends anyone to a self-host page', () => {
     render(<FaqModal onClose={vi.fn()} />);
-    expect(screen.getByText('What does the Photo plan add?')).toBeInTheDocument();
+    expect(screen.getByText('What is free, and what does the membership add?')).toBeInTheDocument();
     expect(screen.getByText(/10 GB/)).toBeInTheDocument();
+    expect(screen.getByText(/30 days free, no card/)).toBeInTheDocument();
+    expect(screen.getByText(/\$20 a year/)).toBeInTheDocument();
     expect(screen.queryByText(/host it yourself/i)).toBeNull();
   });
 });

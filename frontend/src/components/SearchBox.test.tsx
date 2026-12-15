@@ -205,6 +205,18 @@ describe('SearchBox', () => {
     expect(screen.getByRole('button', { name: 'Clear search' })).toBeTruthy();
   });
 
+  it('has a Scan button only where the page has a scanner — it closes the results and hands over', () => {
+    const onScan = vi.fn();
+    const setOpen = vi.fn();
+    const scan = setup({ onScan, setOpen });
+    fireEvent.click(screen.getByRole('button', { name: 'Scan a barcode' }));
+    expect(onScan).toHaveBeenCalledTimes(1);
+    expect(setOpen).toHaveBeenCalledWith(false);
+    scan.unmount();
+    setup();
+    expect(screen.queryByRole('button', { name: 'Scan a barcode' })).toBeNull();
+  });
+
   it('shows a footer under its rows when given one — apart from them, not a row of them', () => {
     const withFooter = setup({ footer: <button type="button">Show more products</button> });
     const drop = screen.getByRole('listbox');

@@ -261,7 +261,7 @@ export async function importBundle(
   const originalsBytes = originals.reduce((sum, n) => sum + n, 0);
   if (!(await chargePhotoIfWithinQuota(env, userId, originalsBytes))) {
     throw new TransferError(
-      `This import needs ${Math.ceil(originalsBytes / MB_BYTES)} MB of photo storage — more than this account has left. Remove photos you no longer use, or take the Photo plan.`,
+      `This import needs ${Math.ceil(originalsBytes / MB_BYTES)} MB of photo storage — more than this account has left. Remove photos you no longer use, or join.`,
       402,
     );
   }

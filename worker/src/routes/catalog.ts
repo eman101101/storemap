@@ -4,13 +4,14 @@ import { HTTPException } from 'hono/http-exception';
 import type { AuthedEnv, Config, Env } from '../config';
 import { first, run, type D1Row } from '../db';
 import { newId } from '../util';
-import { json, badRequest, jsonBody, rateLimit, fail } from '../http';
+import { json, badRequest, jsonBody, notFound, rateLimit, fail } from '../http';
 import { readFields, invalidField, num, CATEGORY_FIELDS, PRODUCT_FIELDS } from '../validate';
 import { ownedStore, ownedFloor, ownedRow, touchStore, catalogCap } from '../ownership';
 import { saveImage, deleteImage, detectImage, MediaBudgetSpent, mediaBudgetSpent } from '../storage';
 import { photoMeter, chargePhoto, chargePhotoIfWithinQuota, releaseProductPhoto, MB_BYTES, PLAN_PHOTO_BYTES, type PhotoMeter } from '../photos';
 import { reindexStoreFts } from '../search';
 import { requireAuth } from '../session';
+import { limitMet, memberOnly, roomFor } from '../membership';
 
 /**
  * Mounted at /api, next to routes that are public (the invitation lookup) —
@@ -23,6 +24,17 @@ const isHex = (v: unknown): v is string => typeof v === 'string' && HEX.test(v);
 
 /** Columns of the photo-metering ledger: who uploaded the original and how big it is. Internal — never in a payload. */
 const LEDGER = new Set(['image_bytes', 'image_paid_by']);
+
+/** The supplier a request names for a product: '' for none, the id of one of the
+ *  store's, or a 404. Suppliers are stock control, so naming one is the membership's. */
+async function supplierFor(c: Context, env: Env, storeId: string, ownerId: string, sent: unknown): Promise<string | Response> {
+  if (sent === undefined || sent === null || sent === '') return '';
+  const limit = await memberOnly(c, env, c.get('config'), ownerId, 'orders');
+  if (limit) return limit;
+  const supplier = await first(env, 'SELECT id FROM suppliers WHERE id = ? AND store_id = ?', String(sent), storeId);
+  if (!supplier) return notFound(c, 'Supplier not found');
+  return String(supplier.id);
+}
 
 /** A product as clients see it. */
 function productJson(row: D1Row): Record<string, unknown> {
@@ -127,16 +139,22 @@ app.post('/stores/:storeId/products', requireAuth, async (c) => {
     categoryId = String(cat.id);
   }
   const invalid = invalidField(fields);
-  if (invalid === 'price') return badRequest(c, 'Invalid price');
+  if (invalid === 'price' || invalid === 'cost_price') return badRequest(c, 'Invalid price');
   if (invalid) return badRequest(c, `Invalid value for ${invalid}`);
+  // the store owner's plan decides how many products the account may hold
+  if ((await roomFor(env, c.get('config'), String(store.owner_id), 'products')) === 0) return limitMet(c, 'products');
+  const supplier = await supplierFor(c, env, String(store.id), String(store.owner_id), body?.supplier_id);
+  if (supplier instanceof Response) return supplier;
   const id = newId();
   await run(
     env,
-    `INSERT INTO products (id, store_id, category_id, name, brand, sku, barcode, description, price, image_url)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO products (id, store_id, category_id, name, brand, sku, barcode, description, price, image_url,
+                           supplier_id, supplier_code, cost_price, pack_size)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id, store.id, categoryId, name,
     fields.brand ?? '', fields.sku ?? '', fields.barcode ?? '', fields.description ?? '',
-    fields.price ?? null, fields.image_url ?? ''
+    fields.price ?? null, fields.image_url ?? '',
+    supplier, fields.supplier_code ?? '', fields.cost_price ?? null, fields.pack_size ?? null
   );
   const product = productJson((await first(env, PRODUCT_JOIN, id))!);
   await touchStore(c, env, store.id);
@@ -182,7 +200,7 @@ function outOfStorage(meter: PhotoMeter, needBytes: number): { message: string; 
   return {
     message: meter.planActive
       ? `Your ${gb} GB of photo storage is full — this photo needs ${Math.ceil(needBytes / MB_BYTES)} MB more. Remove photos you no longer use to free space.`
-      : `Your free photo storage is full — the free allowance is 200 MB (about 1,000 photos) and this photo needs ${Math.ceil(needBytes / MB_BYTES)} MB more. The Photo plan adds ${gb} GB.`,
+      : `Your free photo storage is full — the free allowance is 200 MB (about 1,000 photos) and this photo needs ${Math.ceil(needBytes / MB_BYTES)} MB more. The membership adds ${gb} GB.`,
     extra: { upgrade: !meter.planActive, photo_bytes_used: meter.used, photo_bytes_quota: meter.quota },
   };
 }
@@ -216,7 +234,7 @@ async function productOf(c: Context<ProductEnv>, next: Next): Promise<void> {
 
 /**
  * POST /api/products/:id/image — a product photo, metered against the
- * UPLOADING account's storage (free allowance, raised by the Photo plan).
+ * UPLOADING account's storage (free allowance, raised by the membership).
  * Replacing a photo gives the old one's bytes back.
  */
 products.post('/:id/image', requireAuth, imageLimiter, productOf, async (c) => {
@@ -301,9 +319,15 @@ products.patch('/:id', requireAuth, productOf, async (c) => {
   const fields = readFields(PRODUCT_FIELDS, body);
   if ('name' in fields && !fields.name) return badRequest(c, 'Product name is required');
   const invalid = invalidField(fields);
-  if (invalid === 'price') return badRequest(c, 'Invalid price');
+  if (invalid === 'price' || invalid === 'cost_price') return badRequest(c, 'Invalid price');
   if (invalid) return badRequest(c, `Invalid value for ${invalid}`);
   const updates: Record<string, unknown> = { ...fields };
+  if (body?.supplier_id !== undefined) {
+    const owner = await first(env, 'SELECT owner_id FROM stores WHERE id = ?', product.store_id);
+    const supplier = await supplierFor(c, env, String(product.store_id), String(owner?.owner_id ?? ''), body.supplier_id);
+    if (supplier instanceof Response) return supplier;
+    updates.supplier_id = supplier;
+  }
   if (body?.category_id !== undefined) {
     if (!body.category_id) {
       updates.category_id = null;

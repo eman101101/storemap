@@ -12,6 +12,9 @@ import { run } from '../db';
 import * as shopify from '../shopify';
 import { requireAuth } from '../session';
 import { recordAudit } from '../audit';
+import { memberOnly } from '../membership';
+import { announceStock, deliverStockEvents, feedUrl, removeStockSource, removeWebhook, saveStockSource, saveWebhook, stockSourceStatus, syncStockSource, webhookStatus } from '../connectors';
+import { feedCounts, feedItems, feedUrls, googleIntegrationFor, newFeedToken, readGoogleSettings, removeGoogleIntegration, saveGoogleIntegration } from '../feeds';
 
 /** Every feature route is about one store — `/api/stores/:storeId/…` — that
  *  the caller manages. `featureStore` loads it (access-checked) onto the
@@ -34,6 +37,8 @@ async function featureStore<E extends StoreEnv>(c: Context<E>, next: Next): Prom
 
 // ---- search analytics ----
 features.get('/:storeId/analytics/search', featureStore, async (c) => {
+  const limit = await memberOnly(c, c.env, c.get('config'), String(c.get('store').owner_id), 'analytics');
+  if (limit) return limit;
   const days = Math.min(365, Math.max(1, Number(c.req.query('days')) || 30));
   return json(c, 200, await searchAnalytics(c.env, String(c.get('store').id), days));
 });
@@ -48,6 +53,8 @@ features.get('/:storeId/integrations/shopify', featureStore, async (c) => {
 
 features.post('/:storeId/integrations/shopify', featureStore, async (c) => {
   const store = c.get('store');
+  const limit = await memberOnly(c, c.env, c.get('config'), String(store.owner_id), 'shopify');
+  if (limit) return limit;
   const body = await c.req.json().catch(() => ({}));
   const shop = shopify.normalizeShop(body?.shop);
   const token = String(body?.token || '').trim();
@@ -72,6 +79,7 @@ features.post('/:storeId/integrations/shopify/sync', featureStore, async (c) => 
   if (!(await shopify.integrationFor(env, sid))) return badRequest(c, 'Shopify is not connected');
   try {
     const summary = await shopify.syncStore(env, sid);
+    announceStock(c, sid); // Shopify moved counts: the shop's webhook is told, behind the response
     const cfg = JSON.parse((await shopify.integrationFor(env, sid))?.config ?? '{}');
     await run(env, "UPDATE integrations SET config = ? WHERE store_id = ? AND provider = 'shopify'", JSON.stringify({ ...cfg, lastSummary: { ...summary, at: new Date().toISOString() } }), sid);
     // A sync by hand is somebody's act; the hourly job's is not, and it never comes through here.
@@ -100,6 +108,145 @@ features.delete('/:storeId/integrations/shopify', featureStore, async (c) => {
   await shopify.removeIntegration(env, sid);
   // nothing was connected: nothing was disconnected, and there is nothing to record
   if (connected) await recordAudit(env, { storeId: sid, actorId: c.get('user').id, action: 'shopify.disconnect', detail: shopDomainOf(connected) });
+  return json(c, 200, { ok: true });
+});
+
+// ---- Google: the feeds Merchant Center fetches — turn on, set, change the address, turn off ----
+
+/** What the panel shows: whether the feeds are on, their addresses, what the
+ *  owner chose, what the feeds can say of the items, and when Google last came. */
+async function googleStatus(c: Context<StoreEnv>, storeId: string): Promise<Record<string, unknown>> {
+  const row = await googleIntegrationFor(c.env, storeId);
+  const counts = feedCounts(await feedItems(c.env, storeId));
+  if (!row) return { connected: false, settings: null, urls: null, counts, last_fetch: {} };
+  const base = c.get('config').publicBaseUrl;
+  return {
+    connected: true,
+    settings: row.settings,
+    // the addresses need the token: a box that would not open leaves the page without them
+    urls: row.token ? feedUrls(base, row.token) : null,
+    counts,
+    last_fetch: row.fetched,
+  };
+}
+
+features.get('/:storeId/integrations/google', featureStore, async (c) => {
+  return json(c, 200, await googleStatus(c, String(c.get('store').id)));
+});
+
+features.post('/:storeId/integrations/google', featureStore, async (c) => {
+  const env = c.env;
+  const store = c.get('store');
+  // the feeds are the membership's to turn on and to change — as Shopify is to connect. What is on already
+  // keeps answering and can be seen (GET below), and can always be turned off: the gate is never on what
+  // Google already holds, nor on leaving.
+  const limit = await memberOnly(c, env, c.get('config'), String(store.owner_id), 'feeds');
+  if (limit) return limit;
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const had = await googleIntegrationFor(env, String(store.id));
+  const read = readGoogleSettings(body, had?.settings);
+  if ('problem' in read) return badRequest(c, read.problem);
+  await saveGoogleIntegration(env, String(store.id), read.settings);
+  // the first save turned the feeds on: an act worth a line, as connecting Shopify is
+  if (!had) await recordAudit(env, { storeId: String(store.id), actorId: c.get('user').id, action: 'google.connect', detail: read.settings.store_code ? `store code ${read.settings.store_code}` : 'no store code yet' });
+  return json(c, 200, await googleStatus(c, String(store.id)));
+});
+
+/** A new address: the old one stops answering at once — for one that has got out. */
+features.post('/:storeId/integrations/google/rotate', featureStore, async (c) => {
+  const env = c.env;
+  const store = c.get('store');
+  // a new address is a change: the membership's, as setting one is
+  const limit = await memberOnly(c, env, c.get('config'), String(store.owner_id), 'feeds');
+  if (limit) return limit;
+  const had = await googleIntegrationFor(env, String(store.id));
+  if (!had) return badRequest(c, 'The Google feeds are not on');
+  await saveGoogleIntegration(env, String(store.id), had.settings, newFeedToken());
+  return json(c, 200, await googleStatus(c, String(store.id)));
+});
+
+features.delete('/:storeId/integrations/google', featureStore, async (c) => {
+  const env = c.env;
+  const store = c.get('store');
+  const had = await googleIntegrationFor(env, String(store.id));
+  await removeGoogleIntegration(env, String(store.id));
+  // nothing was on: nothing was turned off, and there is nothing to record
+  if (had) await recordAudit(env, { storeId: String(store.id), actorId: c.get('user').id, action: 'google.disconnect', detail: had.settings.store_code });
+  return json(c, 200, { ok: true });
+});
+
+// ---- other stock systems: a file to take counts from, an address to tell of every change ----
+
+features.get('/:storeId/integrations/stock-source', featureStore, async (c) => {
+  return json(c, 200, await stockSourceStatus(c.env, String(c.get('store').id)));
+});
+
+features.post('/:storeId/integrations/stock-source', featureStore, async (c) => {
+  const env = c.env;
+  const store = c.get('store');
+  // a connector is the stock API's kin: the membership's to set up, as a key is. What is set keeps running
+  const limit = await memberOnly(c, env, c.get('config'), String(store.owner_id), 'api_keys');
+  if (limit) return limit;
+  const body = ((await c.req.json().catch(() => ({}))) ?? {}) as { url?: unknown; token?: unknown };
+  const url = feedUrl(body.url);
+  if (!url) return badRequest(c, 'Enter the address of the stock file, as https://…');
+  await saveStockSource(env, String(store.id), { url, token: String(body.token ?? '') });
+  return json(c, 200, await stockSourceStatus(env, String(store.id)));
+});
+
+features.post('/:storeId/integrations/stock-source/sync', featureStore, async (c) => {
+  const env = c.env;
+  const store = c.get('store');
+  if (!(await stockSourceStatus(env, String(store.id))).connected) return badRequest(c, 'No stock source is connected');
+  try {
+    const summary = await syncStockSource(env, String(store.id));
+    // counts have changed: the shop's webhook is told now, behind the response
+    announceStock(c, String(store.id));
+    return json(c, 200, summary);
+  } catch (err) {
+    await run(env, "UPDATE integrations SET last_error = ? WHERE store_id = ? AND provider = 'stock-source'", String((err as Error).message).slice(0, 500), String(store.id));
+    return badRequest(c, `The file could not be read: ${(err as Error).message}`);
+  }
+});
+
+features.delete('/:storeId/integrations/stock-source', featureStore, async (c) => {
+  await removeStockSource(c.env, String(c.get('store').id));
+  return json(c, 200, { ok: true });
+});
+
+features.get('/:storeId/integrations/webhook', featureStore, async (c) => {
+  return json(c, 200, await webhookStatus(c.env, String(c.get('store').id)));
+});
+
+/** Turn the webhook on, or point it somewhere else. The secret comes back this once: it is not shown again. */
+features.post('/:storeId/integrations/webhook', featureStore, async (c) => {
+  const env = c.env;
+  const store = c.get('store');
+  const limit = await memberOnly(c, env, c.get('config'), String(store.owner_id), 'api_keys');
+  if (limit) return limit;
+  const body = ((await c.req.json().catch(() => ({}))) ?? {}) as { url?: unknown };
+  const url = feedUrl(body.url);
+  if (!url) return badRequest(c, 'Enter the address to tell, as https://…');
+  const secret = await saveWebhook(env, String(store.id), url);
+  return json(c, 200, { ...(await webhookStatus(env, String(store.id))), secret });
+});
+
+/** Send what waits now, rather than on the hour. */
+features.post('/:storeId/integrations/webhook/send', featureStore, async (c) => {
+  const env = c.env;
+  const store = c.get('store');
+  if (!(await webhookStatus(env, String(store.id))).connected) return badRequest(c, 'No webhook is connected');
+  let sent;
+  try {
+    sent = await deliverStockEvents(env, String(store.id));
+  } catch (err) {
+    return badRequest(c, `The address could not be reached: ${(err as Error).message}`);
+  }
+  return json(c, sent.error ? 502 : 200, { ...sent, status: await webhookStatus(env, String(store.id)) });
+});
+
+features.delete('/:storeId/integrations/webhook', featureStore, async (c) => {
+  await removeWebhook(c.env, String(c.get('store').id));
   return json(c, 200, { ok: true });
 });
 

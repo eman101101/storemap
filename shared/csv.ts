@@ -82,7 +82,7 @@ export function parseCsv(text: unknown): CsvRow[] {
 }
 
 /** What a column can feed. */
-export type CsvField = 'name' | 'sku' | 'barcode' | 'brand' | 'price' | 'quantity';
+export type CsvField = 'name' | 'sku' | 'barcode' | 'brand' | 'price' | 'quantity' | 'minimum' | 'supplier' | 'cost';
 
 /** Each field and the headers that feed it, in the order the import tries them. */
 export const CSV_FIELDS: readonly (readonly [field: CsvField, aliases: readonly string[]])[] = [
@@ -91,7 +91,12 @@ export const CSV_FIELDS: readonly (readonly [field: CsvField, aliases: readonly 
   ['name', ['name', 'product_name', 'title']],
   ['brand', ['brand', 'manufacturer']],
   ['price', ['price', 'rrp']],
-  ['quantity', ['quantity', 'stock']],
+  ['quantity', ['quantity', 'stock', 'qty']],
+  // the low-stock line: how few may be on hand before the owner wants to know
+  ['minimum', ['minimum', 'min_stock', 'reorder_point', 'reorder']],
+  // stock control: who the item is bought from (by name) and what the shop pays for one
+  ['supplier', ['supplier', 'vendor', 'distributor']],
+  ['cost', ['cost', 'cost_price', 'wholesale', 'unit_cost']],
 ];
 
 const ALIASES = new Map<string, readonly string[]>(CSV_FIELDS.map(([field, aliases]) => [field, aliases]));
