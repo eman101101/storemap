@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, ApiError } from '../api';
+import { api } from '../api';
 import { copyToClipboard } from './ui';
-import { usePlanModal } from '../contexts';
 import type { GoogleFeedsSettings, GoogleFeedsStatus } from '../types';
 
 /** The currencies most shops here price in; any three letters can be typed. */
@@ -52,12 +51,11 @@ export function missingLines(status: GoogleFeedsStatus): string[] {
  * last came; change an address that got out; turn off. (D6)
  */
 export function GooglePanel({ storeId }: { storeId: string }) {
-  const { openPlan } = usePlanModal();
   const [status, setStatus] = useState<GoogleFeedsStatus | null>(null);
   const [form, setForm] = useState<GoogleFeedsSettings>(START);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string; needPlan?: boolean } | null>(null);
+  const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [copied, setCopied] = useState<'products' | 'inventory' | null>(null);
 
   const load = useCallback(() => {
@@ -80,8 +78,7 @@ export function GooglePanel({ storeId }: { storeId: string }) {
       setOpen(false);
       setMessage({ kind: 'ok', text: s.settings?.store_code ? 'Saved. Google is told by the addresses, not by you.' : 'Saved. The stock feed waits for the store code.' });
     } catch (err) {
-      // the free plan: the plans dialog has opened of its own accord (api.ts); the note says why, and offers it again
-      setMessage({ kind: 'error', text: err instanceof Error ? err.message : 'Could not save', needPlan: err instanceof ApiError && err.status === 402 });
+      setMessage({ kind: 'error', text: err instanceof Error ? err.message : 'Could not save' });
     } finally {
       setBusy(false);
     }
@@ -95,7 +92,7 @@ export function GooglePanel({ storeId }: { storeId: string }) {
       setStatus(await api.googleRotate(storeId));
       setMessage({ kind: 'ok', text: 'New addresses. Paste them into Merchant Center in place of the old ones.' });
     } catch (err) {
-      setMessage({ kind: 'error', text: err instanceof Error ? err.message : 'Could not change the addresses', needPlan: err instanceof ApiError && err.status === 402 });
+      setMessage({ kind: 'error', text: err instanceof Error ? err.message : 'Could not change the addresses' });
     } finally {
       setBusy(false);
     }
@@ -130,12 +127,7 @@ export function GooglePanel({ storeId }: { storeId: string }) {
         Two files Google Merchant Center fetches — your items, and what this shop holds — so your goods show &ldquo;in store&rdquo; where people search on Google.
       </p>
       {message && (
-        <div className={message.kind === 'error' ? 'error-note' : 'ok-note'} role="status" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-          <span style={{ flex: 1, minWidth: 180 }}>{message.text}</span>
-          {message.needPlan && (
-            <button type="button" className="btn sm" onClick={() => openPlan(message.text)}>See plans</button>
-          )}
-        </div>
+        <div className={message.kind === 'error' ? 'error-note' : 'ok-note'} role="status">{message.text}</div>
       )}
       {status === null && !message && <p className="muted">Loading…</p>}
 

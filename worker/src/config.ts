@@ -22,14 +22,13 @@ export interface Env {
   HANKO_APP_URL?: string;
   /**
    * Stripe — the membership (see stripe.ts). Billing is on when the secret
-   * key is set: the first checkout then makes the membership's products in
-   * Stripe, each with a tax code as Managed Payments needs, and remembers
-   * their Prices. A Price named here is sold by instead of the one made —
-   * the year's, or the month's. Webhook events need the webhook secret too.
+   * key is set: the first checkout then makes the membership's product in
+   * Stripe, with a tax code as Managed Payments needs, and remembers its
+   * Price. A Price named here is sold by instead of the one made. Webhook
+   * events need the webhook secret too.
    */
   STRIPE_SECRET_KEY?: string;
   STRIPE_YEAR_PRICE_ID?: string;
-  STRIPE_MONTH_PRICE_ID?: string;
   STRIPE_WEBHOOK_SECRET?: string;
   /** The API version every call is made on. Unset: the one Managed Payments was released in. */
   STRIPE_API_VERSION?: string;
@@ -121,7 +120,6 @@ export function makeConfig(env: Env, origin: string): Config {
 /** What the browser needs to know about the instance: which sign-in to show,
  *  and whether the membership can be bought here (and on what terms). */
 export function providersConfigured(config: Config) {
-  const { stores, products } = FREE_PLAN;
   return {
     // Hanko sign-in appears once its API URL is configured; the URL is public
     // (the browser widget talks to it directly), so it travels to the client
@@ -131,33 +129,21 @@ export function providersConfigured(config: Config) {
       available: config.stripe.enabled,
       trialDays: MEMBERSHIP.trialDays,
       gb: MEMBERSHIP.gb,
-      // both intervals are on sale wherever the membership is: a Price that
-      // is not configured is not on sale, and its price reads as null
-      prices: {
-        year: { priceCents: MEMBERSHIP.prices.year.priceCents },
-        month: { priceCents: config.stripe.enabled ? MEMBERSHIP.prices.month.priceCents : null },
-      },
-      free: {
-        stores,
-        products,
-        // unlimited while this instance sells no memberships at all
-        limited: config.stripe.enabled,
-      },
+      priceCents: MEMBERSHIP.priceCents,
     },
   };
 }
 
-/** How a member pays: a year at a time, or a month at a time. */
-export type MembershipInterval = 'year' | 'month';
-
 /**
- * The membership, as advertised. Each Stripe Price it is sold by must match
- * these terms — stripe.ts checks before the first checkout. The month costs
- * more per year than the year does: the card fees on twelve small payments
- * are the monthly plan's price, not the yearly plan's.
+ * The membership, as advertised: one plan, $20 a year after a free trial.
+ * It adds two things to the free plan — 10 GB of photo storage (the free
+ * plan's 200 MB) and the store's analytics insights — and nothing else:
+ * every store, every product, the team and the stock systems are everyone's.
+ * The Stripe Price it is sold by must match these terms — stripe.ts checks
+ * before the first checkout.
  *
- * The products the app makes in Stripe are named and described from here,
- * and carry a tax code — as Managed Payments needs, so that Stripe, the
+ * The product the app makes in Stripe is named and described from here, and
+ * carries a tax code — as Managed Payments needs, so that Stripe, the
  * merchant of record, can tax the sale. StoreMap is a tool a shop's owner
  * runs their business on: "Software as a service — business use".
  */
@@ -165,23 +151,10 @@ export const MEMBERSHIP = {
   trialDays: 30,
   currency: 'usd',
   gb: 10,
+  /** how often a member pays */
+  interval: 'year',
+  priceCents: 2000,
   productName: 'StoreMap membership',
-  productDescription: 'Every store, the whole team, 10 GB of photos, and the stock systems and feeds.',
+  productDescription: '10 GB of photo storage, and the store’s analytics insights.',
   taxCode: 'txcd_10103001',
-  prices: {
-    year: { priceCents: 2000, interval: 'year' },
-    month: { priceCents: 200, interval: 'month' },
-  },
-} as const;
-
-/**
- * The free plan, for good — what an account keeps whatever it decides about
- * paying. These limits stop an owner ADDING past them; nothing already there
- * is hidden, and a shopper never sees a limit (the public map is never one).
- */
-export const FREE_PLAN = {
-  /** stores an account may own */
-  stores: 1,
-  /** products across everything the account owns */
-  products: 500,
 } as const;

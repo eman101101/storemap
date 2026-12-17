@@ -16,8 +16,8 @@ export const WORD = 'item.place';
 /* 5×7 grid font ('#' = cell on). Lowercase sits on rows 2–6 like a real
    bitmap font; the p keeps that baseline but its stem descends to the last
    row (a proper descender). The l is a plain straight stem and the c is a
-   clean open curve. Covers the wordmark plus the block-text labels
-   ("Create a Map"), which also need r, M and C. */
+   clean open curve. Covers the wordmark — and the block-text labels, which
+   spell the same: the brand in the header and in the store view. */
 export const GRID_GLYPHS: Record<string, string[]> = {
   i: ['..#..', '.....', '..#..', '..#..', '..#..', '..#..', '..#..'],
   t: ['.#...', '.#...', '###..', '.#...', '.#...', '.#...', '..#..'],
@@ -486,7 +486,7 @@ export default function GridHero({ text = WORD }: { text?: string }) {
 }
 
 /** Static block-letter wordmark (the hero's grid font) for labels — the
- *  header brand and the Create-a-Map CTA. Colored via currentColor; spaces
+ *  header's brand and the viewer's. Colored via currentColor; spaces
  *  advance a half letter, unknown characters are skipped so callers control
  *  their own text. Decorative: give the wrapping link its own aria-label. */
 export function BlockText({ text, cell = 3 }: { text: string; cell?: number }) {

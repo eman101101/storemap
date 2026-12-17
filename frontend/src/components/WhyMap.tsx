@@ -6,7 +6,6 @@
  */
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BlockText } from './GridHero';
 import PricingModal from './PricingModal';
 import { useAuth } from '../contexts';
 
@@ -189,8 +188,8 @@ export default function WhyMap() {
         <h1>Why map a Store?</h1>
         <p>Four short reasons — and a free plan you can run your shop on from the first day.</p>
         <div className="hero-cta">
-          <Link to={create} className="btn primary" aria-label="Create a Map">
-            <BlockText text="Create a Map" cell={3} />
+          <Link to={create} className="btn primary">
+            Create a Map
           </Link>
           <button type="button" className="btn" onClick={() => setPlansOpen(true)}>See the plans</button>
         </div>
@@ -242,10 +241,10 @@ export default function WhyMap() {
         <div className="why-copy">
           <h2>The free plan is a whole map, not a taster.</h2>
           <p>
-            One store, up to 500 products, planograms, low-stock alerts and QR codes to print by the door: free, for
-            good, whether or not you ever pay. If you need more &mdash; more stores, your whole team, Shopify,
-            Google&rsquo;s product feeds &mdash; the membership is $20 a year, and its first 30 days are free with no
-            card. Either way, your customers never lose the map.
+            Every store, every product, planograms, low-stock alerts and QR codes to print by the door: free, for
+            good, whether or not you ever pay. The membership adds two things &mdash; 10 GB of photos, and the
+            store&rsquo;s analytics insights &mdash; for $20 a year, and its first 30 days are free with no card.
+            Either way, your customers never lose the map.
           </p>
         </div>
         <figure className="why-figure">
@@ -253,7 +252,7 @@ export default function WhyMap() {
             <div className="card why-plan why-plan-free">
               <b>Free</b>
               <ul>
-                <li>One store, 500 products</li>
+                <li>Every store, every product</li>
                 <li>Planograms, arranged for you</li>
                 <li>Low-stock alerts</li>
                 <li>QR codes to print</li>
@@ -262,10 +261,8 @@ export default function WhyMap() {
             <div className="card why-plan">
               <b>Member · $20 a year</b>
               <ul>
-                <li>Every store, every product</li>
-                <li>Your whole team</li>
-                <li>Shopify and the stock API</li>
-                <li>Google&rsquo;s product feeds</li>
+                <li>10 GB of photos</li>
+                <li>Store analytics insights</li>
               </ul>
               <span className="badge" style={{ alignSelf: 'flex-start', marginTop: 8, borderColor: 'var(--green)', color: 'var(--green)' }}>30 days free, no card</span>
             </div>

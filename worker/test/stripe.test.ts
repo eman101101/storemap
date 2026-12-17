@@ -29,7 +29,7 @@ const OTHER_KEY = 'c1d2e3f4-5678-4901-8abc-def012345678';
 const OWNER = { id: 'u1', email: 'owner@example.com' };
 const OTHER = { id: 'u2', email: 'other@example.com' };
 
-type Start = { interval?: 'year' | 'month'; trial?: boolean; requestKey?: string; returnPath?: string; user?: { id: string; email?: string; stripe_customer_id?: string } };
+type Start = { trial?: boolean; requestKey?: string; returnPath?: string; user?: { id: string; email?: string; stripe_customer_id?: string } };
 
 /** A migrated database with two accounts, Stripe's clock stopped at T0. */
 async function fresh(fake: StripeFake, vars: Record<string, string> = {}) {
@@ -49,7 +49,7 @@ async function fresh(fake: StripeFake, vars: Record<string, string> = {}) {
 /** Ask for a checkout, as the route does for an account. */
 const start = (fake: StripeFake, env: Env, p: Start = {}) =>
   createMembershipCheckout(env, 'https://item.place', {
-    user: p.user ?? OWNER, interval: p.interval ?? 'year', trial: p.trial ?? false, requestKey: p.requestKey ?? KEY, returnPath: p.returnPath, fetchImpl: fake.fetchImpl,
+    user: p.user ?? OWNER, trial: p.trial ?? false, requestKey: p.requestKey ?? KEY, returnPath: p.returnPath, fetchImpl: fake.fetchImpl,
   });
 
 /** A checkout paid for on Stripe's page: the id of its session. `pending`: by a slow method, not cleared yet. */
@@ -67,40 +67,53 @@ const delivered = (fake: StripeFake, env: Env, type: string, object: Record<stri
 
 const without = <T extends Record<string, any>>(row: T, ...fields: string[]) => Object.fromEntries(Object.entries(row).filter(([k]) => !fields.includes(k)));
 
-describe('the membership — the products it is sold by', () => {
-  it('are made in Stripe by the first checkout — with a tax code, as Managed Payments needs — and remembered, so that nothing is made twice', async () => {
+describe('the membership — the product it is sold by', () => {
+  it('is made in Stripe by the first checkout — with a tax code, as Managed Payments needs — and remembered, so that nothing is made twice', async () => {
     const fake = stripeFake();
     const { env, close, operations } = await fresh(fake);
     await start(fake, env);
     const made = fake.on('/products')[0];
     // the call Stripe's blueprint asks for, and nothing more
     expect(Object.fromEntries(made.body)).toEqual({
-      name: 'StoreMap membership — yearly',
+      name: 'StoreMap membership',
       description: MEMBERSHIP.productDescription,
       tax_code: 'txcd_10103001',
       'default_price_data[unit_amount]': '2000',
       'default_price_data[currency]': 'usd',
       'default_price_data[recurring][interval]': 'year',
     });
-    // under the release Managed Payments came in, and under a key that is the terms
+    // under the release Managed Payments came in, and under a key that is a fingerprint of the whole request
     expect(made.apiVersion).toBe(STRIPE_API_VERSION);
-    expect(made.idempotencyKey).toBe('product:membership:year:2000usd');
-    expect(await operations('product')).toMatchObject([{ id: 'product:membership:year:2000usd', state: 'done', request: made.body.toString() }]);
+    expect(made.idempotencyKey).toMatch(/^product:membership:2000usd:[0-9a-f]{10}$/);
+    expect(await operations('product')).toMatchObject([{ id: made.idempotencyKey, state: 'done', request: made.body.toString() }]);
     const price = JSON.parse((await operations('product'))[0].result) as { product: string; price: string };
     expect(price).toEqual({ product: expect.stringMatching(/^prod_test_/), price: expect.stringMatching(/^price_test_/) });
 
-    // the checkout is on that Price; the month's product is made when the month is first asked for
+    // the checkout is on that Price; a later one asks Stripe to put by the link still open, and for a session — nothing more
     expect(fake.on('/checkout/sessions')[0].body.get('line_items[0][price]')).toBe(price.price);
-    await start(fake, env, { interval: 'month', requestKey: OTHER_KEY });
-    expect(fake.on('/products')).toHaveLength(2);
-    expect(fake.on('/products')[1].idempotencyKey).toBe('product:membership:month:200usd');
-    expect(fake.on('/products')[1].body.get('default_price_data[recurring][interval]')).toBe('month');
-    expect(fake.on('/products')[1].body.get('default_price_data[unit_amount]')).toBe('200');
-    // and never again: a third checkout asks Stripe to put by the month's open link, and for a session — nothing more
     const before = fake.calls.length;
-    await start(fake, env, { requestKey: 'another-key-0001' });
-    const monthSession = [...fake.sessions.keys()][1];
-    expect(fake.calls.slice(before).map((c) => c.path)).toEqual([`/checkout/sessions/${monthSession}/expire`, '/checkout/sessions']);
+    await start(fake, env, { requestKey: OTHER_KEY });
+    const open = [...fake.sessions.keys()][0];
+    expect(fake.calls.slice(before).map((c) => c.path)).toEqual([`/checkout/sessions/${open}/expire`, '/checkout/sessions']);
+    expect(fake.on('/products')).toHaveLength(1);
+    close();
+  });
+
+  it('has for its identity the whole request — the terms and the words: a row left under earlier words is left aside, never refused against', async () => {
+    const fake = stripeFake();
+    const { env, close, operations } = await fresh(fake);
+    // what an earlier wording left in the database: the product made then, under the terms' own id
+    await env.DB.prepare(
+      "INSERT INTO billing_operations (id, kind, state, request, result) VALUES ('product:membership:year:2000usd', 'product', 'done', 'name=StoreMap+membership+%E2%80%94+yearly&description=Every+store.', ?)",
+    ).bind(JSON.stringify({ product: 'prod_test_before', price: 'price_test_before' })).run();
+    await start(fake, env);
+    const products = await operations('product');
+    expect(products.map((o) => o.id)).toEqual(['product:membership:year:2000usd', expect.stringMatching(/^product:membership:2000usd:[0-9a-f]{10}$/)]);
+    // the new row's key is the digest of its own request
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(products[1].request))));
+    expect(products[1].id).toBe(`product:membership:2000usd:${[...digest.slice(0, 5)].map((b) => b.toString(16).padStart(2, '0')).join('')}`);
+    // and what is sold is the new product's Price — the old row's is neither read nor refused
+    expect(fake.on('/checkout/sessions')[0].body.get('line_items[0][price]')).toBe(JSON.parse(products[1].result).price);
     close();
   });
 
@@ -126,13 +139,12 @@ describe('the membership — the products it is sold by', () => {
     const hand = (id: string, unit_amount: number, interval: string) =>
       ({ id, object: 'price' as const, product: 'prod_made_by_hand', active: true, unit_amount, currency: 'usd', recurring: { interval } });
     fake.prices.set('price_year', hand('price_year', 2000, 'year'));
-    fake.prices.set('price_month', hand('price_month', 200, 'month'));
-    const named = { STRIPE_YEAR_PRICE_ID: 'price_year', STRIPE_MONTH_PRICE_ID: 'price_month' };
+    const named = { STRIPE_YEAR_PRICE_ID: 'price_year' };
     const { env, close } = await fresh(fake, named);
     await start(fake, env);
-    await start(fake, env, { interval: 'month', requestKey: OTHER_KEY });
-    expect(fake.on('/products')).toEqual([]); // nothing is made: the Prices are the operator's
-    expect(fake.on('/checkout/sessions').map((c) => c.body.get('line_items[0][price]'))).toEqual(['price_year', 'price_month']);
+    await start(fake, env, { requestKey: OTHER_KEY });
+    expect(fake.on('/products')).toEqual([]); // nothing is made: the Price is the operator's
+    expect(fake.on('/checkout/sessions').map((c) => c.body.get('line_items[0][price]'))).toEqual(['price_year', 'price_year']);
 
     // a Price that is not the advertised terms refuses the checkout — and no checkout is attempted
     const wrong = stripeFake();
@@ -189,10 +201,8 @@ describe('the membership — checkout', () => {
       'subscription_data[trial_settings][end_behavior][missing_payment_method]': 'cancel',
       'subscription_data[metadata][user_id]': 'u1',
       'subscription_data[metadata][checkout_id]': `checkout:u1:${KEY}`,
-      'subscription_data[metadata][interval]': 'year',
       'metadata[kind]': 'membership',
       'metadata[user_id]': 'u1',
-      'metadata[interval]': 'year',
       // an outside return path lands on the dashboard, never on another site
       success_url: 'https://item.place/dashboard?plan=success&session_id={CHECKOUT_SESSION_ID}',
       cancel_url: 'https://item.place/dashboard?plan=cancel',
@@ -204,7 +214,7 @@ describe('the membership — checkout', () => {
     expect(sent.idempotencyKey).toBe(`checkout:u1:${KEY}`);
 
     // recorded before Stripe was asked: the row was there, started, holding exactly the request sent
-    expect(atTheCall).toMatchObject([{ id: `checkout:u1:${KEY}`, user_id: 'u1', state: 'started', session_id: '', trial: 1, interval: 'year', price_id: priceId, amount_cents: 2000, currency: 'usd' }]);
+    expect(atTheCall).toMatchObject([{ id: `checkout:u1:${KEY}`, user_id: 'u1', state: 'started', session_id: '', trial: 1, price_id: priceId, amount_cents: 2000, currency: 'usd' }]);
     expect(atTheCall[0].request).toBe(sent.body.toString());
     // and after it: the session and the customer are on the record
     expect(await checkouts()).toMatchObject([{ state: 'open', session_id: answer.id, customer_id: fake.sessions.get(answer.id)!.customer }]);
@@ -240,15 +250,14 @@ describe('the membership — checkout', () => {
     close();
   });
 
-  it('a request key is the identity of one attempt: used for another plan it is refused, before anything more is made; a new key is a new checkout', async () => {
+  it('a request key is the identity of one attempt: used for another checkout — a trial, where the first was not — it is refused, before anything more is made; a new key is a new checkout', async () => {
     const fake = stripeFake();
     const { env, close } = await fresh(fake);
     const once = await start(fake, env);
     const calls = fake.calls.length;
-    await expect(start(fake, env, { interval: 'month', requestKey: KEY })).rejects.toThrow(/already used for another plan/);
     await expect(start(fake, env, { trial: true, requestKey: KEY })).rejects.toThrow(/already used for another plan/);
     expect(fake.calls).toHaveLength(calls);
-    const freshKey = await start(fake, env, { interval: 'month', requestKey: OTHER_KEY });
+    const freshKey = await start(fake, env, { trial: true, requestKey: OTHER_KEY });
     expect(freshKey.id).not.toBe(once.id);
     close();
   });
@@ -269,17 +278,16 @@ describe('the membership — checkout', () => {
     close();
   });
 
-  it('a checkout that is not a trial takes payment at once, on the Price of the interval asked for; a returning customer reuses their Stripe customer', async () => {
+  it('a checkout that is not a trial takes payment at once; a returning customer reuses their Stripe customer', async () => {
     const fake = stripeFake();
     const { env, close } = await fresh(fake);
-    const month = await start(fake, env, { interval: 'month', requestKey: OTHER_KEY });
+    const straight = await start(fake, env, { requestKey: OTHER_KEY });
     const body = fake.on('/checkout/sessions')[0].body;
-    expect(fake.prices.get(body.get('line_items[0][price]')!)!.recurring.interval).toBe('month');
+    expect(fake.prices.get(body.get('line_items[0][price]')!)!.recurring.interval).toBe('year');
     expect(body.get('subscription_data[trial_period_days]')).toBeNull();
     expect(body.get('payment_method_collection')).toBeNull();
     expect(body.get('subscription_data[trial_settings][end_behavior][missing_payment_method]')).toBeNull();
-    expect(body.get('subscription_data[metadata][interval]')).toBe('month');
-    expect(month.url).toContain(month.id);
+    expect(straight.url).toContain(straight.id);
 
     const returning = await start(fake, env, { user: { id: 'u1', email: OWNER.email, stripe_customer_id: 'cus_1' } });
     const again = fake.on('/checkout/sessions')[1].body;
@@ -307,7 +315,7 @@ describe('the membership — confirm', () => {
     const session = fake.sessions.get(id)!;
     const membership = await confirmMembershipCheckout(env, 'u1', id, fake.fetchImpl);
     const after = await user();
-    expect(membership).toMatchObject({ state: 'member', active: true, gb: MEMBERSHIP.gb, price_cents: 2000, interval: 'year', trial_ends_at: '', trial_used: false, status: 'active' });
+    expect(membership).toMatchObject({ state: 'member', active: true, gb: MEMBERSHIP.gb, price_cents: 2000, trial_ends_at: '', trial_used: false, status: 'active' });
     expect(membership.renews_at).toBe(new Date((T0 + 365 * DAY) * 1000).toISOString());
     expect(after).toMatchObject({
       photo_plan_active: 1, photo_bytes_quota: PLAN_PHOTO_BYTES, photo_bytes_used: 0, // the membership adds room; it does not use any
@@ -327,7 +335,7 @@ describe('the membership — confirm', () => {
     const { env, close, user } = await fresh(fake);
     const id = await paid(fake, env, { trial: true });
     const membership = await confirmMembershipCheckout(env, 'u1', id, fake.fetchImpl);
-    expect(membership).toMatchObject({ state: 'trial', active: true, interval: 'year', trial_used: true, status: 'trialing' });
+    expect(membership).toMatchObject({ state: 'trial', active: true, trial_used: true, status: 'trialing' });
     expect(membership.trial_ends_at).toBe(new Date(TRIAL_END * 1000).toISOString());
     expect(membership.renews_at).toBe(membership.trial_ends_at); // the day the trial runs to
     const after = await user();
@@ -443,12 +451,11 @@ describe('the membership — what the account is on', () => {
   const day = (fromNow: number) => new Date(Date.now() + fromNow * DAY * 1000).toISOString().slice(0, 10);
 
   it('is free until Stripe says otherwise — or until a day it was given, by hand, runs out', () => {
-    expect(membershipStatus({ ...base })).toMatchObject({ state: 'free', active: false, trial_ends_at: '', renews_at: '', interval: '', price_cents: 2000, status: '' });
+    expect(membershipStatus({ ...base })).toMatchObject({ state: 'free', active: false, trial_ends_at: '', renews_at: '', price_cents: 2000, status: '' });
     expect(membershipStatus({ ...base, member_until: day(10) })).toMatchObject({ state: 'member', active: true, gifted_until: day(10) });
     expect(membershipStatus({ ...base, member_until: day(0) }).active).toBe(true); // through its last day
     expect(membershipStatus({ ...base, member_until: day(-1) }).state).toBe('free');
-    // a price for the terms the member is on
-    expect(membershipStatus({ ...base, photo_plan_active: 1, membership_interval: 'month', membership_status: 'active' })).toMatchObject({ state: 'member', interval: 'month', price_cents: 200, status: 'active' });
+    expect(membershipStatus({ ...base, photo_plan_active: 1, membership_status: 'active' })).toMatchObject({ state: 'member', price_cents: 2000, status: 'active' });
     expect(membershipStatus({ ...base, photo_plan_active: 1, membership_trial_ends_at: '2026-12-14T00:00:00.000Z', membership_status: 'trialing' })).toMatchObject({ state: 'trial', trial_ends_at: '2026-12-14T00:00:00.000Z', status: 'trialing' });
   });
 });
@@ -575,16 +582,16 @@ describe('the membership — the routes over the stand-in', () => {
     // …and the same request again is the same checkout
     expect(((await (await planApp(env, newAccount, CHECKOUT)({ requestKey: KEY })).json()) as { sessionId: string }).sessionId).toBe(answer.sessionId);
     expect(fake.on('/checkout/sessions')).toHaveLength(1);
-    // …its next ones are not: payment at once, on the year's Price or the month's
+    // …its next ones are not: payment at once, however the request is worded
     expect((await planApp(env, tried, CHECKOUT)({ requestKey: OTHER_KEY })).status).toBe(200);
     expect(last().body.get('subscription_data[trial_period_days]')).toBeNull();
     expect(last().body.get('payment_method_collection')).toBeNull();
-    expect((await planApp(env, newAccount, CHECKOUT)({ skipTrial: true })).status).toBe(200);
+    expect((await planApp(env, tried, CHECKOUT)({ requestKey: '9b1e6c40-3d2a-4a55-9f10-000000000009', skipTrial: false })).status).toBe(200);
     expect(last().body.get('subscription_data[trial_period_days]')).toBeNull();
-    expect((await planApp(env, newAccount, CHECKOUT)({ interval: 'month' })).status).toBe(200);
-    const monthPrice = [...fake.prices.values()].find((p) => p.recurring.interval === 'month')!;
-    expect(last().body.get('line_items[0][price]')).toBe(monthPrice.id);
+    // …and an account that has had no trial gets it, whatever its request says: there is no asking past it
+    expect((await planApp(env, newAccount, CHECKOUT)({ skipTrial: true })).status).toBe(200);
     expect(last().body.get('subscription_data[trial_period_days]')).toBe('30');
+    expect(last().body.get('payment_method_collection')).toBe('if_required');
 
     // an account that is already a member is not sold a second subscription
     const made = fake.on('/checkout/sessions').length;

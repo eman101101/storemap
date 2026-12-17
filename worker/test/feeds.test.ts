@@ -237,32 +237,19 @@ describe('a store’s Google feeds', () => {
 });
 
 describe('the feeds and the membership', () => {
-  it('are the membership’s to turn on — and what is on already keeps answering, whoever the owner is now', async () => {
-    const limited = await startApi({ STRIPE_SECRET_KEY: 'sk_test_x', STRIPE_YEAR_PRICE_ID: 'price_year' });
+  it('are the free plan’s: on the free plan, where memberships are on sale, they are turned on and off like anyone’s', async () => {
+    const forSale = await startApi({ STRIPE_SECRET_KEY: 'sk_test_x', STRIPE_YEAR_PRICE_ID: 'price_year' });
     try {
-      const free = await limited.signIn('free-owner');
+      const free = await forSale.signIn('free-owner');
       const { store } = await makeStore(free, 'Free Mart');
-      // on the free plan the status is still shown — what the feeds could say — with nothing for sale hidden from view
       expect(await free.json(settingsPath(store))).toMatchObject({ connected: false });
-      const refused = await free.fetch(settingsPath(store), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ store_code: 'Shop-01' }) });
-      expect(refused.status).toBe(402);
-      expect(await refused.json()).toMatchObject({ upgrade: true });
-
-      // a membership given by hand: on it goes
-      await limited.env.DB.prepare("UPDATE users SET member_until = '2999-01-01' WHERE id = 'free-owner'").run();
       const on = await free.post(settingsPath(store), { store_code: 'Shop-01' });
       expect(on.connected).toBe(true);
-      // the membership ends: Google's addresses keep answering, the page still shows them, and nothing can be changed
-      await limited.env.DB.prepare("UPDATE users SET member_until = '2000-01-01' WHERE id = 'free-owner'").run();
-      expect((await limited.anon.fetch(pathOf(on.urls.products))).status).toBe(200);
-      expect(await free.json(settingsPath(store))).toMatchObject({ connected: true });
-      const change = await free.fetch(settingsPath(store), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ store_code: 'Changed' }) });
-      expect(change.status).toBe(402);
-      expect((await free.json(settingsPath(store))).settings.store_code).toBe('Shop-01');
-      // turning off is always allowed: leaving is nobody's to refuse
+      expect(await free.json(settingsPath(store))).toMatchObject({ connected: true, settings: { store_code: 'Shop-01' } });
+      expect((await forSale.anon.fetch(pathOf(on.urls.products))).status).toBe(200);
       expect((await free.fetch(settingsPath(store), { method: 'DELETE' })).status).toBe(200);
     } finally {
-      limited.close();
+      forSale.close();
     }
   });
 });

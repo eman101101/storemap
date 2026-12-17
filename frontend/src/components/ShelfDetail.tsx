@@ -21,6 +21,8 @@ import {
 } from '../lib/shelfLayout';
 import { facingPlace, shelfFacings, stripLayout, whereOnShelf, type ShelfStrip } from '../lib/shelfWindow';
 import { productPhoto } from '../lib/productPhoto';
+import { useFieldEdit } from './editor/useFieldEdit';
+import type { EditMode } from './editor/shared';
 
 /** Base drawing scale: pixels per metre of shelf length. A row is always
  *  `meta.rowH` px tall, so on a long shelf this alone would squeeze each
@@ -568,10 +570,12 @@ export default function ShelfDetail({
   onAddCopy?: (locationId: string) => void;
   onRemoveFacing?: (locationId: string) => void;
   /** planogram-only length (metres) — stored as a planogram option, never
-   *  touching the shelf's footprint on the map */
-  onShelfResize?: (w: number) => void;
-  /** drawn height of each planogram row band (px) — same in every view mode */
-  onRowHeightChange?: (rowH: number) => void;
+   *  touching the shelf's footprint on the map. The slider's drag arrives as a
+   *  gesture ('begin', 'live'… 'push' at release — one step in the history);
+   *  a call with no mode is one change */
+  onShelfResize?: (w: number, mode?: EditMode) => void;
+  /** drawn height of each planogram row band (px) — same in every view mode; filed as the length slider is */
+  onRowHeightChange?: (rowH: number, mode?: EditMode) => void;
   onRowsChange?: (levels: number) => void;
   /** open a picker of store products to place onto this shelf */
   onAddItem?: () => void;
@@ -582,6 +586,9 @@ export default function ShelfDetail({
   onEditItem?: (productId: string) => void;
 }) {
   const layout = useMemo(() => computeShelfLayout(shelf, pins), [shelf, pins]);
+  // B14: the toolbar's sliders edit the shelf: one drag of either is one change in the editor's history
+  const resizeBy = useFieldEdit((w: number, mode: EditMode) => onShelfResize?.(w, mode));
+  const setRowHBy = useFieldEdit((rowH: number, mode: EditMode) => onRowHeightChange?.(rowH, mode));
   const [viewOverride, setViewOverride] = useState<ViewMode | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // a strip with no facings is a shelf the catalogue does not stock: the
@@ -796,13 +803,13 @@ export default function ShelfDetail({
           <label className="planogram-range">
             Length
             <input type="range" min={0.5} max={40} step={0.1} value={layout.meta.planWidth} style={{ width: 130 }}
-              onChange={(e) => onShelfResize?.(Number(e.target.value))} />
+              onChange={(e) => resizeBy(Number(e.target.value))} />
             <b>{layout.meta.planWidth.toFixed(1)} m</b>
           </label>
           <label className="planogram-range">
             Row height
             <input type="range" min={64} max={200} step={2} value={layout.meta.rowH} style={{ width: 90 }}
-              onChange={(e) => onRowHeightChange?.(Number(e.target.value))} />
+              onChange={(e) => setRowHBy(Number(e.target.value))} />
             <b>{layout.meta.rowH} px</b>
           </label>
           <span className="muted planogram-toolbar-hint">Click an item to edit · drag to move</span>

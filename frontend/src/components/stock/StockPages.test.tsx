@@ -253,16 +253,15 @@ describe('the Connections page', () => {
     expect(await within(source).findByText(/Last read .* — 490 of 500 rows matched, 12 counts moved/)).toBeInTheDocument();
   });
 
-  it('a refused connection on the free plan says why, and offers the plans', async () => {
+  it('a connection the server refused says why, in the note', async () => {
     renderPage();
     await openPage('Connections');
     const source = screen.getByTestId('stock-source');
-    const why = 'API keys are the membership’s. Join to make one.';
-    vi.spyOn(api, 'saveStockSource').mockRejectedValue(new ApiError(402, why));
+    const why = 'Enter the address of the stock file, as https://…';
+    vi.spyOn(api, 'saveStockSource').mockRejectedValue(new ApiError(400, why));
     fireEvent.change(await within(source).findByRole('textbox', { name: 'Stock file address' }), { target: { value: 'https://till.example/stock.csv' } });
     fireEvent.click(within(source).getByRole('button', { name: 'Connect' }));
     expect(await within(source).findByText(why)).toBeInTheDocument();
-    expect(within(source).getByRole('button', { name: 'See plans' })).toBeInTheDocument();
   });
 
   it('turns the webhook on, shows its secret once, and sends what waits', async () => {

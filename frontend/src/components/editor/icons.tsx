@@ -7,7 +7,7 @@ const ICON_PATHS: Record<string, React.ReactNode> = {
   tools: <><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18v3h3l6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.1-2.1 2.7-2.5Z" /></>,
   basket: <><path d="M5 9h14l-1.5 10a2 2 0 0 1-2 1.7h-7A2 2 0 0 1 6.5 19L5 9Z" /><path d="M3.5 9h17" /><path d="M8.5 9 12 3.5 15.5 9" /></>,
   groups: <><rect x="3.5" y="4.5" width="7.5" height="7.5" rx="1" /><rect x="13" y="4.5" width="7.5" height="7.5" rx="1" /><rect x="3.5" y="14" width="7.5" height="7.5" rx="1" /><rect x="13" y="14" width="7.5" height="7.5" rx="1" /></>,
-  label: <><path d="M4 4h7l9 9-7 7-9-9V4Z" /><circle cx="8" cy="8" r="1.4" /></>,
+  text: <><path d="M5 8V5h14v3" /><path d="M12 5v14" /><path d="M9 19h6" /></>,
   lock: <><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></>,
   unlock: <><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V7a4 4 0 0 1 7.5-2" /></>,
   trash: <><path d="M4 7h16" /><path d="M9 7V4h6v3" /><path d="M6 7l1 13h10l1-13" /><path d="M10 11v6M14 11v6" /></>,
@@ -39,6 +39,7 @@ export function RailIcon({ id }: { id: EditorTool }) {
     'aisle': 'zone',
     entrance: 'entrance',
     poi: 'poi',
+    label: 'text',
     product: 'product',
   };
   return <Icon name={map[id] ?? 'cursor'} />;

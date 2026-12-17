@@ -3,16 +3,20 @@
  */
 import { useState } from 'react';
 import type { MapElement } from '../../types';
-import { elementLocked } from '../../types';
+import { elementLocked, isTextLabel } from '../../types';
+
+/** B13: how the list groups the floor: by kind, with a text label (the Add
+ *  label tool's point of interest that is its name alone) apart from the markers. */
+const groupOf = (el: MapElement): string => (isTextLabel(el) ? 'label' : el.type);
 
 const TYPE_ICON: Record<string, string> = {
-  shelf: '▬', wall: '▥', aisle: '⇢', zone: '▣', entrance: '⬆', exit: '⬇', poi: '★',
+  shelf: '▬', wall: '▥', aisle: '⇢', zone: '▣', entrance: '⬆', exit: '⬇', poi: '★', label: 'T',
 };
 
-const TYPE_ORDER = ['shelf', 'wall', 'zone', 'aisle', 'entrance', 'exit', 'poi'];
+const TYPE_ORDER = ['shelf', 'wall', 'zone', 'aisle', 'entrance', 'exit', 'poi', 'label'];
 
 const TYPE_LABEL: Record<string, string> = {
-  shelf: 'Shelves', wall: 'Walls', zone: 'Zones', aisle: 'Aisles', entrance: 'Entrances', exit: 'Exits', poi: 'Points of interest',
+  shelf: 'Shelves', wall: 'Walls', zone: 'Zones', aisle: 'Aisles', entrance: 'Entrances', exit: 'Exits', poi: 'Points of interest', label: 'Labels',
 };
 
 export function ElementOutline({
@@ -28,7 +32,7 @@ export function ElementOutline({
     return elementLocked(el);
   };
   const filtered = elements.filter((el) =>
-    `${el.label} ${el.type}`.toLowerCase().includes(q.toLowerCase())
+    `${el.label} ${groupOf(el)}`.toLowerCase().includes(q.toLowerCase())
   );
   const row = (el: MapElement) => (
     <div key={el.id} className={`outline-row ${isLocked(el) ? 'locked' : ''}`}>
@@ -37,16 +41,16 @@ export function ElementOutline({
         onClick={() => onSelectEl(el.id)}
         // named as it reads ("Dairy shelf"): its label and type would otherwise
         // be read as one run-together word
-        aria-label={el.label ? `${el.label} ${el.type}` : el.type}
-        title={isLocked(el) ? 'Locked — click to select, unlock to drag' : el.label || el.type}
+        aria-label={el.label ? `${el.label} ${groupOf(el)}` : isTextLabel(el) ? 'Label' : el.type}
+        title={isLocked(el) ? 'Locked — click to select, unlock to drag' : el.label || (isTextLabel(el) ? 'Label' : el.type)}
       >
-        <span aria-hidden>{TYPE_ICON[el.type] ?? '▪'}</span>
-        <b>{el.label || el.type}</b>
-        <span className="muted">{el.type}</span>
+        <span aria-hidden>{TYPE_ICON[groupOf(el)] ?? '▪'}</span>
+        <b>{el.label || (isTextLabel(el) ? 'Label' : el.type)}</b>
+        <span className="muted">{isTextLabel(el) ? 'label' : el.type}</span>
       </button>
       <button
         className="btn sm ghost"
-        aria-label={`${isLocked(el) ? 'Unlock' : 'Lock'} ${el.label || el.type}`}
+        aria-label={`${isLocked(el) ? 'Unlock' : 'Lock'} ${el.label || (isTextLabel(el) ? 'Label' : el.type)}`}
         title={isLocked(el) ? 'Unlock' : 'Lock (protect from accidental drags)'}
         onClick={() => onToggleLock(el.id, !isLocked(el))}
       >
@@ -56,9 +60,9 @@ export function ElementOutline({
   );
 
   const searching = q.trim().length > 0;
-  const groups = TYPE_ORDER.filter((t) => elements.some((e) => e.type === t)).map((t) => ({
+  const groups = TYPE_ORDER.filter((t) => elements.some((e) => groupOf(e) === t)).map((t) => ({
     type: t,
-    items: filtered.filter((e) => e.type === t),
+    items: filtered.filter((e) => groupOf(e) === t),
   }));
 
   return (

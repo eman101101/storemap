@@ -10,9 +10,10 @@ import { elementFootprint } from './pickFixture';
 import { type LabelSpot, aisleNumber, drawLabel, floorLine, labelSpan, labelWidth, spotClears, spotOf } from './labels';
 import { type MapTheme, TYPE_COLOR } from './mapColors';
 import { type WorldPt, polyMidpoint, polyPoints } from './geometry';
-import { placeGlyph } from './placeSymbols';
+import { placeGlyph, placeMarker } from './placeSymbols';
+import { MARKER_SIZE, strokeIcon } from './markerIcons';
 import { aisleIcon } from './aisleInfo';
-import { type MapElement, labelHidden, labelScaleOf } from '../types';
+import { isTextLabel, type MapElement, labelHidden, labelScaleOf } from '../types';
 
 export interface Pin3D {
   productId: string;
@@ -110,22 +111,29 @@ export function drawOverlay(
   // what the markers take on screen — the names written on the floor below
   // yield to them rather than printing over a marker or its label
   const occupied: LabelSpot[] = [];
-  // entrance / exit / POI markers: ground disc + tall pole + glyph head —
-  // big enough to spot from the default overview angle
+  // A11: entrance / exit / POI markers: ground disc + tall pole + a head
+  // that is the place's icon in a circle — big enough to spot from the
+  // default overview angle, and drawn as the 2D map draws it (MapCanvas)
   for (const el of elements) {
     if (el.shape !== 'point') continue;
     const g = el.geom;
+    // B13: a label is its name, floating where it stands at eye height — no pole, no disc
+    if (isTextLabel(el)) {
+      if (!el.label || labelHidden(el)) continue;
+      const at = project(cam, w, h, { x: g.x, y: g.y, z: 1.6 });
+      if (!at || at.depth > 200) continue;
+      drawLabel(ctx, at.x, at.y, el.label, 13, true, theme.dark);
+      occupied.push(spotOf(at.x, at.y, labelWidth(ctx, el.label, 13, true), 13));
+      continue;
+    }
     const base = project(cam, w, h, { x: g.x, y: g.y, z: 0 });
     const top = project(cam, w, h, { x: g.x, y: g.y, z: el.type === 'entrance' ? 2.7 : 2.0 });
     if (!base || !top) continue;
     const c = el.color || TYPE_COLOR[el.type];
-    // common places read as symbols, not words — a matched glyph replaces the
-    // name label entirely (see placeSymbols)
-    const sym = placeGlyph(el.type, el.label);
-    const glyph = sym ?? (el.type === 'entrance' ? '⬆' : el.type === 'exit' ? '⬇' : '★');
     // the entrance is the "you are here" marker — a taller pole and bigger head
     const big = el.type === 'entrance';
-    const headR = big ? 14 : 10;
+    const size = big ? MARKER_SIZE.entrance : MARKER_SIZE.place;
+    const headR = size.r;
     // ground disc anchors the marker to its spot on the floor
     ctx.beginPath();
     ctx.ellipse(base.x, base.y, big ? 16 : 11, Math.max((big ? 16 : 11) * pitchSin, 2), 0, 0, Math.PI * 2);
@@ -139,40 +147,40 @@ export function drawOverlay(
     ctx.moveTo(base.x, base.y);
     ctx.lineTo(top.x, top.y);
     ctx.stroke();
-    // glyph head with a white ring
+    // the head: the colour filled under a soft shadow, ringed in white
+    ctx.save();
+    ctx.shadowColor = 'rgba(17, 24, 19, 0.35)';
+    ctx.shadowBlur = 4;
+    ctx.shadowOffsetY = 1;
     ctx.beginPath();
     ctx.arc(top.x, top.y, headR, 0, Math.PI * 2);
     ctx.fillStyle = c;
     ctx.fill();
+    ctx.restore();
+    ctx.beginPath();
+    ctx.arc(top.x, top.y, headR, 0, Math.PI * 2);
     ctx.strokeStyle = '#fff';
-    ctx.lineWidth = 2.2;
+    ctx.lineWidth = 2;
     ctx.stroke();
     occupied.push(spotOf(top.x, top.y, headR * 2, headR * 2));
+    // in it, the place: a drawn icon for a fixture of the store, the
+    // department's emoji for a place named after one (see lib/placeSymbols)
+    const marker = placeMarker(el.type, el.label);
     ctx.fillStyle = '#fff';
-    // entrance/exit read as crisp drawn arrows; other places keep their glyph
-    if (el.type === 'entrance' || el.type === 'exit') {
-      const s = headR / 14; // scale the arrow with the head
-      ctx.save();
-      ctx.translate(top.x, top.y + 0.5);
-      if (el.type === 'exit') ctx.rotate(Math.PI);
-      ctx.beginPath();
-      ctx.moveTo(0, -6 * s);
-      ctx.lineTo(5 * s, 1 * s);
-      ctx.lineTo(2 * s, 1 * s);
-      ctx.lineTo(2 * s, 6 * s);
-      ctx.lineTo(-2 * s, 6 * s);
-      ctx.lineTo(-2 * s, 1 * s);
-      ctx.lineTo(-5 * s, 1 * s);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
+    if (marker.kind === 'icon') {
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = size.stroke;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      strokeIcon(ctx, marker.icon, top.x - size.box / 2, top.y - size.box / 2, size.box);
     } else {
-      ctx.font = `700 ${big ? 15 : 11}px ui-sans-serif, system-ui, sans-serif`;
+      ctx.font = `700 ${size.box - 1}px ui-sans-serif, system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(glyph, top.x, top.y + 0.5);
+      ctx.fillText(marker.emoji, top.x, top.y + 0.5);
     }
-    if (el.label && !sym && !labelHidden(el)) {
+    // a name no symbol stands in for is written beside the head
+    if (el.label && !placeGlyph(el.type, el.label) && !labelHidden(el)) {
       drawLabel(ctx, top.x + headR + 5, top.y, el.label, 12, true, theme.dark);
       occupied.push(spotOf(top.x + headR + 5, top.y, labelWidth(ctx, el.label, 12, true), 12));
     }
@@ -408,7 +416,7 @@ export function drawOverlay(
       }
     } else if (sel?.shape === 'point') {
       const g = sel.geom;
-      const pr = project(cam, w, h, { x: g.x, y: g.y, z: 1.0 });
+      const pr = project(cam, w, h, { x: g.x, y: g.y, z: isTextLabel(sel) ? 1.6 : 1.0 });
       if (pr) {
         ctx.beginPath();
         ctx.arc(pr.x, pr.y, hoveredOnly ? 12 : 15, 0, Math.PI * 2);

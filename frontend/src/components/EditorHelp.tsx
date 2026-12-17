@@ -182,6 +182,8 @@ export function GlossaryModal({ onClose }: { onClose: () => void }) {
         <dd>The door shoppers come in through. Routes start here.</dd>
         <dt>Interest points ★</dt>
         <dd>Free-standing markers for anything worth a pin: restrooms, service desk, escalator.</dd>
+        <dt>Add label T</dt>
+        <dd>Words on the map — a note, a sign, a name for a corner of the floor. Click where they stand, then type what they say.</dd>
         <dt>Product pin 📍</dt>
         <dd>Pick a product in the Products tab, then click a spot on a shelf to place its pin. The pin's spot decides where the item sits in the planogram.</dd>
       </dl>

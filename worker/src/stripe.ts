@@ -5,14 +5,14 @@
  * plain fetch + WebCrypto HMAC-SHA256, every call naming the API version
  * Managed Payments was released in.
  *
- * The flow: the first checkout makes the membership's products in Stripe —
- * a year's and a month's, each with a tax code, as Managed Payments needs —
- * and remembers their Prices. Then Checkout (subscription mode) sends the
- * browser to Stripe and back to /api/auth/plan/confirm, which reads the
- * session back from Stripe and turns the membership on at once (webhooks can
- * lag a few seconds). From then on webhooks keep the account in step with
- * Stripe. Cancelling sets cancel_at_period_end, so a cancelled membership
- * runs to the date paid for.
+ * The flow: the first checkout makes the membership's product in Stripe —
+ * with its Price and a tax code, as Managed Payments needs — and remembers
+ * the Price. Then Checkout (subscription mode) sends the browser to Stripe
+ * and back to /api/auth/plan/confirm, which reads the session back from
+ * Stripe and turns the membership on at once (webhooks can lag a few
+ * seconds). From then on webhooks keep the account in step with Stripe.
+ * Cancelling sets cancel_at_period_end, so a cancelled membership runs to
+ * the date paid for.
  *
  * The first checkout of an account starts a free trial and asks for no card
  * (`payment_method_collection=if_required`). A trial with no card behind it
@@ -37,7 +37,7 @@
  *   — an event is marked processed in the same transaction that applies it.
  *     What could not be applied is an error, so Stripe sends it again.
  */
-import type { Env, MembershipInterval } from './config';
+import type { Env } from './config';
 import { MEMBERSHIP, STRIPE_API_VERSION } from './config';
 import { all, first, run } from './db';
 import { fromUtf8, timingSafeEqual, toHex, utf8 } from './util';
@@ -178,15 +178,10 @@ async function runStripeOperation<T>(env: Env, op: StripeOperation<T>): Promise<
   return result;
 }
 
-/* ---- the products and Prices the membership is sold by ---- */
+/* ---- the product and the Price the membership is sold by ---- */
 
-/** A Price named in the environment sells its interval instead of one the app makes. */
-const PRICE_ENV: Record<MembershipInterval, 'STRIPE_YEAR_PRICE_ID' | 'STRIPE_MONTH_PRICE_ID'> = {
-  year: 'STRIPE_YEAR_PRICE_ID',
-  month: 'STRIPE_MONTH_PRICE_ID',
-};
-const priced = (env: Env, interval: MembershipInterval): string => String(env[PRICE_ENV[interval]] || '').trim();
-const billed = (interval: 'year' | 'month'): string => (interval === 'year' ? 'yearly' : 'monthly');
+/** A Price named in the environment sells the membership instead of one the app makes. */
+const priced = (env: Env): string => String(env.STRIPE_YEAR_PRICE_ID || '').trim();
 
 const priceChecks = new Map<string, { at: number; check: Promise<void> }>();
 /** How long a Price's good terms stand: the next checkout after this reads the Price again. */
@@ -195,30 +190,29 @@ const PRICE_CHECK_MS = 10 * 60_000;
 const priceCheckKey = (env: Env, priceId: string) => `${api(env)}|${env.STRIPE_SECRET_KEY || ''}|${priceId}`;
 
 /**
- * The Price an interval is sold by must be the terms the site advertises — a
- * mismatch would charge the wrong amount or for the wrong term, so checkout
- * refuses until it is fixed. Read from Stripe, and remembered for a few
- * minutes so that a checkout does not wait on it twice — and checked even
- * for a Price the app made itself: its terms can be changed in Stripe's
+ * The Price the membership is sold by must be the terms the site advertises
+ * — a mismatch would charge the wrong amount or for the wrong term, so
+ * checkout refuses until it is fixed. Read from Stripe, and remembered for a
+ * few minutes so that a checkout does not wait on it twice — and checked
+ * even for a Price the app made itself: its terms can be changed in Stripe's
  * dashboard.
  */
-export function verifyPrice(env: Env, priceId: string, interval: MembershipInterval, fetchImpl: Fetch = fetch): Promise<void> {
+export function verifyPrice(env: Env, priceId: string, fetchImpl: Fetch = fetch): Promise<void> {
   const key = priceCheckKey(env, priceId);
   const remembered = priceChecks.get(key);
   let check = remembered && Date.now() - remembered.at < PRICE_CHECK_MS ? remembered.check : undefined;
   if (!check) {
     check = (async () => {
-      const terms = MEMBERSHIP.prices[interval];
       const price = await stripeCall(env, `/prices/${encodeURIComponent(priceId)}`, {}, fetchImpl);
       const matches =
         price?.id === priceId &&
         price?.active === true &&
-        price?.unit_amount === terms.priceCents &&
+        price?.unit_amount === MEMBERSHIP.priceCents &&
         price?.currency === MEMBERSHIP.currency &&
-        price?.recurring?.interval === terms.interval;
+        price?.recurring?.interval === MEMBERSHIP.interval;
       if (!matches) {
         throw new Error(
-          `${priceId} is not the membership's price: it must be an active $${(terms.priceCents / 100).toFixed(2)} ${MEMBERSHIP.currency.toUpperCase()} price billed ${billed(terms.interval)}`,
+          `${priceId} is not the membership's price: it must be an active $${(MEMBERSHIP.priceCents / 100).toFixed(2)} ${MEMBERSHIP.currency.toUpperCase()} price billed ${MEMBERSHIP.interval}ly`,
         );
       }
     })().catch((err) => {
@@ -239,32 +233,40 @@ const madePrice = (stored: unknown): MadePrice | null => {
   return typeof s?.price === 'string' && s.price ? { product: String(s.product || ''), price: s.price } : null;
 };
 
+/** Enough of a request's digest to tell two wordings of the same product apart. */
+async function fingerprint(request: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', utf8(request) as BufferSource));
+  return toHex(digest.slice(0, 5));
+}
+
 /**
- * Make the membership's product for an interval in Stripe, with its Price:
- * the tax code is what lets Stripe, as merchant of record, tax the sale.
- * Made once for the Stripe account. The terms are the operation's identity,
- * so a retry — or two isolates asking at once — is answered with the one
- * product, and a change of terms makes a new one rather than moving a Price
- * that members are already on.
+ * Make the membership's product in Stripe, with its Price: the tax code is
+ * what lets Stripe, as merchant of record, tax the sale. Made once for the
+ * Stripe account. The operation's identity is the whole request — the terms
+ * and the wording — so a retry, or two isolates asking at once, is answered
+ * with the one product. A change to what the product says is a new product,
+ * then: never a checkout refused against a row holding the old request, and
+ * never a Price moved under members already on it. What a change leaves
+ * behind in Stripe is archived there, in the dashboard.
  */
-async function makeMembershipProduct(env: Env, interval: MembershipInterval, fetchImpl: Fetch): Promise<MadePrice> {
-  const terms = MEMBERSHIP.prices[interval];
+async function makeMembershipProduct(env: Env, fetchImpl: Fetch): Promise<MadePrice> {
   const params = new URLSearchParams();
-  params.set('name', `${MEMBERSHIP.productName} — ${billed(interval)}`);
+  params.set('name', MEMBERSHIP.productName);
   params.set('description', MEMBERSHIP.productDescription);
   params.set('tax_code', MEMBERSHIP.taxCode);
-  params.set('default_price_data[unit_amount]', String(terms.priceCents));
+  params.set('default_price_data[unit_amount]', String(MEMBERSHIP.priceCents));
   params.set('default_price_data[currency]', MEMBERSHIP.currency);
-  params.set('default_price_data[recurring][interval]', terms.interval);
+  params.set('default_price_data[recurring][interval]', MEMBERSHIP.interval);
+  const request = params.toString();
   return runStripeOperation(
     env,
     {
-      id: `product:membership:${interval}:${terms.priceCents}${MEMBERSHIP.currency}`,
+      id: `product:membership:${MEMBERSHIP.priceCents}${MEMBERSHIP.currency}:${await fingerprint(request)}`,
       kind: 'product',
-      request: params.toString(),
+      request,
       answer: madePrice,
       send: async (key) => {
-        const product = await stripeCall<Record<string, any>>(env, '/products', { method: 'POST', body: params.toString(), idempotencyKey: key }, fetchImpl);
+        const product = await stripeCall<Record<string, any>>(env, '/products', { method: 'POST', body: request, idempotencyKey: key }, fetchImpl);
         const price = String(product?.default_price || '');
         if (!product?.id || !price) throw new Error('Stripe returned no Price for the membership product');
         return { product: String(product.id), price };
@@ -274,18 +276,18 @@ async function makeMembershipProduct(env: Env, interval: MembershipInterval, fet
 }
 
 /**
- * The Price an interval is sold by: one named in the environment, else one
- * the app has made — making it now if it never has. Either way it is
+ * The Price the membership is sold by: one named in the environment, else
+ * one the app has made — making it now if it never has. Either way it is
  * checked to be the advertised terms before anything is sold by it.
  */
-async function membershipPrice(env: Env, interval: MembershipInterval, fetchImpl: Fetch): Promise<string> {
-  const named = priced(env, interval);
+async function membershipPrice(env: Env, fetchImpl: Fetch): Promise<string> {
+  const named = priced(env);
   if (named) {
-    await verifyPrice(env, named, interval, fetchImpl);
+    await verifyPrice(env, named, fetchImpl);
     return named;
   }
-  const { price } = await makeMembershipProduct(env, interval, fetchImpl);
-  await verifyPrice(env, price, interval, fetchImpl);
+  const { price } = await makeMembershipProduct(env, fetchImpl);
+  await verifyPrice(env, price, fetchImpl);
   return price;
 }
 
@@ -302,7 +304,7 @@ export interface MembershipStatus {
   renews_at: string;
   /** set once the member has cancelled: it ends then */
   cancel_at: string;
-  interval: MembershipInterval | '';
+  /** what a year of the membership costs */
   price_cents: number;
   gb: number;
   /** this account has had its trial */
@@ -318,23 +320,18 @@ export interface MembershipStatus {
   status: string;
 }
 
-const intervalOf = (v: unknown): MembershipInterval | '' => (v === 'year' || v === 'month' ? v : '');
-const priceOf = (interval: MembershipStatus['interval']): number => MEMBERSHIP.prices[interval || 'year'].priceCents;
-
 export function membershipStatus(user: UserRow): MembershipStatus {
   const gifted = user.member_until || '';
   const today = new Date().toISOString().slice(0, 10);
   const active = Boolean(user.photo_plan_active) || gifted.slice(0, 10) >= today;
   const trialling = active && Boolean(user.photo_plan_active) && Boolean(user.membership_trial_ends_at);
-  const interval = intervalOf(user.membership_interval);
   return {
     state: !active ? 'free' : trialling ? 'trial' : 'member',
     active,
     trial_ends_at: trialling ? String(user.membership_trial_ends_at) : '',
     renews_at: active ? user.photo_plan_renews_at || '' : '',
     cancel_at: active ? user.photo_plan_cancel_at || '' : '',
-    interval,
-    price_cents: priceOf(interval),
+    price_cents: MEMBERSHIP.priceCents,
     gb: MEMBERSHIP.gb,
     trial_used: Boolean(user.membership_trial_used_at),
     gifted_until: gifted,
@@ -357,7 +354,6 @@ interface SubscriptionState {
   id: string;
   customerId: string;
   status: string;
-  interval: MembershipInterval | '';
   currentPeriodEnd: string;
   trialEnd: string;
   cancelAt: string;
@@ -392,7 +388,6 @@ async function readSubscription(env: Env, subscriptionId: string, fetchImpl: Fet
     id: subscriptionId,
     customerId: customerOf(s?.customer),
     status: String(s?.status || ''),
-    interval: intervalOf(price?.recurring?.interval) || intervalOf(s?.metadata?.interval),
     currentPeriodEnd: iso(s?.current_period_end),
     trialEnd: iso(s?.trial_end),
     cancelAt: iso(s?.cancel_at),
@@ -441,7 +436,7 @@ async function applySubscription(
            photo_plan_active = 1,
            stripe_customer_id = CASE WHEN ? <> '' THEN ? ELSE stripe_customer_id END,
            stripe_subscription_id = ?,
-           membership_interval = CASE WHEN ? <> '' THEN ? ELSE membership_interval END,
+           membership_interval = ?,
            photo_plan_renews_at = ?,
            photo_plan_cancel_at = ?,
            membership_trial_ends_at = ?,
@@ -453,7 +448,7 @@ async function applySubscription(
       ).bind(
         s.customerId, s.customerId,
         s.id,
-        s.interval, s.interval,
+        MEMBERSHIP.interval,
         s.currentPeriodEnd,
         s.cancelAt,
         trialEndsAt,
@@ -531,7 +526,6 @@ const STILL_PROCESSING = 'Payment is still being processed — the membership st
 interface CheckoutRecord {
   id: string;
   user_id: string;
-  interval: MembershipInterval;
   trial: number;
   price_id: string;
   amount_cents: number;
@@ -588,7 +582,7 @@ async function expireEarlierCheckouts(env: Env, userId: string, keepId: string, 
 /** The Checkout Session exactly as it is asked for — and asked for again, unchanged, on a retry. */
 function checkoutParams(
   env: Env,
-  p: { user: { id: string; email?: string; stripe_customer_id?: string }; checkoutId: string; interval: MembershipInterval; priceId: string; trial: boolean; base: string },
+  p: { user: { id: string; email?: string; stripe_customer_id?: string }; checkoutId: string; priceId: string; trial: boolean; base: string },
 ): URLSearchParams {
   const params = new URLSearchParams();
   params.set('mode', 'subscription');
@@ -609,10 +603,8 @@ function checkoutParams(
   }
   params.set('subscription_data[metadata][user_id]', p.user.id);
   params.set('subscription_data[metadata][checkout_id]', p.checkoutId);
-  params.set('subscription_data[metadata][interval]', p.interval);
   params.set('metadata[kind]', 'membership');
   params.set('metadata[user_id]', p.user.id);
-  params.set('metadata[interval]', p.interval);
   params.set('success_url', `${p.base}?plan=success&session_id={CHECKOUT_SESSION_ID}`);
   params.set('cancel_url', `${p.base}?plan=cancel`);
   return params;
@@ -620,9 +612,10 @@ function checkoutParams(
 
 /**
  * Start a subscription: the Stripe Checkout URL to send the browser to.
- * `trial` asks Stripe for the free days and for no card until they are over.
- * `requestKey` is the browser's name for this one attempt — the same key on
- * a retry is the same checkout, answered with the link already made.
+ * `trial` asks Stripe for the free days and for no card until they are over
+ * — the route offers it to an account that has not had its trial, and to no
+ * other. `requestKey` is the browser's name for this one attempt — the same
+ * key on a retry is the same checkout, answered with the link already made.
  *
  * The checkout is recorded before Stripe is asked for it: the record's id is
  * the idempotency key of the call and the session's client_reference_id.
@@ -632,14 +625,12 @@ export async function createMembershipCheckout(
   publicBaseUrl: string,
   {
     user,
-    interval = 'year',
     trial = false,
     returnPath,
     requestKey,
     fetchImpl = fetch,
   }: {
     user: { id: string; email?: string; stripe_customer_id?: string };
-    interval?: MembershipInterval;
     trial?: boolean;
     returnPath?: unknown;
     requestKey?: unknown;
@@ -649,19 +640,20 @@ export async function createMembershipCheckout(
   if (!env.STRIPE_SECRET_KEY) throw stripeNotConfigured();
   const id = `checkout:${user.id}:${requestKeyOf(requestKey)}`;
   const prior = await checkoutById(env, id);
-  if (prior && (prior.interval !== interval || Boolean(prior.trial) !== trial)) {
+  // the key is the identity of the request: used before for another checkout, it is refused before anything more is made
+  if (prior && Boolean(prior.trial) !== trial) {
     throw new PlanError('This checkout request was already used for another plan. Start again.', 409);
   }
-  const priceId = await membershipPrice(env, interval, fetchImpl);
+  const priceId = await membershipPrice(env, fetchImpl);
 
   const request = checkoutParams(env, {
-    user, checkoutId: id, interval, priceId, trial,
+    user, checkoutId: id, priceId, trial,
     base: publicBaseUrl + safeReturnPath(returnPath),
   }).toString();
 
   const inserted = await env.DB.prepare(
     "INSERT INTO membership_checkouts (id, user_id, interval, trial, price_id, amount_cents, currency, state, request) VALUES (?, ?, ?, ?, ?, ?, ?, 'started', ?) ON CONFLICT(id) DO NOTHING",
-  ).bind(id, user.id, interval, trial ? 1 : 0, priceId, MEMBERSHIP.prices[interval].priceCents, MEMBERSHIP.currency, request).run();
+  ).bind(id, user.id, MEMBERSHIP.interval, trial ? 1 : 0, priceId, MEMBERSHIP.priceCents, MEMBERSHIP.currency, request).run();
   // the key is the identity of the request: used before for another plan, it is refused before anything more is made
   const record = (await checkoutById(env, id))!;
   if (record.request !== request) throw new PlanError('This checkout request was already used for another plan. Start again.', 409);

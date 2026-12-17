@@ -6,9 +6,8 @@
  */
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { api, ApiError } from '../../api';
+import { api } from '../../api';
 import { Modal } from '../ui';
-import { usePlanModal } from '../../contexts';
 import type { OrderStatus, PurchaseOrder, StockRow, Supplier } from '../../types';
 
 /** Whether a product is at or under its low-stock line. */
@@ -27,8 +26,8 @@ const money = (n: number | null) => (n === null ? '—' : n.toFixed(2));
 
 const when = (sql: string) => new Date(sql.replace(' ', 'T') + 'Z').toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 
-type Note = { kind: 'ok' | 'error'; text: string; needPlan?: boolean } | null;
-const failed = (err: unknown, fallback: string): Note => ({ kind: 'error', text: err instanceof Error ? err.message : fallback, needPlan: err instanceof ApiError && err.status === 402 });
+type Note = { kind: 'ok' | 'error'; text: string } | null;
+const failed = (err: unknown, fallback: string): Note => ({ kind: 'error', text: err instanceof Error ? err.message : fallback });
 
 export default function StockOrders({ storeId, stock, onStockChanged }: { storeId: string; stock: StockRow[]; onStockChanged: () => void }) {
   const [orders, setOrders] = useState<PurchaseOrder[] | null>(null);
@@ -36,7 +35,6 @@ export default function StockOrders({ storeId, stock, onStockChanged }: { storeI
   const [openId, setOpenId] = useState<string | null>(null);
   const [raising, setRaising] = useState(false);
   const [note, setNote] = useState<Note>(null);
-  const { openPlan } = usePlanModal();
 
   const load = () => {
     api.orders(storeId).then((r) => setOrders(r.orders)).catch((e) => setNote(failed(e, 'Could not load the orders')));
@@ -64,10 +62,7 @@ export default function StockOrders({ storeId, stock, onStockChanged }: { storeI
           Raise an order from what is low, send it, and receive it as the goods come in — the count goes up by each delivery.
         </p>
         {note && (
-          <div className={note.kind === 'error' ? 'error-note' : 'ok-note'} role="status" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-            <span style={{ flex: 1, minWidth: 180 }}>{note.text}</span>
-            {note.needPlan && <button type="button" className="btn sm" onClick={() => openPlan(note.text)}>See plans</button>}
-          </div>
+          <div className={note.kind === 'error' ? 'error-note' : 'ok-note'} role="status">{note.text}</div>
         )}
         {orders === null && !note ? (
           <p className="muted">Loading…</p>
@@ -263,7 +258,6 @@ function OrderDetail({ order, onChanged, onClose, onNote }: { order: PurchaseOrd
 function NewOrder({ storeId, stock, suppliers, onClose, onRaised }: {
   storeId: string; stock: StockRow[]; suppliers: Supplier[]; onClose: () => void; onRaised: (message: string) => void;
 }) {
-  const { openPlan } = usePlanModal();
   const [supplierId, setSupplierId] = useState(suppliers[0]?.id ?? '');
   const [picked, setPicked] = useState<Record<string, string>>({});
   const [costs, setCosts] = useState<Record<string, string>>({});
@@ -389,10 +383,7 @@ function NewOrder({ storeId, stock, suppliers, onClose, onRaised }: {
           </p>
           <input className="input" placeholder="A note for the order (optional)" aria-label="Note for the order" value={note} onChange={(e) => setNote(e.target.value)} />
           {error && (
-            <div className="error-note" role="status" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-              <span style={{ flex: 1, minWidth: 180 }}>{error.text}</span>
-              {error.needPlan && <button type="button" className="btn sm" onClick={() => openPlan(error.text)}>See plans</button>}
-            </div>
+            <div className="error-note" role="status">{error.text}</div>
           )}
           <div className="modal-actions">
             <button type="button" className="btn" onClick={onClose}>Cancel</button>

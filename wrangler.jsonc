@@ -13,11 +13,12 @@
  *   HANKO_API_URL          sign-in: the Hanko tenant URL (passkeys, email codes, social)
  *   STRIPE_SECRET_KEY      Stripe — the membership, sold as a Managed Payments checkout
  *                          (Stripe is the merchant of record: worker/src/stripe.ts). With it
- *                          set the membership is on sale, $20 a year or $2 a month — and the
- *                          free plan's limits (worker/src/membership.ts) are in force. The
- *                          membership's products are made in Stripe by the first checkout.
- *   STRIPE_YEAR_PRICE_ID   optional: Prices made by hand, to sell by instead of the app's —
- *   STRIPE_MONTH_PRICE_ID  $20.00 USD billed yearly, $2.00 USD billed monthly (both checked)
+ *                          set the membership is on sale, $20 a year after a 30-day trial — and
+ *                          what is the member's (10 GB of photos; the analytics insights,
+ *                          worker/src/membership.ts) is withheld from the free plan. The
+ *                          membership's product is made in Stripe by the first checkout.
+ *   STRIPE_YEAR_PRICE_ID   optional: a Price made by hand, to sell by instead of the app's —
+ *                          $20.00 USD billed yearly (checked)
  *   STRIPE_WEBHOOK_SECRET  for the webhook at POST /api/webhooks/stripe
  *   STRIPE_API_VERSION     optional: the API version every call names (2026-02-25.preview)
  *   STRIPE_MANAGED_PAYMENTS optional: "off" sells without Managed Payments

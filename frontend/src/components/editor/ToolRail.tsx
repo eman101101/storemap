@@ -1,21 +1,23 @@
 /** The rail of map tools beside the canvas: the editor's tools, delete, the
- *  label and lock toggles and — under Select — what a click picks up. In 3D
- *  only Select stays (placement tools draw in 2D), with the transform toggle
- *  in its place. */
+ *  lock toggle and — under Select — what a click picks up. In 3D only Select
+ *  stays (placement tools draw in 2D), with the transform toggle in its
+ *  place. */
 import { t as tv } from '../../lib/vocab';
 import type { EditorTool } from '../MapCanvas';
 import type { Store } from '../../types';
 import { Icon, RailIcon } from './icons';
 import { toolsFor } from './shared';
 
+/** What a click on the map takes hold of under Select: a text label (the
+ *  Label tool's) is picked up with the structures. */
 const PICK_FILTERS = [
-  { id: 'all', label: 'Select structures', glyph: '▦' },
-  { id: 'products', label: 'Select items', glyph: '◉' },
+  { id: 'all', label: 'Select structures and labels', tip: 'Select: Structures + Labels', glyph: '▦' },
+  { id: 'products', label: 'Select items', tip: 'Select: Items', glyph: '◉' },
 ] as const;
 
 export function EditorToolRail({
   store, tool, onTool, view3d, canMap, hasSelection, transform3d, onTransform3d,
-  hideLabels, onHideLabels, locked, onLocked, pickFilter, onPickFilter, onDelete,
+  locked, onLocked, pickFilter, onPickFilter, onDelete,
 }: {
   /** its kind names the tools ("shelf" or the store's own word for one) */
   store: Store;
@@ -28,8 +30,6 @@ export function EditorToolRail({
   hasSelection: boolean;
   transform3d: boolean;
   onTransform3d: () => void;
-  hideLabels: boolean;
-  onHideLabels: () => void;
   /** on: items can neither be selected nor moved, so the map pans freely */
   locked: boolean;
   onLocked: () => void;
@@ -69,15 +69,6 @@ export function EditorToolRail({
         <Icon name="trash" />
       </button>
       <button
-        className={`tool-btn ${hideLabels ? 'active' : ''}`}
-        aria-pressed={hideLabels}
-        aria-label={hideLabels ? 'Show labels' : 'Hide labels'}
-        data-tip={hideLabels ? 'Show labels' : 'Hide labels'}
-        onClick={onHideLabels}
-      >
-        <Icon name="label" />
-      </button>
-      <button
         className={`tool-btn ${locked ? 'active' : ''}`}
         aria-pressed={locked}
         aria-label={locked ? 'Unlock' : 'Lock'}
@@ -92,7 +83,7 @@ export function EditorToolRail({
           className={`tool-btn ${pickFilter === pick.id ? 'active' : ''}`}
           onClick={() => onPickFilter(pick.id)}
           aria-label={pick.label}
-          data-tip={`Select: ${pick.id === 'all' ? 'Structures' : 'Items'}`}
+          data-tip={pick.tip}
         >
           <span aria-hidden>{pick.glyph}</span>
         </button>

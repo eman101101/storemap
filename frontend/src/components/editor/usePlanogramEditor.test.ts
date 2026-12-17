@@ -179,6 +179,20 @@ describe("usePlanogramEditor — the shelf's planogram options", () => {
     expect(JSON.parse(h.edited().after.meta).rowH).toBe(200);
   });
 
+  it("a slider's drag is filed as it came — begin, live, push from the slider itself — so one drag is one step in the history; a stepper's click is a change on its own", () => {
+    const h = setup();
+    act(() => h.result.current.planogram.resizeShelfArea(6, 'begin'));
+    expect(h.edited()).toMatchObject({ mode: 'begin', label: 'set planogram length' });
+    act(() => h.result.current.planogram.resizeShelfArea(8, 'live'));
+    expect(h.edited()).toMatchObject({ mode: 'live', after: { meta: JSON.stringify({ planWidth: 8 }) } });
+    act(() => h.result.current.planogram.resizeShelfArea(8, 'push'));
+    expect(h.edited()).toMatchObject({ mode: 'push', label: 'set planogram length' });
+    act(() => h.result.current.planogram.setShelfRowH(120, 'live'));
+    expect(h.edited()).toMatchObject({ mode: 'live', label: 'set planogram row height' });
+    act(() => h.result.current.planogram.changeShelfRows(3));
+    expect(h.edited()).toMatchObject({ mode: 'push', label: 'set shelf rows' });
+  });
+
   it('the shelf has 1–8 rows', () => {
     const h = setup();
     act(() => h.result.current.planogram.changeShelfRows(2.6));

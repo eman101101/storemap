@@ -13,17 +13,17 @@ export interface User {
    *  (about 1,000 photos), 10 GB while the account is a member. */
   photo_bytes_used?: number;
   photo_bytes_quota?: number;
-  /** Present on every signed-in account: the plan it is on, and how much of
-   *  the free plan's limits it has used. */
+  /** Present on every signed-in account: the plan it is on. */
   membership?: Membership;
 }
 
 /** The plan an account is on. Everyone has the free plan for good; the
- *  membership (a free trial first, then paid) lifts its limits. */
+ *  membership (a free trial first, then paid) adds two things — room for
+ *  photos, and the store's analytics insights. */
 export interface Membership {
   /** free · trial: the free days before paying · member: paid, or given by hand */
   state: 'free' | 'trial' | 'member';
-  /** a trial or a member: everything is unlocked */
+  /** a trial or a member: the membership's two things are unlocked */
   active: boolean;
   /** the trial's last day ('' when none is running) */
   trial_ends_at: string;
@@ -31,8 +31,7 @@ export interface Membership {
   renews_at: string;
   /** Set once the member has cancelled: it ends on this date instead. */
   cancel_at: string;
-  /** how the member pays */
-  interval: 'year' | 'month' | '';
+  /** what a year of the membership costs */
   price_cents: number;
   gb: number;
   /** this account has had its trial: the next checkout takes payment at once */
@@ -44,11 +43,8 @@ export interface Membership {
    *  right; `unpaid`, `incomplete`, `paused`: a payment that did not complete.
    *  '' with no subscription behind the account. */
   status: string;
-  /** memberships are on sale on this instance, so the free plan's limits are in force */
+  /** memberships are on sale on this instance, so what is the member's is withheld from the free plan */
   limited: boolean;
-  /** how much of each limit the account has used; `max` is null where there is none */
-  stores: { used: number; max: number | null };
-  products: { used: number; max: number | null };
 }
 
 export interface AuthInfo {
@@ -58,14 +54,12 @@ export interface AuthInfo {
   providers: {
     hanko: boolean;
     hankoApiUrl?: string;
-    /** The membership, on the terms this instance sells it. `limited` is false
-     *  where nothing is for sale (Stripe not configured): there, no account is limited. */
+    /** The membership, on the terms this instance sells it. */
     membership?: {
       available: boolean;
       trialDays: number;
       gb: number;
-      prices: { year: { priceCents: number }; month: { priceCents: number | null } };
-      free: { stores: number; products: number; limited: boolean };
+      priceCents: number;
     };
   };
 }
@@ -666,6 +660,11 @@ export interface ElementMeta {
   /** the map label: hidden, or drawn at this text scale (1 = default) */
   labelHidden?: boolean;
   labelScale?: number;
+  /** a text label (B13) — the editor's Label tool: a point of interest that is its
+   *  name alone, drawn as the word where it stands, with no marker. It is a
+   *  point of interest in the row (the server takes any meta), so no table
+   *  changes made it one. */
+  textOnly?: boolean;
   /** an aisle's own glyph (see lib/placeSymbols); missing or blank = auto */
   icon?: string;
   /** the planner's lock: it can't be selected or moved while the map is panned */
@@ -779,6 +778,11 @@ export function labelScaleOf(el: MapElement): number {
 /** Whether the planner locked the element (meta.locked, the outline's padlock): it cannot be dragged. */
 export function elementLocked(el: MapElement): boolean {
   return metaOf(el).locked === true;
+}
+
+/** B13: whether the element is a text label (meta.textOnly on a point of interest): the map draws its name alone, where it stands. */
+export function isTextLabel(el: MapElement): boolean {
+  return el.shape === 'point' && metaOf(el).textOnly === true;
 }
 
 /** Whether a group's own name label is hidden on the map (meta.groupLabelHidden on the shelf that holds the

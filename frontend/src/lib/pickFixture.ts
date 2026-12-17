@@ -4,7 +4,7 @@
 import { type Camera3D, project, screenRay } from './camera3d';
 import { WALL_HALF_WIDTH, elementHeight } from './sceneBuild';
 import { type WorldPt, polyPoints, rectCorners } from './geometry';
-import { type MapElement } from '../types';
+import { isTextLabel, type MapElement } from '../types';
 
 /** Footprint corners + extrusion height for outline drawing (null for points). */
 
@@ -118,8 +118,10 @@ export function pickFixture(
   for (const el of elements) {
     if (el.shape === 'point') {
       const g = el.geom;
-      const top = project(cam, w, h, { x: g.x, y: g.y, z: 2.0 });
-      if (top && Math.hypot(top.x - sx, top.y - sy) <= 12 && (!best || top.depth < best.t)) {
+      // B13: a label floats at eye height where its name is written, wider than a marker's head (see lib/overlay)
+      const label = isTextLabel(el);
+      const top = project(cam, w, h, { x: g.x, y: g.y, z: label ? 1.6 : 2.0 });
+      if (top && Math.hypot(top.x - sx, top.y - sy) <= (label ? 16 : 12) && (!best || top.depth < best.t)) {
         best = { elementId: el.id, t: top.depth };
       }
       continue;

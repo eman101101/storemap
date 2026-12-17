@@ -87,16 +87,17 @@ then open http://localhost:8787.
   camera sideways; fully responsive
 
 **For store owners & their teams** — Hanko sign-in
-- **Plans** — a **free plan for good** (one store, up to 500 products, the
-  owner alone — with planograms, low-stock alerts, QR printouts and counting
-  stock included) and a **membership** — $20 a year or $2 a month, after 30
-  free days with no card asked for — that adds the whole team, every store and
-  product, 10 GB of photos, Shopify, API keys, search analytics, Google's
-  feeds, suppliers and orders, and the connectors. **Limits stop adding and
-  never hide or delete anything**: shoppers never see a limit, what a lapsed
-  account already has stays whole and editable, and what it connected keeps
-  running. The limits are in force only where the instance sells memberships
-  (Stripe configured); a membership can also be given by hand.
+- **Plans** — a **free plan for good**: every store, every product, the whole
+  team, Shopify, API keys, Google's feeds, suppliers and orders, the
+  connectors, planograms, low-stock alerts, QR printouts and counting stock —
+  and 200 MB of photos. The **membership** — $20 a year, after 30 free days
+  with no card asked for — adds two things and nothing else: **10 GB of
+  photos** and the **store's analytics insights** (what shoppers searched for,
+  and what they couldn't find). **A limit stops adding and never hides or
+  deletes anything**: shoppers never see a limit, what a lapsed account
+  already has stays whole and editable, and what it connected keeps running.
+  The limits are in force only where the instance sells memberships (Stripe
+  configured); a membership can also be given by hand.
 - **“Why map a Store?”** — the case in four short paragraphs with a picture
   each, a link in the header and a button on the homepage, ending on the free
   plan (`/why`).
@@ -143,15 +144,28 @@ then open http://localhost:8787.
   count against the importer's storage.
 
 **For store owners** — Hanko sign-in
-- Guided map editor with a **pick filter** — *Fixtures* selects shelves/walls/zones,
-  *Products* selects and drags product pins without ever grabbing the floor or walls
+- Guided map editor with a **pick filter** — *Structures + Labels* selects shelves, walls,
+  zones and text labels; *Products* selects and drags product pins without ever grabbing
+  the floor or walls. The shelf of a selected item group stays outlined on the map
 - **Autosave history** — every minute of editing keeps a snapshot (max 20 per floor,
   auto-pruned); the History tab lists them as a changelog and restores any of them
   with one click
-- Guided map editor: walls, shelves, aisles, zones, POIs
+- Guided map editor: walls, shelves, aisles, zones, points of interest and **labels**
   - rectangles, polygons, polylines, points on a meter grid with snapping
   - move / resize / rotate (rotation handle, `R` key, or the panel's ° field),
     duplicate, undo–redo, keyboard shortcuts (`R`, `Del`, `Esc`)
+  - **One gesture, one undo step** — a drag of the planogram's Length or Row height
+    slider, the 3D view's Rotate slider, a number typed in or a held nudge arrow is
+    filed once, when it ends; `⌘/Ctrl+Z` works while a slider still has the focus
+  - **Labels** — words on the map (the rail's T): click where they stand, type what
+    they say; they are picked up with the structures and listed apart in the outline
+  - **Place markers** are drawn icons in a circle — the way in, the way out, the
+    service desk, the tills, the lift — one size on screen at every zoom; a place
+    named for a department keeps the aisle's emoji
+  - **On a phone** the map gets the room: the bar lays out in two rows and carries
+    the 2D / 3D switch, the controls card sits in the map tools menu, the fitted
+    floor keeps clear of the tool rail and the panel's handle, and the resize
+    handles have finger-sized targets
   - **Shelf tool + starter template** — drag shelf rows on the grid, or start a new
     map from the blank-shelves template (walls, entrance, labelled aisle rows)
   - **Trace a photo of your floor plan** — a drawing on paper, a plan on a screen:
@@ -179,16 +193,16 @@ then open http://localhost:8787.
 - Attach a photo to any product from the editor; shoppers see thumbnails in
   search results and the item sheet.
 - Every account starts with **200 MB** of photo storage (about 1,000 product
-  photos). The **membership** — $20 a year or $2 a month, after 30 free days
-  with no card — holds **10 GB** (about 50,000); when it ends the account goes
+  photos). The **membership** — $20 a year, after 30 free days with no card —
+  holds **10 GB** (about 50,000); when it ends the account goes
   back to 200 MB, and nothing is deleted.
 - Storage is metered by the bytes a product's original photo takes. Replacing
   a photo swaps the charge; removing a photo, a product or a whole store gives
   the space back.
 - The membership is sold through Stripe Checkout as a **Managed Payments**
   sale: Stripe is the merchant of record, and calculates and remits the sales
-  tax, VAT and GST. The membership's products are made in Stripe by the first
-  checkout. Every call that changes anything there is recorded before it is
+  tax, VAT and GST. The membership's product is made in Stripe by the first
+  checkout — and made anew, never moved, if its terms or its wording change. Every call that changes anything there is recorded before it is
   made and sent under that record's id as its idempotency key, so a retried
   request is answered with what the first one made; a webhook only says which
   object changed — the object is read back from Stripe before anything is
@@ -257,8 +271,9 @@ bindings — so they need the SPA built first
 ```bash
 cd frontend
 npm run lint           # ESLint (flat config); react-hooks/exhaustive-deps is an error
-npm test               # 1105 tests in 81 files: coordinate transforms, hit-testing, resize/translate,
-                       # the pointer gestures of the 2D map and what it picks up,
+npm test               # 1155 tests in 88 files: coordinate transforms, hit-testing, resize/translate,
+                       # the pointer gestures of the 2D map and what it picks up, its place
+                       # markers' icons and their reading for the 3D overlay, text labels,
                        # shelf planogram computation, element parse/serialise,
                        # ShelfDetail component (bays, levels, facings, interactions),
                        # wayfinding (nav grid, A* around shelves, unreachable goals,
@@ -276,8 +291,11 @@ npm test               # 1105 tests in 81 files: coordinate transforms, hit-test
                        # frames, pointer), drawn over a stand-in for WebGL,
                        # the editor hooks (pins, autosave, side panel, product
                        # placement, planogram edits, the undo history, element
-                       # edits), the editor page, the shopper's trip and shelf
-                       # windows, the editor tour, types
+                       # edits — a slider's drag, a typed number and a held nudge
+                       # as one gesture in the history), the editor's bar and
+                       # rail, the site's top bar, the element panel, the editor
+                       # page, the shopper's trip and shelf windows, the editor
+                       # tour, types
 ```
 
 `tsc` runs with `noUnusedLocals` and `noUnusedParameters`, so `npm run build`
@@ -369,7 +387,7 @@ worker/            the only engine — a Cloudflare Worker (Hono + D1 + R2)
                    orders (suppliers, purchase orders, a count), feeds (Google's)
   src/photos.ts    the photo meter  ·  src/stripe.ts  the membership on Stripe
                    (Managed Payments: products, Checkout, webhooks, the records of each)
-  src/membership.ts the free plan's limits  ·  src/feeds.ts  Google's two feeds
+  src/membership.ts what is the member's  ·  src/feeds.ts  Google's two feeds
   src/orders.ts    suppliers, orders, a count  ·  src/connectors.ts  a stock
                    file read from an address; a webhook told of every change
   src/session.ts   one row per sign-in  ·  src/transfer.ts  store export/import
@@ -402,12 +420,15 @@ frontend/           React + TypeScript + Vite SPA
   src/components/editor/
                     the editor's panels (element, floor, history, pins,
                     products, store) and its hooks (pins, autosave, side panel,
-                    product placement, planogram edits, the undo history and
-                    element edits, tour steps) · the floor plan as a photo:
-                    its dialog and the bar over the map
+                    product placement, planogram edits, the undo history,
+                    element edits and field edits (a slider's drag as one
+                    change), tour steps) · the floor plan as a photo: its
+                    dialog and the bar over the map
   src/lib/          geometry (2D transforms) · navgrid (A* wayfinding)
                     mapGestures, mapPicking, mapLabels, deptBadges (what the
-                    2D map's gestures run on) · camera3d (the 3D camera)
+                    2D map's gestures run on) · markerIcons (the drawn icons
+                    of the map's place markers, for the 2D SVG and the 3D
+                    canvas alike) · camera3d (the 3D camera)
                     render3d — the 3D map, one module per concern (camera3d,
                     sceneBuild, faces, pickFixture, overlay, labels) behind a
                     short barrel

@@ -1,5 +1,10 @@
 /** The editor's bar: the store and its floors, the way back and on, the map
- *  tools, the help — and, for a signed-in store, how the saving stands. */
+ *  tools, the help — and, for a signed-in store, how the saving stands.
+ *
+ *  B16: on a phone it lays out in two rows (see the stylesheet): the store and its
+ *  floors with Undo, Redo and the map tools; then the 2D / 3D switch (which
+ *  over the map would take the map's own room — `view`), the help and the
+ *  saving. Words give way to glyphs there; each button keeps its name. */
 import { useState } from 'react';
 import type { Floor, Store } from '../../types';
 import { Modal } from '../ui';
@@ -7,11 +12,19 @@ import { AddFloorButton } from './FloorPanel';
 import { Icon } from './icons';
 import { SaveBadge, type SaveState } from './shared';
 
+/** The 2D / 3D switch, when the bar carries it for a phone. */
+export interface BarView {
+  is3d: boolean;
+  /** WebGL could not be had on this device: 3D is not offered */
+  failed: boolean;
+  onSwitch: (to3d: boolean) => void;
+}
+
 export function EditorTopBar({
   store, tryMode, floors, floorId, onSwitchFloor, onFloorCreated,
   count, undoLabel, onUndo, onRedo,
   hasSelection, onDuplicate, onRecenter, preview, onTogglePreview, onExport, onImport,
-  onTour, onGlossary, saveState, onRetrySave,
+  onTour, onGlossary, saveState, onRetrySave, view, onControls,
 }: {
   store: Store;
   tryMode: boolean;
@@ -41,10 +54,15 @@ export function EditorTopBar({
   onGlossary: () => void;
   saveState: SaveState;
   onRetrySave: () => void;
+  /** given, the bar carries the 2D / 3D switch for phones */
+  view?: BarView;
+  /** given, the phone's map-tools menu offers the controls card (its own button over the map is a desk's) */
+  onControls?: () => void;
 }) {
   // mobile: the map tools (duplicate / re-center / edit) start hidden
   const [mapToolsOpen, setMapToolsOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const undoName = undoLabel && count.past > 0 ? `Undo: ${undoLabel}` : 'Undo';
   return (
     <>
       <div className="editor-top">
@@ -61,15 +79,12 @@ export function EditorTopBar({
           <AddFloorButton storeId={store.id} onCreated={onFloorCreated} />
         </div>
         <div className="spacer" style={{ flex: 1 }} />
-        <button
-          className="btn sm"
-          disabled={count.past === 0}
-          onClick={onUndo}
-          title={undoLabel ? `Undo: ${undoLabel}` : 'Undo'}
-        >
-          ↩ Undo{undoLabel && count.past > 0 ? `: ${undoLabel}` : ''}
+        <button className="btn sm" disabled={count.past === 0} onClick={onUndo} title={undoName} aria-label={undoName}>
+          <span className="bar-glyph" aria-hidden>↩</span><span className="bar-word">Undo{undoLabel && count.past > 0 ? `: ${undoLabel}` : ''}</span>
         </button>
-        <button className="btn sm" disabled={count.future === 0} onClick={onRedo}>↪ Redo</button>
+        <button className="btn sm" disabled={count.future === 0} onClick={onRedo} title="Redo" aria-label="Redo">
+          <span className="bar-glyph" aria-hidden>↪</span><span className="bar-word">Redo</span>
+        </button>
         <button
           className="btn sm map-tools-toggle"
           aria-expanded={mapToolsOpen}
@@ -115,9 +130,30 @@ export function EditorTopBar({
               }}
             />
           </label>
+          {onControls && (
+            <button className="btn sm phone-only" onClick={onControls} title="What a drag, a pinch and the keys do in the view that is open">⌨ Controls</button>
+          )}
         </div>
-        <button className="btn sm" onClick={onTour} title="Step-by-step tour of the editor"><Icon name="grad" size={13} /> Tutorial</button>
-        <button className="btn sm" onClick={onGlossary} title="What every label means"><Icon name="book" size={13} /> Glossary</button>
+        {/* a phone's bar breaks here: a desk's goes on */}
+        <span className="bar-break" aria-hidden />
+        {view && (
+          <div className="bar-view" role="group" aria-label="View">
+            <button className={!view.is3d ? 'active' : ''} aria-pressed={!view.is3d} onClick={() => view.onSwitch(false)} title="2D editor">
+              2D
+            </button>
+            <button
+              className={view.is3d ? 'active' : ''}
+              aria-pressed={view.is3d}
+              disabled={view.failed}
+              onClick={() => view.onSwitch(true)}
+              title={view.failed ? "3D editor — this device can't draw it" : '3D editor — tap to select, drag to move'}
+            >
+              3D
+            </button>
+          </div>
+        )}
+        <button className="btn sm" onClick={onTour} title="Step-by-step tour of the editor" aria-label="Tutorial"><Icon name="grad" size={13} /> <span className="bar-word">Tutorial</span></button>
+        <button className="btn sm" onClick={onGlossary} title="What every label means" aria-label="Glossary"><Icon name="book" size={13} /> <span className="bar-word">Glossary</span></button>
         {tryMode ? (
           <span className="muted" style={{ fontSize: 12, alignSelf: 'center' }}>sandbox</span>
         ) : (

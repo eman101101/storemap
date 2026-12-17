@@ -40,19 +40,13 @@ describe('auth routes (Worker)', () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as { providers: Record<string, any>; user: unknown };
     expect(Object.keys(body.providers).sort()).toEqual(['hanko', 'hankoApiUrl', 'membership']);
-    // where nothing is for sale there are no limits: every account has everything
-    expect(body.providers.membership).toEqual({
-      available: false, trialDays: 30, gb: 10, prices: { year: { priceCents: 2000 }, month: { priceCents: null } },
-      free: { stores: 1, products: 500, limited: false },
-    });
+    // where nothing is for sale every account has everything
+    expect(body.providers.membership).toEqual({ available: false, trialDays: 30, gb: 10, priceCents: 2000 });
     expect(body.user).toBeNull();
 
-    // the membership is for sale once the key is set — the free plan's limits
-    // with it — and both intervals with it: the Prices to sell by are the
-    // app's to make in Stripe, or the operator's where they name them
+    // the membership is for sale once the key is set, at its one price: the
+    // Price to sell by is the app's to make in Stripe, or the operator's where they name it
     const keyed = await request(authApp({ STRIPE_SECRET_KEY: 'sk_test_x' }), '/api/auth/me');
-    expect(((await keyed.json()) as any).providers.membership).toMatchObject({
-      available: true, prices: { year: { priceCents: 2000 }, month: { priceCents: 200 } }, free: { limited: true },
-    });
+    expect(((await keyed.json()) as any).providers.membership).toEqual({ available: true, trialDays: 30, gb: 10, priceCents: 2000 });
   });
 });

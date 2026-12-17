@@ -4,7 +4,7 @@
  * once a shelf is being dragged, the shelves it lines up with.
  */
 import { elementContains, type ShelfAnchor, type WorldPt } from './geometry';
-import { elementLocked, isShelfRect, locationFlags, metaNumber, metaOf, type MapElement, type MapPin } from '../types';
+import { elementLocked, isShelfRect, isTextLabel, labelScaleOf, locationFlags, metaNumber, metaOf, type MapElement, type MapPin } from '../types';
 
 /** Can the pointer grab this pin? Only pins that actually RENDER: planogram-
  *  only facings (groupOnly) never act as pins, so clicks pass through them to
@@ -60,6 +60,22 @@ export function nearestPin(
   return best;
 }
 
+/** How tall a text label's letters are on screen (px), before the panel's S / M / L. */
+export const TEXT_LABEL_PX = 15;
+
+/** B13: the ground a text label's writing covers, as the 2D map draws it: a line
+ *  of its letters centred on its point, each 0.56 of the letter height wide
+ *  (the estimate the map's other titles are laid out by). Null for a label
+ *  with nothing written yet — its point alone is its place. */
+export function textLabelBox(el: MapElement, scale: number): { x0: number; x1: number; y0: number; y1: number } | null {
+  const text = el.label.trim();
+  if (!text || el.shape !== 'point') return null;
+  const size = (TEXT_LABEL_PX * labelScaleOf(el)) / scale;
+  const g = el.geom;
+  const half = (text.length * size * 0.56) / 2;
+  return { x0: g.x - half, x1: g.x + half, y0: g.y - size * 0.75, y1: g.y + size * 0.75 };
+}
+
 /** The fixture a point of the floor is on: the one drawn topmost — a point
  *  (an entrance, a POI) before any area drawn above it. */
 export function hitElement(elements: MapElement[], w: WorldPt, scale: number): MapElement | null {
@@ -69,7 +85,13 @@ export function hitElement(elements: MapElement[], w: WorldPt, scale: number): M
   for (let i = elements.length - 1; i >= 0; i--) {
     const el = elements[i];
     if (elementLocked(el) || el.shape !== 'point') continue;
-    if (elementContains(el, w, tol * 2)) return el;
+    // B13: a label is taken hold of by its letters, wherever they reach
+    const written = isTextLabel(el) ? textLabelBox(el, scale) : null;
+    if (written
+      ? w.x >= written.x0 - tol && w.x <= written.x1 + tol && w.y >= written.y0 - tol && w.y <= written.y1 + tol
+      : elementContains(el, w, tol * 2)) {
+      return el;
+    }
   }
   for (let i = elements.length - 1; i >= 0; i--) {
     if (elementLocked(elements[i])) continue; // B4: locked fixtures aren't selectable on the map

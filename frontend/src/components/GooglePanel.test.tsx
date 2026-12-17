@@ -1,8 +1,7 @@
-/** The store's Google panel: off, on with its two addresses, what is not ready, the free plan's gate, a new address, off again. */
+/** The store's Google panel: off, on with its two addresses, what is not ready, a new address, off again. */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import { GooglePanel, missingLines } from './GooglePanel';
-import { PlanModalContext } from '../contexts';
 import { api, ApiError } from '../api';
 import type { GoogleFeedsSettings, GoogleFeedsStatus } from '../types';
 
@@ -28,10 +27,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function renderPanel(openPlan = vi.fn()) {
-  render(<PlanModalContext.Provider value={{ openPlan }}><GooglePanel storeId="s1" /></PlanModalContext.Provider>);
-  return { openPlan };
-}
+const renderPanel = () => render(<GooglePanel storeId="s1" />);
 
 const note = () => document.querySelector('.ok-note, .error-note') as HTMLElement | null;
 
@@ -109,17 +105,16 @@ describe('GooglePanel', () => {
     expect(screen.getByLabelText('Ready to pick up')).toBeInTheDocument();
   });
 
-  it('on the free plan: saving is refused, and the note says why and offers the plans', async () => {
+  it('a save the server refused says why in the note — and the feeds stay off', async () => {
     status.mockResolvedValue(OFF);
-    const { openPlan } = renderPanel();
+    renderPanel();
     await screen.findByRole('button', { name: 'Turn on Google feeds' });
-    const why = "Google's product feeds are part of the membership. Join to set one up.";
-    save.mockRejectedValue(new ApiError(402, why));
+    const why = 'Choose how soon an order is ready to be picked up';
+    save.mockRejectedValue(new ApiError(400, why));
     fireEvent.click(screen.getByRole('button', { name: 'Turn on Google feeds' }));
     fireEvent.click(screen.getByRole('button', { name: 'Turn on' }));
     expect(await screen.findByText(why)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'See plans' }));
-    expect(openPlan).toHaveBeenCalledWith(why);
+    expect(note()).toHaveClass('error-note');
     // still off
     expect(screen.queryByLabelText('Items feed address')).toBeNull();
   });

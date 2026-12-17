@@ -13,8 +13,8 @@ export type ExampleLoad = { status: 'loading' } | { status: 'ready'; data: Publi
 export const RETRY_AFTER_MS = [1500, 4000, 10_000];
 
 /**
- * The example maps — a blank slide rotating through the hero is worse than a
- * late one, so a failed one is tried again before it is given up on.
+ * The example maps — a blank hero and an empty planogram band are worse than
+ * late ones, so a failed one is tried again before it is given up on.
  * `retry` starts the failed ones over (the hero's "Try again"); ready ones
  * are kept.
  */

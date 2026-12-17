@@ -22,6 +22,8 @@ export const TOOL_DEF: Record<Exclude<EditorTool, 'select' | 'product'>, { type:
   aisle: { type: 'aisle', shape: 'rect' }, // placed as a reshaping labelled zone
   entrance: { type: 'entrance', shape: 'point' },
   poi: { type: 'poi', shape: 'point' },
+  // B13: a label is a point of interest that is its name alone (types.ts, isTextLabel)
+  label: { type: 'poi', shape: 'point' },
 };
 
 /** Everything the gestures read and report to, as it stands in the render a
@@ -124,7 +126,7 @@ export function useMapGestures(input: GestureInput) {
       geom: { x: w.x, y: w.y },
       label: def.type === 'poi' ? '' : 'Entrance',
       color: '',
-      meta: '{}',
+      meta: tool === 'label' ? JSON.stringify({ textOnly: true }) : '{}',
       z_index: maxZ + 1,
     });
   };

@@ -9,7 +9,6 @@ import {
 } from '../members';
 import { recordAudit, listAudit } from '../audit';
 import { touchStore } from '../ownership';
-import { memberOnly } from '../membership';
 
 /** The member routes are about one store — `/stores/:id/members…` — with the caller's own role on it. */
 type MemberEnv = AuthedEnv & { Variables: { member: MemberContext } };
@@ -39,10 +38,6 @@ app.get('/stores/:id/members', requireAuth, memberOf('viewer'), async (c) => {
 app.post('/stores/:id/members/invite', requireAuth, memberOf('manager'), async (c) => {
   const env = c.env;
   const m = c.get('member');
-  // inviting is the owner's plan to allow, whoever sends the invitation
-  const owner = await first(env, 'SELECT owner_id FROM stores WHERE id = ?', m.store.id);
-  const limit = await memberOnly(c, env, c.get('config'), String(owner?.owner_id ?? ''), 'team');
-  if (limit) return limit;
   const body = await c.req.json().catch(() => ({}));
   const email = String(body?.email || '').trim().toLowerCase().slice(0, 200);
   const role = String(body?.role || '');

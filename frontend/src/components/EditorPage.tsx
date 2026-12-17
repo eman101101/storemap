@@ -10,14 +10,14 @@ import ShelfItemPicker from './ShelfItemPicker';
 import GroupCreatorModal from './GroupCreatorModal';
 import type { Category, Floor, MapElement, Product, ProductLocation, PublicStorePayload, Store, MemberRole } from '../types';
 import { canEditMap, canEditCatalog, canManageSettings, makeElement, withGeom } from '../types';
-import { elementToRow, groupDisplayName, locationFlags, metaOf, parseElement } from '../types';
+import { elementToRow, groupDisplayName, isTextLabel, locationFlags, metaOf, parseElement } from '../types';
 import { bboxOf, elementPoints, oneTurn, translateElement, type Viewport } from '../lib/geometry';
 import { fitCamera, cameraStep, MODERN_THEME, DARK_THEME, type Camera3D } from '../lib/render3d';
 import { useTheme } from '../theme';
 import { CameraPad, CameraToggle, ZoomPad } from './ui';
 import { EditorTour, GlossaryModal } from './EditorHelp';
 import { computeShelfLayout, shelfLocalToWorld, worldToShelfLocal } from '../lib/shelfLayout';
-import { EditorApiContext, TOOL_HINTS } from './editor/shared';
+import { EditorApiContext, TOOL_HINTS, type EditMode } from './editor/shared';
 import { ElementPanel, shiftGeom } from './editor/ElementPanel';
 import { FloorPanel } from './editor/FloorPanel';
 import { HistoryPanel, SandboxHistory } from './editor/HistoryPanel';
@@ -27,6 +27,7 @@ import { ElementOutline } from './editor/ElementOutline';
 import { ProductModal, ProductsPanel } from './editor/ProductsPanel';
 import { StorePanel } from './editor/StorePanel';
 import { useAutosave } from './editor/useAutosave';
+import { useMediaQuery } from './useMediaQuery';
 import { useEditHistory } from './editor/useEditHistory';
 import { useElementEdits } from './editor/useElementEdits';
 import { usePinStore } from './editor/usePinStore';
@@ -68,6 +69,10 @@ export function blankShelfTemplate(floorId: string, W: number, H: number, zBase:
   }
   return els;
 }
+
+/** B16: how a phone fits the floor: a little air, and the strips the rail
+ *  (left) and the panel's handle (right) take. */
+const PHONE_FIT = { pad: 4, insets: { left: 58, right: 34, top: 8, bottom: 8 } };
 
 export default function EditorPage({
   tryMode = false, session, askForPhoto = false,
@@ -136,7 +141,6 @@ export default function EditorPage({
   const [showControls, setShowControls] = useState(false);
   // the 3D camera pad starts hidden behind the struck-through camera toggle
   const [camPadOpen, setCamPadOpen] = useState(false);
-  const [hideLabels, setHideLabels] = useState(false);
   // lock toggle: items unselectable/unmovable so the map can be panned freely
   const [locked, setLocked] = useState(false);
   // map right-click menu
@@ -175,6 +179,11 @@ export default function EditorPage({
   };
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bgOpacity, setBgOpacity] = useState(0.95);
+  // B16: a phone lays the editor out its own way (the bar, the rail — see the
+  // stylesheet): its fitted floor sits between the tool rail and the panel's
+  // handle, not under them
+  const phone = useMediaQuery('(max-width: 760px)');
+  const mapFit = useMemo(() => (phone ? PHONE_FIT : undefined), [phone]);
   // a photo of the floor plan being put under the floor (B11): the tracing
   // dialog is open, or it is not
   const [planPhotoOpen, setPlanPhotoOpen] = useState(askForPhoto);
@@ -361,8 +370,17 @@ export default function EditorPage({
   const addElement = useCallback(
     (el: MapElement) => {
       changeElements([...floorElements, el], 'push');
+      // B13: a label says nothing until it is named: it lands selected, with
+      // the panel open on its name — on a phone too, where a drawer covers the
+      // map but there is nothing else to do with a label until it is typed
+      if (isTextLabel(el)) {
+        setSelectedId(el.id);
+        setSelectedPinProductId(null);
+        setSideTab('map');
+        switchSide(true);
+      }
     },
-    [changeElements, floorElements]
+    [changeElements, floorElements, setSideTab, switchSide]
   );
 
   /** Going back also drops the selection: what was selected may be gone with the change. */
@@ -374,7 +392,14 @@ export default function EditorPage({
   // Ctrl/Cmd+Z undo, Ctrl/Cmd+Shift+Z redo, Escape cancels product placement.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target instanceof HTMLInputElement) || (e.target instanceof HTMLTextAreaElement) || (e.target instanceof HTMLSelectElement)) return;
+      // B14: a field being typed in keeps its keys to itself. A slider is not one:
+      // it holds the focus after its drag, and has no text of its own to undo —
+      // the shortcut there is the editor's, and takes the drag back
+      const field = e.target;
+      const typing =
+        field instanceof HTMLTextAreaElement || field instanceof HTMLSelectElement ||
+        (field instanceof HTMLInputElement && !['range', 'checkbox', 'radio', 'button', 'file'].includes(field.type));
+      if (typing) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         if (e.shiftKey) redoStep();
@@ -525,6 +550,10 @@ export default function EditorPage({
   const selectedPinShelf = selectedPin && ownerOf(selectedPin)
     ? floorElements.find((e) => e.id === ownerOf(selectedPin)) ?? null
     : null;
+  // B15: the selected item group's shelf keeps the outline a hover gives it: under
+  // a finger there is no hover, and a press on the map puts one away — the
+  // selection is what says which shelf the group is on
+  const selectedGroupShelf = selectedPinShelf ? new Set([selectedPinShelf.id]) : undefined;
   // the selected pin's group: everything pinned to the same shelf, deduped
   // per product (copies collapse into one chip with a ×count)
   const selectedPinGroupAll = selectedPin && selectedPinShelf && floor
@@ -557,23 +586,25 @@ export default function EditorPage({
     changeElements(floorElements.filter((e) => e.id !== selected.id), 'push');
     setSelectedId(null);
   };
-  /** Turn the selected fixture to `rot` degrees. */
-  const rotateSelected = (rot: number) => {
+  /** Turn the selected fixture to `rot` degrees. The transform card's slider
+   *  files a drag as a gesture (begin, live… push at release); a quarter-turn
+   *  button, as one change. */
+  const rotateSelected = (rot: number, mode: EditMode = 'push') => {
     if (!selectedRect) return;
     const g = selectedRect.geom;
     changeElements(
       floorElements.map((e) => (e.id === selectedRect.id ? withGeom(e, { ...g, rot: oneTurn(rot) }) : e)),
-      'push',
+      mode,
       'rotate'
     );
   };
-  /** Give the selected fixture a footprint of `w` × `d` metres, about its centre. */
-  const resizeSelected = (w: number, d: number) => {
+  /** Give the selected fixture a footprint of `w` × `d` metres, about its centre — filed as the turn is. */
+  const resizeSelected = (w: number, d: number, mode: EditMode = 'push') => {
     if (!selectedRect) return;
     const g = selectedRect.geom;
     changeElements(
       floorElements.map((e) => (e.id === selectedRect.id ? withGeom(e, { x: g.x - (w - g.w) / 2, y: g.y - (d - g.h) / 2, w, h: d, rot: g.rot }) : e)),
-      'push',
+      mode,
       'resize'
     );
   };
@@ -632,6 +663,8 @@ export default function EditorPage({
         onGlossary={() => setGlossaryOpen(true)}
         saveState={saveState}
         onRetrySave={markDirty}
+        view={{ is3d: view3d, failed: glFailed, onSwitch: switchView3d }}
+        onControls={() => setShowControls(true)}
       />
 
       {ctxMenu && (
@@ -686,6 +719,7 @@ export default function EditorPage({
                 setGlFailed(true);
               }}
               selectedId={selectedId}
+              highlightId={selectedPinShelf?.id ?? null}
               onSelectElement={(id) => {
                 setSelectedId(id);
                 if (id) autoShowPanel();
@@ -709,9 +743,8 @@ export default function EditorPage({
               floor={floor}
               elements={floorElements}
               pins={visibleFloorPins}
-              showLabels={!hideLabels}
               showItems={false}
-              showDepartments={!hideLabels}
+              showDepartments
               locked={locked}
               edit
               grid={0.25}
@@ -720,6 +753,7 @@ export default function EditorPage({
               viewport={viewport}
               onViewport={setViewport}
               selectedId={selectedId}
+              highlightElementIds={selectedGroupShelf}
               onSelect={(id) => {
                 setSelectedId(id);
                 if (id) { setSelectedPinProductId(null); autoShowPanel(); }
@@ -749,6 +783,7 @@ export default function EditorPage({
               }}
               fitSignal={fitSignal}
               zoomCommand={zoomCmd}
+              fit={mapFit}
             />
           )}
           {/* editing tools as a left icon rail: add-tools, delete, pick filter.
@@ -762,8 +797,6 @@ export default function EditorPage({
             hasSelection={!!selected}
             transform3d={transform3d}
             onTransform3d={() => setTransform3d((v) => !v)}
-            hideLabels={hideLabels}
-            onHideLabels={() => setHideLabels((v) => !v)}
             locked={locked}
             onLocked={() => setLocked((v) => !v)}
             pickFilter={pickFilter}
@@ -810,6 +843,7 @@ export default function EditorPage({
             <CameraToggle onOpen={() => setCamPadOpen(true)} />
           ))}
           <ZoomPad onZoom={(dir) => setZoomCmd((z) => ({ k: dir > 0 ? 1.3 : 0.77, seq: z.seq + 1 }))} />
+          {/* the controls card's own button — a desk's: over the map, beside the view switch */}
           <button
             className="btn controls-btn"
             onClick={() => setShowControls((v) => !v)}
@@ -818,7 +852,7 @@ export default function EditorPage({
             ⌨ Controls
           </button>
           {showControls && <EditorControlsCard view3d={view3d} onClose={() => setShowControls(false)} />}
-          <div className="view-toggle" style={{ position: 'absolute', top: 10, left: 12, zIndex: 5, boxShadow: 'var(--shadow)' }}>
+          <div className="view-toggle map-view">
             <button className={!view3d ? 'active' : ''} aria-pressed={!view3d} onClick={() => switchView3d(false)} title="2D editor">
               2D
             </button>
@@ -839,7 +873,7 @@ export default function EditorPage({
           )}
           {/* Add-item-group tool: group-fill vs single-item toggle */}
           {tool === 'product' && !placing && !view3d && (
-            <div className="view-toggle" style={{ position: 'absolute', top: 10, left: 180, zIndex: 5, boxShadow: 'var(--shadow)' }} role="group" aria-label="Add item mode">
+            <div className="view-toggle mode-toggle" role="group" aria-label="Add item mode">
               <button
                 className={addMode === 'group' ? 'active' : ''}
                 aria-pressed={addMode === 'group'}
@@ -864,8 +898,10 @@ export default function EditorPage({
             </div>
           )}
           {view3d && (
-            <div className="map-hint" style={{ left: '50%', transform: 'translateX(-50%)' }}>
-              Click to select · drag a fixture to move · drag empty space to orbit · middle-drag pans · R rotates · Del deletes
+            <div className="map-hint map-hint-center">
+              {/* what the pointer in hand can do: a mouse and keys, or a finger (the stylesheet picks one) */}
+              <span className="hint-fine">Click to select · drag a fixture to move · drag empty space to orbit · middle-drag pans · R rotates · Del deletes</span>
+              <span className="hint-coarse">Tap to select · drag to move · drag empty space to orbit · pinch to zoom</span>
             </div>
           )}
           {/* 3D transform card: rotate & resize the selected fixture (the
@@ -1097,7 +1133,7 @@ export default function EditorPage({
                           .filter(Boolean as unknown as (p: Product | undefined) => p is Product)
                       : undefined
                   }
-                  onChange={(next) => changeElements(next, 'push')}
+                  onChange={(next, mode) => changeElements(next, mode ?? 'push')}
                   onDelete={deleteSelected}
                   onDuplicate={duplicateSelected}
                 />

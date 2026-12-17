@@ -1,8 +1,8 @@
 /**
  * PlanBanner — one line at the top of the owner's pages. It says how the free
- * trial is going, how full the free plan is, or that a card payment is owed,
- * and is the way to the plans. A member whose payments are in order sees
- * nothing here: there is nothing to decide.
+ * trial is going, how much free photo storage is left, or that a card payment
+ * is owed, and is the way to the plans. A member whose payments are in order
+ * sees nothing here: there is nothing to decide.
  */
 import { useAuth, usePlanModal } from '../contexts';
 import { photoSize, daysUntil } from './PricingModal';
@@ -43,17 +43,13 @@ export default function PlanBanner() {
     );
   }
 
-  // a member — or an instance where nothing is limited — has nothing to decide
+  // a member — or an instance where nothing is withheld — has nothing to decide
   if (plan.active || !plan.limited) return null;
-  const count = ({ used, max }: { used: number; max: number | null }, one: string, many: string) =>
-    max === null ? `${used} ${used === 1 ? one : many}` : `${used} of ${max} ${max === 1 ? one : many}`;
+  const photosLeft = Math.max(0, (user?.photo_bytes_quota ?? 0) - (user?.photo_bytes_used ?? 0));
   return (
     <div className="plan-banner" role="status">
       <b>Free plan</b>
-      <span className="muted">
-        {count(plan.stores, 'store', 'stores')} · {count(plan.products, 'product', 'products')} ·{' '}
-        {photoSize(Math.max(0, (user?.photo_bytes_quota ?? 0) - (user?.photo_bytes_used ?? 0)))} of photos left
-      </span>
+      <span className="muted">{photoSize(photosLeft)} of photos left</span>
       <button type="button" className="btn sm primary" onClick={() => openPlan()}>
         Join{plan.trial_used ? '' : ' — 30 days free'}
       </button>

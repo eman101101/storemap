@@ -68,9 +68,14 @@ beforeEach(() => {
   // …and no canvas to draw on: the map is given no context, quietly
   HTMLCanvasElement.prototype.getContext = vi.fn(() => null) as unknown as HTMLCanvasElement['getContext'];
 });
+/** The side panel asks the window whether this is a phone (a drawer there) — jsdom has no matchMedia. */
+function aDesktop() {
+  vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: false, media: query, onchange: null })));
+}
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('the editor page', () => {
@@ -137,12 +142,124 @@ describe('the editor page', () => {
     expect(session.log.map((entry) => entry.label)).toEqual(['duplicate', 'edit']);
   });
 
-  it('the controls card opens over the map and closes', async () => {
+  it('a drag of the planogram’s Length slider is one step in the history: one entry to Undo, and Undo takes the whole drag back', async () => {
+    const { session } = await open();
+    // Milk is on Dairy: its pin's panel, in the Map tab, opens Dairy's planogram
+    fireEvent.click(screen.getByRole('button', { name: 'Items' }));
+    fireEvent.click(within(screen.getByRole('complementary')).getByTitle('Select — shows the group this item is in'));
+    fireEvent.click(screen.getByRole('button', { name: 'Map' }));
+    fireEvent.click(screen.getByRole('button', { name: '▦ Edit planogram' }));
+    const slider = screen.getByRole('dialog', { name: 'Dairy — planogram' }).querySelector('input[type="range"][min="0.5"]') as HTMLInputElement;
+    const before = slider.value;
+    fireEvent.change(slider, { target: { value: '5.0' } });
+    fireEvent.change(slider, { target: { value: '6.0' } });
+    fireEvent.change(slider, { target: { value: '7.0' } });
+    fireEvent.pointerUp(window);
+    expect(slider.value).toBe('7');
+    expect(undoButton()).toHaveTextContent('Undo: set planogram length');
+    // filed once for the whole drag — not once a tick
+    expect(session.log.filter((entry) => entry.label === 'set planogram length')).toHaveLength(1);
+    fireEvent.click(undoButton());
+    expect(slider.value).toBe(before);
+    expect(redoButton()).toBeEnabled();
+    fireEvent.click(redoButton());
+    expect(slider.value).toBe('7');
+  });
+
+  it('the shelf of a selected item group keeps the outline a hover gives it, until the group is no longer selected', async () => {
+    const { container } = await open();
+    /** the floor's fixtures drawn with the hover outline */
+    const outlined = () => [...container.querySelectorAll('.map-wrap svg g > rect')].filter((r) => r.getAttribute('stroke') === '#e4572e').length;
+    expect(outlined()).toBe(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Items' }));
+    fireEvent.click(within(screen.getByRole('complementary')).getByTitle('Select — shows the group this item is in'));
+    fireEvent.click(screen.getByRole('button', { name: 'Map' }));
+    expect(screen.getByRole('button', { name: 'Close pin panel' })).toBeInTheDocument();
+    expect(outlined()).toBe(1); // Dairy — the shelf Milk's group is on
+    fireEvent.click(screen.getByRole('button', { name: 'Close pin panel' }));
+    expect(outlined()).toBe(0);
+  });
+
+  it('Add label puts words on the map: the label lands selected, its text field ready for them, and it is listed under Labels', async () => {
+    aDesktop();
+    const { session, container } = await open();
+    fireEvent.click(screen.getByRole('button', { name: 'Add label' }));
+    // a press on the floor at (5, 5) — where the editor's own fit puts it on the canvas
+    const { scale, tx, ty } = fitViewport(20, 10, 800, 600);
+    const svg = container.querySelector('.map-wrap > svg')!;
+    const press = (x: number, y: number) => {
+      fireEvent.pointerDown(svg, { clientX: tx + x * scale, clientY: ty + y * scale, pointerId: 1, button: 0 });
+      fireEvent.pointerUp(svg, { clientX: tx + x * scale, clientY: ty + y * scale, pointerId: 1, button: 0 });
+    };
+    press(5, 5);
+    const field = screen.getByLabelText('Text') as HTMLInputElement;
+    // nothing to do with a label until it is named: its field takes the keyboard.
+    // The press that placed it has a default of its own that a browser runs
+    // after this (the focus goes to the map), so the field waits a frame
+    await waitFor(() => expect(field).toHaveFocus());
+    // a finger's tap goes on after its pointer is up: the mouse-down of the
+    // click it makes takes the focus — the field takes it back once it has
+    field.blur();
+    fireEvent.click(window);
+    await waitFor(() => expect(field).toHaveFocus());
+    expect(screen.getByRole('heading', { name: 'Selected Label' })).toBeInTheDocument();
+    expect(svg.textContent).toContain('Label'); // its placeholder, where it stands
+    expect(screen.queryByRole('heading', { name: /^Outline ·/ })).toBeNull(); // the panel shows the label, not the outline
+    fireEvent.change(field, { target: { value: 'Cafe seating' } });
+    expect(svg.textContent).toContain('Cafe seating');
+    // the tool stays in hand: a second label can go straight down
+    expect(screen.getByRole('button', { name: 'Add label' })).toHaveClass('active');
+    // back in Select, a click on empty floor puts the selection down: the outline lists it with the labels
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+    press(16, 8);
+    expect(outlineCount()).toBe('Outline · 3 elements');
+    expect(outlineItem('Cafe seating label')).toBeNull(); // the group is shut until asked for
+    fireEvent.click(screen.getByRole('button', { name: /Labels/ }));
+    expect(outlineItem('Cafe seating label')).toBeInTheDocument();
+    expect(session.log.map((entry) => entry.label)).toEqual(['edit', 'edit']);
+  });
+
+  it('Ctrl+Z while the planogram’s Length slider still holds the focus is the editor’s undo: the drag goes back at once', async () => {
     await open();
-    fireEvent.click(screen.getByRole('button', { name: '⌨ Controls' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Items' }));
+    fireEvent.click(within(screen.getByRole('complementary')).getByTitle('Select — shows the group this item is in'));
+    fireEvent.click(screen.getByRole('button', { name: 'Map' }));
+    fireEvent.click(screen.getByRole('button', { name: '▦ Edit planogram' }));
+    const slider = screen.getByRole('dialog', { name: 'Dairy — planogram' }).querySelector('input[type="range"][min="0.5"]') as HTMLInputElement;
+    const before = slider.value;
+    fireEvent.change(slider, { target: { value: '9.5' } });
+    fireEvent.pointerUp(window);
+    expect(slider.value).toBe('9.5');
+    // a slider has no text of its own to undo: the key is not kept from the editor
+    fireEvent.keyDown(slider, { key: 'z', ctrlKey: true });
+    expect(slider.value).toBe(before);
+    // …and so is the way on again
+    fireEvent.keyDown(slider, { key: 'Z', ctrlKey: true, shiftKey: true });
+    expect(slider.value).toBe('9.5');
+    // a field being typed in keeps its keys: nothing of the editor's goes back from one
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Dairy — planogram' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Close pin panel' }));
+    const find = screen.getByPlaceholderText('Find elements…');
+    fireEvent.change(find, { target: { value: 'Dai' } });
+    fireEvent.keyDown(find, { key: 'z', ctrlKey: true });
+    expect(find).toHaveValue('Dai');
+    expect(undoButton()).toHaveTextContent('Undo: set planogram length');
+  });
+
+  it('the controls card opens over the map and closes — from the button beside the view switch, or from the map tools menu, where a phone has it', async () => {
+    await open();
+    // the map's own button, and the tools menu's for a phone: the stylesheet shows one of them
+    const [inMenu, overMap] = screen.getAllByRole('button', { name: '⌨ Controls' }) as [HTMLElement, HTMLElement];
+    expect(inMenu.closest('.map-tools')).not.toBeNull();
+    expect(overMap.closest('.map-tools')).toBeNull();
+    fireEvent.click(overMap);
     expect(screen.getByRole('dialog', { name: 'Editor controls' })).toHaveTextContent('2D controls');
     fireEvent.click(screen.getByRole('button', { name: 'Close controls' }));
     expect(screen.queryByRole('dialog', { name: 'Editor controls' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show map tools' }));
+    fireEvent.click(inMenu);
+    expect(screen.getByRole('dialog', { name: 'Editor controls' })).toHaveTextContent('2D controls');
   });
 
   it("the tour offers itself on a device's first visit, and not again once skipped", async () => {

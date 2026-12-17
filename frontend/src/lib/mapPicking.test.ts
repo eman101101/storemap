@@ -1,7 +1,7 @@
 /** What a point on the 2D map takes hold of: the pin it grabs, the fixture it
  *  hits, and the shelves a dragged shelf lines up with. */
 import { describe, it, expect } from 'vitest';
-import { hitElement, isPickablePin, nearestPin, pinHitDistance, snapToShelves } from './mapPicking';
+import { hitElement, isPickablePin, nearestPin, pinHitDistance, snapToShelves, textLabelBox } from './mapPicking';
 import { parseElement } from '../types';
 import type { MapElement, MapPin, Product } from '../types';
 import type { ShelfAnchor } from './geometry';
@@ -218,5 +218,42 @@ describe('snapToShelves — a dragged shelf lines up with its neighbours', () =>
     // …nor a zone or a wall laid out exactly like a shelf
     offset(snap(2.8, 0, [rect('n', 'zone', { x: 5, y: 4, w: 2, h: 1 })]), 2.8, 0);
     offset(snap(2.8, 0, [rect('n', 'wall', { x: 5, y: 4, w: 2, h: 1 })]), 2.8, 0);
+  });
+});
+
+/** A text label (the editor's Add label tool): a point of interest that is its name alone. */
+const textLabel = (id: string, x: number, y: number, label: string, meta: Record<string, unknown> = {}): MapElement =>
+  parseElement({ id, floor_id: 'f1', type: 'poi', shape: 'point', geometry: JSON.stringify({ x, y }), label, color: '', meta: JSON.stringify({ textOnly: true, ...meta }), z_index: 1 });
+
+describe('hitElement — a text label is taken hold of by its letters', () => {
+  const zone = rect('z', 'zone', { x: 0, y: 0, w: 20, h: 14 });
+  // "Cafe seating": twelve characters, 15 px each 0.56 wide — 100.8 px across, centred on (5, 5)
+  const seated = textLabel('l', 5, 5, 'Cafe seating');
+
+  it('a press anywhere on the writing takes the label, over the zone it stands on; past the writing, the zone', () => {
+    expect(hitElement([zone, seated], at(5, 5), 20)?.id).toBe('l');
+    expect(hitElement([zone, seated], at(5 + 2.4, 5), 20)?.id).toBe('l'); // near the far end of the "g"
+    expect(hitElement([zone, seated], at(5 + 3.2, 5), 20)?.id).toBe('z');
+    // above and below the line: a letter's height, and no further
+    expect(hitElement([zone, seated], at(5, 5 + 0.8), 20)?.id).toBe('l');
+    expect(hitElement([zone, seated], at(5, 5 + 1.2), 20)?.id).toBe('z');
+  });
+
+  it('the ground it covers is so many pixels, not metres: zoomed out it is narrower on the floor, and the panel\u2019s sizes scale it', () => {
+    const across = (scale: number, el: MapElement = seated) => {
+      const box = textLabelBox(el, scale)!;
+      return box.x1 - box.x0;
+    };
+    expect(across(20)).toBeCloseTo(100.8 / 20, 9);
+    expect(across(40)).toBeCloseTo(across(20) / 2, 9);
+    expect(across(20, textLabel('b', 5, 5, 'Cafe seating', { labelScale: 1.9 }))).toBeCloseTo(across(20) * 1.9, 9);
+    expect(textLabelBox(seated, 20)).toEqual({ x0: expect.closeTo(2.48, 9), x1: expect.closeTo(7.52, 9), y0: 5 - 0.5625, y1: 5 + 0.5625 });
+  });
+
+  it('a label with nothing written yet is its point alone', () => {
+    const fresh = textLabel('f', 5, 5, '');
+    expect(textLabelBox(fresh, 20)).toBeNull();
+    expect(hitElement([zone, fresh], at(5.4, 5), 20)?.id).toBe('f');
+    expect(hitElement([zone, fresh], at(6.5, 5), 20)?.id).toBe('z');
   });
 });

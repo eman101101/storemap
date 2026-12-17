@@ -36,9 +36,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (!res.ok) {
     const message = (body as ErrorBody | null)?.error || `Request failed (${res.status})`;
-    // D1: a limit of the free plan, met anywhere in the app, is answered with 402
-    // and `upgrade`: the plans dialog is the one answer to all of them, so it is
-    // opened from here — whichever page made the call (App.tsx listens)
+    // D1: what is the membership's — the analytics insights, or room for a photo
+    // that does not fit — is answered with 402 and `upgrade`: the plans dialog
+    // is the one answer, so it is opened from here — whichever page made the
+    // call (App.tsx listens)
     if (res.status === 402 && (body as { upgrade?: boolean } | null)?.upgrade) {
       window.dispatchEvent(new CustomEvent<string>(PLAN_LIMIT_MET, { detail: message }));
     }
@@ -47,7 +48,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
-/** Fired on the window when a call met a limit of the free plan. */
+/** Fired on the window when a call met what is the membership's. */
 export const PLAN_LIMIT_MET = 'storemap:plan-limit';
 
 const json = (body: unknown) => JSON.stringify(body);
@@ -77,15 +78,15 @@ export const api = {
   me: () => request<AuthInfo>('/api/auth/me'),
   /** Join: a subscription, sold through Stripe Checkout as a Managed Payments
    *  sale — Stripe is the merchant of record, and works out the tax. An
-   *  account's first checkout is its free trial (no card) unless `skipTrial`
-   *  is set; `interval` is how it will pay afterwards — a year, or a month.
-   *  `returnPath` is where Stripe sends the browser back to. `requestKey`
-   *  names this one attempt: asked for again under the same name — its
-   *  answer lost on the way — it is answered with the checkout already made. */
-  planCheckout: ({ interval = 'year', skipTrial = false, returnPath, requestKey }: { interval?: 'year' | 'month'; skipTrial?: boolean; returnPath?: string; requestKey?: string } = {}) =>
+   *  account's first checkout is its free trial (no card); every one after
+   *  it takes payment. `returnPath` is where Stripe sends the browser back
+   *  to. `requestKey` names this one attempt: asked for again under the same
+   *  name — its answer lost on the way — it is answered with the checkout
+   *  already made. */
+  planCheckout: ({ returnPath, requestKey }: { returnPath?: string; requestKey?: string } = {}) =>
     request<{ id: string; url: string }>('/api/auth/plan/checkout', {
       method: 'POST',
-      body: json({ interval, skipTrial, returnPath, requestKey }),
+      body: json({ returnPath, requestKey }),
     }),
   /** Confirm the Checkout Session Stripe sent the browser back with. */
   planConfirm: (sessionId: string) =>

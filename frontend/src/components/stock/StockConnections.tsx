@@ -5,29 +5,22 @@
  * Shopify has its own panel on the store tab; the API keys are on the Stock tab. (D5)
  */
 import { useCallback, useEffect, useState } from 'react';
-import { api, ApiError } from '../../api';
+import { api } from '../../api';
 import { Modal, copyToClipboard } from '../ui';
-import { usePlanModal } from '../../contexts';
 import type { StockSourceStatus, StockWebhookStatus } from '../../types';
 
-type Note = { kind: 'ok' | 'error'; text: string; needPlan?: boolean } | null;
-const failed = (err: unknown, fallback: string): Note => ({ kind: 'error', text: err instanceof Error ? err.message : fallback, needPlan: err instanceof ApiError && err.status === 402 });
+type Note = { kind: 'ok' | 'error'; text: string } | null;
+const failed = (err: unknown, fallback: string): Note => ({ kind: 'error', text: err instanceof Error ? err.message : fallback });
 
 const when = (sql: string | null | undefined) => (sql ? new Date(sql.replace(' ', 'T') + 'Z').toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '');
 
-/** A note from the server, with the plans offered where the membership's gate was met. */
-function Notice({ note, onPlans }: { note: Exclude<Note, null>; onPlans: (why: string) => void }) {
-  return (
-    <div className={note.kind === 'error' ? 'error-note' : 'ok-note'} role="status" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-      <span style={{ flex: 1, minWidth: 180 }}>{note.text}</span>
-      {note.needPlan && <button type="button" className="btn sm" onClick={() => onPlans(note.text)}>See plans</button>}
-    </div>
-  );
+/** A note from the server. */
+function Notice({ note }: { note: Exclude<Note, null> }) {
+  return <div className={note.kind === 'error' ? 'error-note' : 'ok-note'} role="status">{note.text}</div>;
 }
 
 /** The file another system keeps: its counts become the shop's. */
 function StockSource({ storeId }: { storeId: string }) {
-  const { openPlan } = usePlanModal();
   const [status, setStatus] = useState<StockSourceStatus | null>(null);
   const [editing, setEditing] = useState(false);
   const [url, setUrl] = useState('');
@@ -93,7 +86,7 @@ function StockSource({ storeId }: { storeId: string }) {
         The CSV, tab-separated or JSON file another system keeps up to date — the till&rsquo;s export, a published sheet, an inventory
         app&rsquo;s feed — read every hour. Each row&rsquo;s count (by SKU or barcode) becomes the item&rsquo;s. A file never makes an item.
       </p>
-      {note && <Notice note={note} onPlans={openPlan} />}
+      {note && <Notice note={note} />}
       {status === null && !note && <p className="muted">Loading…</p>}
       {editing && (
         <form onSubmit={connect} className="stack">
@@ -130,7 +123,6 @@ function StockSource({ storeId }: { storeId: string }) {
 
 /** The address told of every change: signed with a secret both sides hold. */
 function StockWebhook({ storeId }: { storeId: string }) {
-  const { openPlan } = usePlanModal();
   const [status, setStatus] = useState<StockWebhookStatus | null>(null);
   const [editing, setEditing] = useState(false);
   const [url, setUrl] = useState('');
@@ -199,7 +191,7 @@ function StockWebhook({ storeId }: { storeId: string }) {
         When a count changes — a sale put in by hand, a delivery received, a count applied, a file read, Shopify — the other system is told
         at once. Each delivery is signed with a secret you give it, and tried again each hour until it is taken.
       </p>
-      {note && <Notice note={note} onPlans={openPlan} />}
+      {note && <Notice note={note} />}
       {status === null && !note && <p className="muted">Loading…</p>}
       {editing && (
         <form onSubmit={connect} className="stack">

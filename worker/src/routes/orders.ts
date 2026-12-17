@@ -1,8 +1,6 @@
 /**
  * Stock control's routes: the suppliers, the orders raised to them, and the
- * physical count (src/orders.ts). Suppliers and orders are the membership's;
- * a count is anyone's who may touch the stock — the book should be straight
- * whether or not anyone pays.
+ * physical count (src/orders.ts).
  *
  * Mounted at /api/stores, beside the stock routes.
  */
@@ -12,7 +10,6 @@ import { json, badRequest, jsonBody, notFound } from '../http';
 import { ownedStore, catalogCap } from '../ownership';
 import { requireAuth } from '../session';
 import { recordAudit } from '../audit';
-import { memberOnly } from '../membership';
 import * as orders from '../orders';
 import { announceStock } from '../connectors';
 
@@ -25,11 +22,6 @@ async function storeOf(c: Context<StoreEnv>, next: Next): Promise<void> {
   await next();
 }
 
-/** The membership's word on stock control — null where the owner is a member. */
-async function member(c: Context<StoreEnv>) {
-  return memberOnly(c, c.env, c.get('config'), String(c.get('store').owner_id), 'orders');
-}
-
 // ---- suppliers ----
 
 app.get('/:storeId/suppliers', storeOf, async (c) => {
@@ -37,8 +29,6 @@ app.get('/:storeId/suppliers', storeOf, async (c) => {
 });
 
 app.post('/:storeId/suppliers', storeOf, async (c) => {
-  const limit = await member(c);
-  if (limit) return limit;
   const read = orders.readSupplier((await jsonBody(c)) ?? {});
   if ('problem' in read) return badRequest(c, read.problem);
   const supplier = await orders.saveSupplier(c.env, String(c.get('store').id), read.supplier);
@@ -47,8 +37,6 @@ app.post('/:storeId/suppliers', storeOf, async (c) => {
 
 app.patch('/:storeId/suppliers/:supplierId', storeOf, async (c) => {
   const supplierId = String(c.req.param('supplierId'));
-  const limit = await member(c);
-  if (limit) return limit;
   const had = (await orders.suppliersFor(c.env, String(c.get('store').id))).find((s) => s.id === supplierId);
   if (!had) return notFound(c, 'Supplier not found');
   const read = orders.readSupplier((await jsonBody(c)) ?? {}, had);
@@ -59,8 +47,6 @@ app.patch('/:storeId/suppliers/:supplierId', storeOf, async (c) => {
 
 app.delete('/:storeId/suppliers/:supplierId', storeOf, async (c) => {
   const supplierId = String(c.req.param('supplierId'));
-  const limit = await member(c);
-  if (limit) return limit;
   const gone = await orders.deleteSupplier(c.env, String(c.get('store').id), supplierId);
   return gone ? json(c, 200, { ok: true }) : notFound(c, 'Supplier not found');
 });
@@ -81,8 +67,6 @@ app.get('/:storeId/orders/:orderId', storeOf, async (c) => {
 app.post('/:storeId/orders', storeOf, async (c) => {
   const env = c.env;
   const store = c.get('store');
-  const limit = await member(c);
-  if (limit) return limit;
   const body = ((await jsonBody(c)) ?? {}) as Record<string, unknown>;
   const read = orders.readOrderLines({ lines: body.lines });
   if ('problem' in read) return badRequest(c, read.problem);
@@ -101,8 +85,6 @@ app.post('/:storeId/orders/:orderId/order', storeOf, async (c) => {
   const orderId = String(c.req.param('orderId'));
   const env = c.env;
   const store = c.get('store');
-  const limit = await member(c);
-  if (limit) return limit;
   const had = await orders.orderById(env, String(store.id), orderId);
   if (!had) return notFound(c, 'Order not found');
   // sent already: answered as it stands — asking twice is not a mistake
@@ -119,8 +101,6 @@ app.post('/:storeId/orders/:orderId/receive', storeOf, async (c) => {
   const orderId = String(c.req.param('orderId'));
   const env = c.env;
   const store = c.get('store');
-  const limit = await member(c);
-  if (limit) return limit;
   const had = await orders.orderById(env, String(store.id), orderId);
   if (!had) return notFound(c, 'Order not found');
   if (had.status !== 'ordered') return badRequest(c, 'Nothing is awaited from this order: receive is for an order that has been sent');
@@ -140,8 +120,6 @@ app.post('/:storeId/orders/:orderId/cancel', storeOf, async (c) => {
   const orderId = String(c.req.param('orderId'));
   const env = c.env;
   const store = c.get('store');
-  const limit = await member(c);
-  if (limit) return limit;
   const had = await orders.orderById(env, String(store.id), orderId);
   if (!had) return notFound(c, 'Order not found');
   if (!['draft', 'ordered'].includes(had.status)) return badRequest(c, 'This order is closed');

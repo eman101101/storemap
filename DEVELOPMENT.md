@@ -44,16 +44,16 @@ Open http://localhost:8787. The first request migrates the local database.
 A new local database is empty, and nothing seeds it:
 
 - `/api/public/stores` answers `{"stores":[]}`, and the homepage's example
-  carousel says "This example didn't load." The three example stores, their
+  map says "This example didn't load." The three example stores, their
   photos and the loader that once wrote them are not in the repository
   (*The example stores and their photos* in `worker/README.md`).
 - Sign-in is off. The Account menu's sign-in dialog says "Sign-in isn't
   configured on this instance yet. The site operator needs to connect a Hanko
   project." — so `/dashboard` and the account-backed editor are out of reach
   until a Hanko tenant is connected (see *Settings*).
-- Nothing is for sale and nothing is limited: without Stripe's key,
-  `providers.membership.available` is false, every account is a member, and
-  the free plan's limits are not in force.
+- Nothing is for sale and nothing is withheld: without Stripe's key,
+  `providers.membership.available` is false and every account is a member —
+  the analytics insights are everyone's.
 
 What works from the start:
 
@@ -106,6 +106,7 @@ computed and `G` a screen-reader announcement.
 | A8 | The viewer's keys, when not typing: `/` focuses the search, `2` and `3` choose the map, `Esc` clears the route or the trip. | `components/ViewerPage.tsx` |
 | A9 | **Scan** by the search: the phone's camera reads the barcode on the pack, and the map goes to the item as if it had been searched for. The digits can be typed where there is no camera; an item the store does not carry is said so under the search, and nothing else moves. | `components/BarcodeScanner.tsx`, `components/ViewerPage.tsx`, `components/SearchBox.tsx` |
 | A10 | `/s/:slug?q=<words>` opens the map with a search waiting in the box and its answers under it — what a printed category label leaves there. | `components/ViewerPage.tsx`, `lib/prints.ts` |
+| A11 | **Place markers**: the way in, the way out, the service desk, the tills, the lift… are drawn icons in a circle, one size on screen at every zoom. A place named for a department keeps the aisle's emoji; anything else gets the star, with its name beside it. | `lib/markerIcons.ts`, `lib/placeSymbols.ts`, `components/MapCanvas.tsx`, `lib/overlay.ts` |
 | B1 | The element outline in the editor's Map tab. | `components/editor/ElementOutline.tsx` |
 | B2 | Shift-click adds an element to the multi-selection, or takes it off. | `components/MapCanvas.tsx`, `components/useMapGestures.ts` |
 | B3 | Align and distribute the multi-selection, as one undo step. | `components/EditorPage.tsx` |
@@ -116,7 +117,11 @@ computed and `G` a screen-reader announcement.
 | B10 | What restoring a snapshot would change, shown before it is confirmed. | `components/editor/HistoryPanel.tsx` |
 | B11 | A floor plan as a photo: straightened to the plan's four corners, put under the map to draw over — and an empty floor takes the plan's shape. | `lib/planPhoto.ts`, `components/editor/PlanPhotoModal.tsx`, `PlanTraceBar.tsx`, `EmptyFloorCard.tsx`, `components/EditorPage.tsx`, `components/TryEditor.tsx` |
 | B12 | **Auto arrange**: a shelf's facings put in order (by E4), written to the pins with the queue the drags use; adding a whole category to a shelf arranges it as it goes, and the shelf's rows grow where the arrangement needs more. | `components/editor/usePlanogramEditor.ts`, `components/ShelfDetail.tsx`, `components/ShelfItemPicker.tsx`, `components/EditorPage.tsx` |
-| D1 | The plans and the free plan's limits: a limit met anywhere is answered with 402, and the plans dialog opens with the reason. The trial's days, a card payment Stripe is still retrying, and the free plan's fullness are a banner on the owner's pages and a line in the Account menu; the dialog says that tax is worked out at checkout, and why a payment that did not complete did not. | `api.ts`, `App.tsx`, `components/PricingModal.tsx`, `components/PlanBanner.tsx`, `components/AccountMenu.tsx` |
+| B13 | **Labels**: the Add label tool places a point of interest that is its name alone (`meta.textOnly` — no table change made it one). It lands selected with its text field ready, is taken hold of by its letters along with the structures, is listed apart in the outline, and may be turned back into a marker — or a point of interest into one. | `types.ts`, `components/useMapGestures.ts`, `MapCanvas.tsx`, `lib/mapPicking.ts`, `lib/overlay.ts`, `lib/pickFixture.ts`, `components/editor/ElementPanel.tsx`, `ElementOutline.tsx`, `components/EditorPage.tsx` |
+| B14 | **One gesture, one undo step**: a slider's drag, a number typed into a field and a held nudge arrow are each filed once, when they end (`useFieldEdit`) — each used to leave an entry a tick, and a few drags filled the history. ⌘/Ctrl+Z is the editor's own while a slider still holds the focus. | `components/editor/useFieldEdit.ts`, `usePlanogramEditor.ts`, `components/ShelfDetail.tsx`, `components/editor/Transform3DCard.tsx`, `ElementPanel.tsx`, `components/EditorPage.tsx` |
+| B15 | The shelf of the selected item group keeps the outline a hover gives it, in 2D and in 3D — under a finger there is no hover, and a press puts one away. | `components/EditorPage.tsx`, `Map3D.tsx`, `MapCanvas.tsx` |
+| B16 | **The editor on a phone**: the bar in two rows, carrying the 2D / 3D switch out of the map; the controls card in the map tools menu; the fitted floor between the tool rail and the panel's handle; and, under a finger, larger handles with invisible targets that never reach one another, so the middle of a shelf still moves it. | `components/editor/EditorTopBar.tsx`, `components/EditorPage.tsx`, `components/MapCanvas.tsx`, `lib/mapGestures.ts`, `styles.css` |
+| D1 | The plans: the free plan for good, and the membership — 10 GB of photos and the analytics insights. The insights asked for by an account that is not a member are answered with 402, and the plans dialog opens with the reason. The trial's days, a card payment Stripe is still retrying, and how much free photo storage is left are a banner on the owner's pages and a line in the Account menu; the dialog says that tax is worked out at checkout, and why a payment that did not complete did not. | `api.ts`, `App.tsx`, `components/PricingModal.tsx`, `components/PlanBanner.tsx`, `components/AccountMenu.tsx` |
 | D2 | Low stock: a minimum per item, the list of what is at or under it — with what is on order said first — and the badge on the dashboard. | `components/StockPage.tsx`, `components/Dashboard.tsx` |
 | D3 | Count stock: what is typed is held against the book; only what differs is applied, as movements saying so. **Scan** takes the counter to an item's row. | `components/stock/StockCount.tsx` |
 | D4 | Orders: raised from what is low, to the pack; sent; received as the goods come in; printed as a sheet for the supplier. Suppliers kept beside them. | `components/stock/StockOrders.tsx` |
@@ -149,7 +154,7 @@ server is restarted.
 |---|---|
 | `HANKO_API_URL` | Turns sign-in on: `/api/auth/me` then reports `providers.hanko: true`, and the SPA loads Hanko's sign-in widget from this, the tenant's URL. |
 | `HANKO_APP_URL` | What the sign-in token has to be issued for. Defaults to `PUBLIC_BASE_URL`, else the origin of the request — locally `http://localhost:8787`; the token's `aud` may also be its bare host, `localhost`. |
-| `STRIPE_SECRET_KEY` | The membership is sold — and the free plan's limits come into force for every account — once it is set, as a Managed Payments checkout (Stripe is the merchant of record). The first checkout makes the membership's products in Stripe; `STRIPE_YEAR_PRICE_ID` and `STRIPE_MONTH_PRICE_ID` name Prices made by hand to sell by instead. `STRIPE_WEBHOOK_SECRET` is needed for Stripe's webhooks; `STRIPE_API_VERSION` is the version every call names (the one Managed Payments was released in, by default); `STRIPE_MANAGED_PAYMENTS=off` sells without Managed Payments; `STRIPE_API_BASE` points the Worker at a stand-in instead of Stripe, as the tests do. |
+| `STRIPE_SECRET_KEY` | The membership is sold — and the analytics insights become the member's for every account — once it is set, as a Managed Payments checkout (Stripe is the merchant of record). The first checkout makes the membership's product in Stripe; `STRIPE_YEAR_PRICE_ID` names a Price made by hand to sell by instead. `STRIPE_WEBHOOK_SECRET` is needed for Stripe's webhooks; `STRIPE_API_VERSION` is the version every call names (the one Managed Payments was released in, by default); `STRIPE_MANAGED_PAYMENTS=off` sells without Managed Payments; `STRIPE_API_BASE` points the Worker at a stand-in instead of Stripe, as the tests do. |
 | `SENTRY_DSN` | Error reports from the Worker. The SPA's twin, `VITE_SENTRY_DSN`, is a build variable, not a `.dev.vars` one. |
 | `MAX_UPLOAD_BYTES` | The upload cap; 10 MB by default. |
 | `CREDENTIALS_KEY` | Seals Shopify tokens; unset, one is generated and kept in the local database. |

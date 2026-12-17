@@ -12,7 +12,7 @@ import { run } from '../db';
 import * as shopify from '../shopify';
 import { requireAuth } from '../session';
 import { recordAudit } from '../audit';
-import { memberOnly } from '../membership';
+import { analyticsLocked } from '../membership';
 import { announceStock, deliverStockEvents, feedUrl, removeStockSource, removeWebhook, saveStockSource, saveWebhook, stockSourceStatus, syncStockSource, webhookStatus } from '../connectors';
 import { feedCounts, feedItems, feedUrls, googleIntegrationFor, newFeedToken, readGoogleSettings, removeGoogleIntegration, saveGoogleIntegration } from '../feeds';
 
@@ -37,7 +37,7 @@ async function featureStore<E extends StoreEnv>(c: Context<E>, next: Next): Prom
 
 // ---- search analytics ----
 features.get('/:storeId/analytics/search', featureStore, async (c) => {
-  const limit = await memberOnly(c, c.env, c.get('config'), String(c.get('store').owner_id), 'analytics');
+  const limit = await analyticsLocked(c, c.env, c.get('config'), String(c.get('store').owner_id));
   if (limit) return limit;
   const days = Math.min(365, Math.max(1, Number(c.req.query('days')) || 30));
   return json(c, 200, await searchAnalytics(c.env, String(c.get('store').id), days));
@@ -53,8 +53,6 @@ features.get('/:storeId/integrations/shopify', featureStore, async (c) => {
 
 features.post('/:storeId/integrations/shopify', featureStore, async (c) => {
   const store = c.get('store');
-  const limit = await memberOnly(c, c.env, c.get('config'), String(store.owner_id), 'shopify');
-  if (limit) return limit;
   const body = await c.req.json().catch(() => ({}));
   const shop = shopify.normalizeShop(body?.shop);
   const token = String(body?.token || '').trim();
@@ -137,11 +135,6 @@ features.get('/:storeId/integrations/google', featureStore, async (c) => {
 features.post('/:storeId/integrations/google', featureStore, async (c) => {
   const env = c.env;
   const store = c.get('store');
-  // the feeds are the membership's to turn on and to change — as Shopify is to connect. What is on already
-  // keeps answering and can be seen (GET below), and can always be turned off: the gate is never on what
-  // Google already holds, nor on leaving.
-  const limit = await memberOnly(c, env, c.get('config'), String(store.owner_id), 'feeds');
-  if (limit) return limit;
   const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
   const had = await googleIntegrationFor(env, String(store.id));
   const read = readGoogleSettings(body, had?.settings);
@@ -156,9 +149,6 @@ features.post('/:storeId/integrations/google', featureStore, async (c) => {
 features.post('/:storeId/integrations/google/rotate', featureStore, async (c) => {
   const env = c.env;
   const store = c.get('store');
-  // a new address is a change: the membership's, as setting one is
-  const limit = await memberOnly(c, env, c.get('config'), String(store.owner_id), 'feeds');
-  if (limit) return limit;
   const had = await googleIntegrationFor(env, String(store.id));
   if (!had) return badRequest(c, 'The Google feeds are not on');
   await saveGoogleIntegration(env, String(store.id), had.settings, newFeedToken());
@@ -184,9 +174,6 @@ features.get('/:storeId/integrations/stock-source', featureStore, async (c) => {
 features.post('/:storeId/integrations/stock-source', featureStore, async (c) => {
   const env = c.env;
   const store = c.get('store');
-  // a connector is the stock API's kin: the membership's to set up, as a key is. What is set keeps running
-  const limit = await memberOnly(c, env, c.get('config'), String(store.owner_id), 'api_keys');
-  if (limit) return limit;
   const body = ((await c.req.json().catch(() => ({}))) ?? {}) as { url?: unknown; token?: unknown };
   const url = feedUrl(body.url);
   if (!url) return badRequest(c, 'Enter the address of the stock file, as https://…');
@@ -222,8 +209,6 @@ features.get('/:storeId/integrations/webhook', featureStore, async (c) => {
 features.post('/:storeId/integrations/webhook', featureStore, async (c) => {
   const env = c.env;
   const store = c.get('store');
-  const limit = await memberOnly(c, env, c.get('config'), String(store.owner_id), 'api_keys');
-  if (limit) return limit;
   const body = ((await c.req.json().catch(() => ({}))) ?? {}) as { url?: unknown };
   const url = feedUrl(body.url);
   if (!url) return badRequest(c, 'Enter the address to tell, as https://…');

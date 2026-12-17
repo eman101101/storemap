@@ -10,21 +10,18 @@ import type { AuthInfo, Membership, User } from '../types';
 const MB = 1048576;
 const ON_SALE: AuthInfo['providers'] = {
   hanko: false,
-  membership: {
-    available: true, trialDays: 30, gb: 10, prices: { year: { priceCents: 2000 }, month: { priceCents: 200 } },
-    free: { stores: 1, products: 500, limited: true },
-  },
+  membership: { available: true, trialDays: 30, gb: 10, priceCents: 2000 },
 };
 const USER: User = {
   id: 'u1', email: 'owner@example.com', name: 'Owner', avatar_url: '', provider: 'dev',
   photo_bytes_used: 2 * MB, photo_bytes_quota: FREE_PHOTO_BYTES,
 };
 const FREE: Membership = {
-  state: 'free', active: false, trial_ends_at: '', renews_at: '', cancel_at: '', interval: '', price_cents: 2000, gb: 10,
-  trial_used: false, gifted_until: '', status: '', limited: true, stores: { used: 1, max: 1 }, products: { used: 412, max: 500 },
+  state: 'free', active: false, trial_ends_at: '', renews_at: '', cancel_at: '', price_cents: 2000, gb: 10,
+  trial_used: false, gifted_until: '', status: '', limited: true,
 };
-const TRIAL: Membership = { ...FREE, state: 'trial', active: true, interval: 'year', trial_ends_at: '2027-01-13T00:00:00.000Z', renews_at: '2027-01-13T00:00:00.000Z', trial_used: true, status: 'trialing' };
-const MEMBER: Membership = { ...FREE, state: 'member', active: true, interval: 'year', renews_at: '2027-12-14T00:00:00.000Z', trial_used: true, status: 'active', stores: { used: 3, max: null } };
+const TRIAL: Membership = { ...FREE, state: 'trial', active: true, trial_ends_at: '2027-01-13T00:00:00.000Z', renews_at: '2027-01-13T00:00:00.000Z', trial_used: true, status: 'trialing' };
+const MEMBER: Membership = { ...FREE, state: 'member', active: true, renews_at: '2027-12-14T00:00:00.000Z', trial_used: true, status: 'active' };
 const ENDING: Membership = { ...MEMBER, cancel_at: '2027-12-14T00:00:00.000Z' };
 const GIVEN: Membership = { ...MEMBER, renews_at: '', gifted_until: '2027-06-30' };
 
@@ -96,22 +93,19 @@ describe('daysUntil', () => {
 });
 
 describe('PricingModal — what is on offer', () => {
-  it('says what the free plan holds — for good — and what the membership costs, both ways', () => {
+  it('says what the free plan holds — for good — and the two things the membership adds, at its one price', () => {
     renderModal({ user: null });
     const free = screen.getByText('Free', { selector: 'h3' }).closest('.plan-card') as HTMLElement;
     expect(within(free).getByText('Yours for good')).toBeInTheDocument();
-    expect(within(free).getByText('1 store, up to 500 products')).toBeInTheDocument();
+    expect(within(free).getByText('Every store and every product you like')).toBeInTheDocument();
     expect(within(free).getByText(/Automatic planograms, low-stock alerts and QR printouts/)).toBeInTheDocument();
-    expect(memberCard().querySelector('.plan-price')!.textContent?.replace(/\s+/g, ' ').trim()).toBe('$20 a year · $2 a month');
-    expect(within(memberCard()).getByText('Everything in Free')).toBeInTheDocument();
-  });
-
-  it('shows how full the free plan is where its limits are in force', () => {
-    renderModal();
-    expect(screen.getByText('1 of 1 store · 412 of 500 products')).toBeInTheDocument();
-    cleanup();
-    renderModal({ membership: { ...FREE, limited: false } });
-    expect(screen.queryByText(/of 500 products/)).toBeNull();
+    const member = memberCard();
+    expect(member.querySelector('.plan-price')!.textContent?.replace(/\s+/g, ' ').trim()).toBe('$20 a year');
+    expect(within(member).getByText('Everything in Free')).toBeInTheDocument();
+    expect(within(member).getByText('10 GB of photos — about 50,000')).toBeInTheDocument();
+    expect(within(member).getByText(/Store analytics insights: what shoppers searched for/)).toBeInTheDocument();
+    // and nothing else is the membership's
+    expect(within(member).getAllByRole('listitem')).toHaveLength(3);
   });
 
   it('shows how much of the photo storage is used', () => {
@@ -138,10 +132,14 @@ describe('PricingModal — joining', () => {
     const assign = stubNavigation('/dashboard');
     const checkout = vi.spyOn(api, 'planCheckout').mockResolvedValue({ id: 'cs_test_12345678', url: 'https://checkout.stripe.com/c/pay/cs_test_12345678' });
     renderModal();
-    expect(screen.getByText(/If you do nothing when the trial ends, nothing is charged/)).toBeInTheDocument();
+    // the trial is the one way in: no price to pick, no paying past it, and nothing said of what comes after
+    expect(screen.getByRole('button', { name: 'Start 30 days free — no card' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Skip|Join/ })).toBeNull();
+    expect(screen.queryByRole('group')).toBeNull();
+    expect(screen.queryByText(/If you do nothing when the trial ends/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Start 30 days free — no card' }));
     await waitFor(() => expect(assign).toHaveBeenCalledWith('https://checkout.stripe.com/c/pay/cs_test_12345678'));
-    expect(checkout).toHaveBeenCalledWith({ interval: 'year', skipTrial: false, returnPath: '/dashboard', requestKey: expect.any(String) });
+    expect(checkout).toHaveBeenCalledWith({ returnPath: '/dashboard', requestKey: expect.any(String) });
   });
 
   it('a request that never got its answer is asked again under the same name — the same checkout, never a second one', async () => {
@@ -165,12 +163,6 @@ describe('PricingModal — joining', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start 30 days free — no card' }));
     await waitFor(() => expect(checkout).toHaveBeenCalledTimes(2));
     expect(checkout.mock.calls[1][0]!.requestKey).not.toBe(first);
-    // and choosing another plan is a new attempt too
-    fireEvent.click(screen.getByRole('button', { name: '$2 a month' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Start 30 days free — no card' }));
-    await waitFor(() => expect(checkout).toHaveBeenCalledTimes(3));
-    expect(checkout.mock.calls[2][0]).toMatchObject({ interval: 'month' });
-    expect(new Set(checkout.mock.calls.map(([call]) => call!.requestKey)).size).toBe(3);
   });
 
   it('says that tax is worked out at checkout — Stripe is the merchant of record', () => {
@@ -178,27 +170,13 @@ describe('PricingModal — joining', () => {
     expect(screen.getByText('Tax, where it applies, is worked out by Stripe at checkout.')).toBeInTheDocument();
   });
 
-  it('can skip the trial and pay at once — by the year, or by the month', async () => {
-    stubNavigation('/dashboard');
+  it('an account that has had its trial joins on payment at once — at the one price', async () => {
+    const assign = stubNavigation('/dashboard');
     const checkout = vi.spyOn(api, 'planCheckout').mockResolvedValue({ id: 'cs_test_12345678', url: 'https://checkout.stripe.com/c/pay/cs_test_12345678' });
-    renderModal();
-    fireEvent.click(screen.getByRole('button', { name: '$2 a month' }));
-    expect(screen.getByRole('button', { name: 'Skip the trial and pay $2 a month now' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Skip the trial and pay $2 a month now' }));
-    await waitFor(() => expect(checkout).toHaveBeenCalledWith({ interval: 'month', skipTrial: true, returnPath: '/dashboard', requestKey: expect.any(String) }));
-  });
-
-  it('an account that has had its trial joins on payment at once', () => {
     renderModal({ membership: { ...FREE, trial_used: true } });
-    expect(screen.getByRole('button', { name: 'Join · $20 a year' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Start 30 days/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: /Skip the trial/ })).toBeNull();
-  });
-
-  it('the month is offered only where its Price is on sale', () => {
-    renderModal({ providers: { hanko: false, membership: { ...ON_SALE.membership!, prices: { year: { priceCents: 2000 }, month: { priceCents: null } } } } });
-    expect(screen.queryByRole('button', { name: '$2 a month' })).toBeNull();
-    expect(memberCard().querySelector('.plan-price')!.textContent?.replace(/\s+/g, ' ').trim()).toBe('$20 a year');
+    fireEvent.click(screen.getByRole('button', { name: 'Join · $20 a year' }));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('https://checkout.stripe.com/c/pay/cs_test_12345678'));
+    expect(checkout).toHaveBeenCalledWith({ returnPath: '/dashboard', requestKey: expect.any(String) });
   });
 
   it('a failed checkout shows why and lets the person try again', async () => {
@@ -308,7 +286,7 @@ describe('PricingModal — a member', () => {
     renderModal({ extra: { initialNotice: 'Your free trial has started.' } });
     expect(screen.getByText('Your free trial has started.')).toBeInTheDocument();
     cleanup();
-    renderModal({ extra: { initialError: 'The free plan holds 1 store. Join to add more.' } });
-    expect(screen.getByText('The free plan holds 1 store. Join to add more.')).toBeInTheDocument();
+    renderModal({ extra: { initialError: 'Store analytics insights are part of the membership. Join to see them.' } });
+    expect(screen.getByText('Store analytics insights are part of the membership. Join to see them.')).toBeInTheDocument();
   });
 });

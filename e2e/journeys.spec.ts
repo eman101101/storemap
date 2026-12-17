@@ -212,7 +212,7 @@ test.describe('the membership', () => {
   test.beforeAll(async () => {
     standIn = await stripeStandIn();
     stripe = standIn.stripe;
-    // no Prices named: the Worker makes the membership's products in Stripe itself
+    // no Price named: the Worker makes the membership's product in Stripe itself
     billing = await startServer({ STRIPE_SECRET_KEY: 'sk_test_e2e', STRIPE_API_BASE: `${standIn.origin}/v1` });
     triallist = await billing.signIn('trial@storemap.test', 'Triallist');
     payer = await billing.signIn('payer@storemap.test', 'Payer');
@@ -233,12 +233,19 @@ test.describe('the membership', () => {
     return { planItem, open: async () => { await planItem.click(); return page.getByRole('dialog', { name: 'Plans' }); } };
   }
 
-  test('the free plan is explained first — with how much of it is used — and a first checkout starts 30 free days, no card asked for', async ({ page }) => {
+  test('the plans are explained first — the free plan, and the two things the membership adds — and a first checkout starts 30 free days, no card asked for', async ({ page }) => {
     const { planItem, open } = await openPlans(page, triallist);
     await expect(planItem).toContainText('Plan · Free · ');
     const dialog = await open();
-    await expect(dialog.getByText('$20 a year · $2 a month')).toBeVisible();
-    await expect(dialog.getByText('0 of 1 store · 0 of 500 products')).toBeVisible(); // a new account, and what it may add
+    await expect(dialog.getByText('$20 a year', { exact: true })).toBeVisible();
+    // every store and every product are free; the membership is photos, and the analytics insights
+    await expect(dialog.getByText('Every store and every product you like')).toBeVisible();
+    await expect(dialog.getByText('10 GB of photos — about 50,000')).toBeVisible();
+    await expect(dialog.getByText(/Store analytics insights: what shoppers searched for/)).toBeVisible();
+    // the trial is the one way in: no price to pick, and no paying past it
+    await expect(dialog.getByRole('button', { name: 'Start 30 days free — no card' })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: /Join ·|Skip/ })).toHaveCount(0);
+    await expect(dialog.getByText(/Then \$20 a year/)).toHaveCount(0);
     await expect(dialog.getByText('Tax, where it applies, is worked out by Stripe at checkout.')).toBeVisible(); // Stripe is the merchant of record
     // off to "Stripe", which asks for nothing and sends the browser straight back to where it was
     await dialog.getByRole('button', { name: 'Start 30 days free — no card' }).click();
@@ -256,7 +263,7 @@ test.describe('the membership', () => {
     await expect(page.getByRole('dialog', { name: 'Plans' })).toContainText('No card is needed until then.');
     await expect(page).toHaveURL(/\/dashboard$/, { timeout: 10_000 });
     await page.getByRole('button', { name: 'Close', exact: true }).click();
-    // the menu counts the days, and the limits are lifted: no free-plan banner
+    // the menu counts the days, and nothing is withheld: no free-plan banner
     await page.getByRole('button', { name: 'Account' }).click();
     await expect(planItem).toContainText(/Plan · Free trial, (29|30) days left/); // 30 whole days, from now
     await planItem.click();
@@ -272,15 +279,19 @@ test.describe('the membership', () => {
     await expect(page.getByText(/^Free plan/)).toHaveCount(0);
   });
 
-  test('the trial can be skipped: pay at once — then cancel, and resume', async ({ page }) => {
+  test('an account that has had its trial pays at once — a year, the one price — then cancels, and resumes', async ({ page }) => {
+    // the mark a trial leaves on an account, for good: set here as the end of one would leave it
+    await billing.env.DB.prepare("UPDATE users SET membership_trial_used_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").bind(payer.user.id).run();
     const { open } = await openPlans(page, payer);
     const dialog = await open();
-    await dialog.getByRole('button', { name: '$2 a month' }).click();
-    await dialog.getByRole('button', { name: 'Skip the trial and pay $2 a month now' }).click();
+    await expect(dialog.getByRole('button', { name: 'Join · $20 a year' })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: /Start 30 days|Skip/ })).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Join · $20 a year' }).click();
     await expect(page).toHaveURL(/\/dashboard\?plan=success&session_id=cs_test_/, { timeout: 15_000 });
     const paid = lastSubscription();
     expect(paid.status).toBe('active');
-    expect(paid.items.data[0].price.recurring.interval).toBe('month');
+    expect(paid.items.data[0].price.recurring.interval).toBe('year');
+    expect(paid.items.data[0].price.unit_amount).toBe(2000);
     await expect(page.getByRole('dialog', { name: 'Plans' })).toContainText("You're a member —", { timeout: 10_000 });
     await expect(page).toHaveURL(/\/dashboard$/, { timeout: 10_000 });
     await expect(dialog.getByText('Active')).toBeVisible();
@@ -329,7 +340,7 @@ test.describe('the membership', () => {
     const dialog = page.getByRole('dialog', { name: 'Plans' });
     await expect(dialog.getByText('Yours for good')).toBeVisible();
     await expect(dialog.getByText(/aren't on sale on this instance/)).toBeVisible();
-    await expect(dialog.getByRole('button', { name: /Start 30 days|Join ·|Skip the trial/ })).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: /Start 30 days|Join ·/ })).toHaveCount(0);
   });
 
   test('“Why map a Store?” is a header link away: four short paragraphs, each with a picture, ending on the free plan', async ({ page }) => {

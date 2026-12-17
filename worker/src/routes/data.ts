@@ -10,8 +10,6 @@ import { sentText } from '../validate';
 import { rowsFromCsv, csvCell, csvRowProblem, MAX_CSV_ERRORS } from '../csv';
 import { upsertProduct, storeForApiKey, keyFromHeaders, adjustStock, setStock, setMinimum, importCsvRows } from '../stock';
 import { toB64Url, fromB64Url, utf8, fromUtf8 } from '../util';
-import { makeConfig } from '../config';
-import { isMember, limitMet, roomFor } from '../membership';
 import { announceStock } from '../connectors';
 
 /* ---------------- keyset paging ---------------- */
@@ -58,9 +56,6 @@ const nextPage = <T>(read: T[], limit: number, keyOf: (last: T) => [string, stri
 
 /* ---------------- CSV interchange (owner) ---------------- */
 
-/** What a row held back by the free plan's product limit is told. */
-const CAPPED_ROW = 'Not added: the free plan holds 500 products. Join to add the rest.';
-
 const csv = new Hono<AuthedEnv>();
 csv.use('*', requireAuth);
 
@@ -75,17 +70,7 @@ csv.post('/:storeId/integrations/csv', async (c) => {
     return badRequest(c, (err as Error).message); // e.g. the 5000-row import cap
   }
   if (!rows.length) return badRequest(c, 'No rows found in CSV (need a header row with name/sku columns)');
-  // an import is usually a store's whole list brought up to date: rows that
-  // update what the store has always go in, and only the rows that would make
-  // a NEW product are held back once the account's plan has no room for more
-  const capped: number[] = [];
-  const written = await importCsvRows(env, String(store.id), rows, {
-    source: 'sync:csv',
-    createCap: await roomFor(env, c.get('config'), String(store.owner_id), 'products'),
-    capped,
-    // who an item is bought from is stock control: the membership's
-    canSetSupplier: await isMember(env, c.get('config'), String(store.owner_id)),
-  });
+  const written = await importCsvRows(env, String(store.id), rows, { source: 'sync:csv' });
   // counts have changed: the shop's webhook is told now, behind the response
   announceStock(c, String(store.id));
 
@@ -96,7 +81,7 @@ csv.post('/:storeId/integrations/csv', async (c) => {
   const errors: { row: number; name: string; sku: string; error: string; imported: boolean }[] = [];
   let errorsMore = 0;
   rows.forEach((row, i) => {
-    const error = csvRowProblem(row, written[i], capped.includes(i) ? CAPPED_ROW : undefined);
+    const error = csvRowProblem(row, written[i]);
     if (!error) return;
     if (errors.length >= MAX_CSV_ERRORS) errorsMore += 1;
     else errors.push({ row: i + 2, name: String(row.name || ''), sku: String(row.sku || ''), error, imported: written[i] });
@@ -230,15 +215,11 @@ v1.get('/stock', async (c) => {
 v1.post('/products', async (c) => {
   const b: unknown = await c.req.json().catch(() => null);
   if (!b || typeof b !== 'object') return badRequest(c, 'JSON body required');
-  // the key names a store; the plan that limits it is its owner's
-  const room = await roomFor(c.env, makeConfig(c.env, ''), String(c.get('store').owner_id), 'products');
   try {
     const storeId = String(c.get('store').id);
-    const ownerId = String(c.get('store').owner_id);
-    const result = await upsertProduct(c.env, storeId, b as Record<string, unknown>, { source: 'api', canCreate: room !== 0, canSetSupplier: await isMember(c.env, makeConfig(c.env, ''), ownerId) });
+    const result = await upsertProduct(c.env, storeId, b as Record<string, unknown>, { source: 'api' });
     announceStock(c, storeId); // a row that set a count: the shop's webhook is told, behind the response
-    const keyed = (b as Record<string, unknown>).name || (b as Record<string, unknown>).sku || (b as Record<string, unknown>).barcode;
-    if (!result) return keyed && room === 0 ? limitMet(c, 'products') : badRequest(c, 'Provide at least one of name, sku or barcode');
+    if (!result) return badRequest(c, 'Provide at least one of name, sku or barcode');
     return json(c, result.created ? 201 : 200, result);
   } catch (err) {
     return badRequest(c, (err as Error).message);

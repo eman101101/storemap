@@ -5,9 +5,11 @@ import { useEffect, useRef } from 'react';
 import { TYPE_COLOR } from '../../lib/mapColors';
 import type { Floor, MapElement, PolyGeom, Product } from '../../types';
 import { placeGlyph, AISLE_ICON_CHOICES } from '../../lib/placeSymbols';
-import { asNumber, elementLocked, isShelfRect, labelHidden, labelScaleOf, metaOf, metaString, withGeom, type ElementBase } from '../../types';
+import { asNumber, elementLocked, isShelfRect, isTextLabel, labelHidden, labelScaleOf, metaOf, metaString, withGeom, type ElementBase } from '../../types';
 import { bboxOf, elementPoints, oneTurn, translateElement } from '../../lib/geometry';
 import { Field } from '../ui';
+import type { EditMode } from './shared';
+import { useFieldEdit } from './useFieldEdit';
 
 /** A number field's value from the meta: the number stored (a digit string
  *  read as one), else empty. */
@@ -44,16 +46,46 @@ export function ElementPanel({
   el: MapElement;
   floor: Floor;
   elements: MapElement[];
-  onChange: (els: MapElement[]) => void;
+  /** the floor's elements with this one changed. A held nudge arrow and a
+   *  number typed in arrive as a gesture ('begin', 'live'… 'push' at its end —
+   *  one step in the history); everything else as one change */
+  onChange: (els: MapElement[], mode?: EditMode) => void;
   onDelete: () => void;
   onDuplicate: () => void;
   /** Items the user pinned to this shelf (owned association, not geometry). */
   items?: Product[];
 }) {
-  const patch = (fields: Partial<ElementBase>) =>
-    onChange(elements.map((e) => (e.id === el.id ? { ...e, ...fields } : e)));
+  const patch = (fields: Partial<ElementBase>) => {
+    // B13: a label turned into a marker (a point of interest, a door) is no longer a label
+    const unlabelled = fields.type && textLabel ? { meta: JSON.stringify({ ...metaOf(el), textOnly: undefined }) } : {};
+    onChange(elements.map((e) => (e.id === el.id ? { ...e, ...fields, ...unlabelled } : e)));
+  };
+  /** B13: a text label — the Add label tool's point of interest that is its name alone */
+  const textLabel = isTextLabel(el);
+  // a label just placed is waiting for its name: its field takes the keyboard.
+  // Not at once — the press that placed the label has a default of its own
+  // (a mouse-down moves the focus to what it landed on, here the map) which
+  // runs after this mounts. The frame after is past a mouse's; a finger's tap
+  // is not over then: it makes a mouse-down, and a click, a moment later, so
+  // the field takes the focus back once that click has been
+  const nameField = useRef<HTMLInputElement>(null);
+  const naming = textLabel && !el.label;
+  useEffect(() => {
+    if (!naming) return;
+    const take = () => nameField.current?.focus();
+    const frame = requestAnimationFrame(take);
+    const until = performance.now() + 700;
+    const clicked = () => {
+      if (performance.now() < until) requestAnimationFrame(take);
+    };
+    window.addEventListener('click', clicked, true);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('click', clicked, true);
+    };
+  }, [naming]);
   /** the element replaced wholesale — a moved or turned one keeps its kind */
-  const replace = (next: MapElement) => onChange(elements.map((e) => (e.id === el.id ? next : e)));
+  const replace = (next: MapElement, mode?: EditMode) => onChange(elements.map((e) => (e.id === el.id ? next : e)), mode);
   const effColor = el.color || TYPE_COLOR[el.type];
   // the element's anchor for position display: rect/point use their own x/y,
   // polylines/polygons use their bounding-box corner
@@ -71,24 +103,46 @@ export function ElementPanel({
   })();
   const shelfItems = el.type === 'shelf' && items ? items : null;
   const shelfMeta = isShelfRect(el) ? metaOf(el) : null;
-  // nudge arrows: press-and-hold keeps stepping until release
+  // B14: nudge arrows — press-and-hold keeps stepping until release — and
+  // the hold is one change in the history, from the element as it stood when
+  // the press began
   const holdTimer = useRef<number | null>(null);
-  const holdAcc = useRef({ x: 0, y: 0 });
+  const hold = useRef<{ el: MapElement; dx: number; dy: number; x: number; y: number; began: boolean } | null>(null);
   useEffect(() => () => { if (holdTimer.current) window.clearInterval(holdTimer.current); }, []);
-  const startNudge = (dx: number, dy: number) => {
-    holdAcc.current = { x: 0, y: 0 };
-    const step = () => {
-      holdAcc.current.x += dx;
-      holdAcc.current.y += dy;
-      replace(translateElement(el, holdAcc.current.x, holdAcc.current.y));
-    };
-    step();
-    if (holdTimer.current) window.clearInterval(holdTimer.current);
-    holdTimer.current = window.setInterval(step, 130);
+  /** file the hold's latest place with `mode` */
+  const nudge = (mode: EditMode) => {
+    const h = hold.current;
+    if (h) replace(translateElement(h.el, h.x, h.y), mode);
   };
   const stopNudge = () => {
     if (holdTimer.current) { window.clearInterval(holdTimer.current); holdTimer.current = null; }
+    // the press is over: what it moved is filed once
+    if (hold.current) {
+      nudge('push');
+      hold.current = null;
+    }
   };
+  const startNudge = (dx: number, dy: number) => {
+    stopNudge();
+    hold.current = { el, dx, dy, x: 0, y: 0, began: false };
+    const step = () => {
+      const h = hold.current!;
+      h.x += h.dx;
+      h.y += h.dy;
+      nudge(h.began ? 'live' : 'begin');
+      h.began = true;
+    };
+    step();
+    holdTimer.current = window.setInterval(step, 130);
+  };
+  // a position or a turn typed in is one change for the whole visit to its field
+  const setXBy = useFieldEdit((v: number, mode: EditMode) => replace(translateElement(el, v - pos.x, 0), mode), 'blur');
+  const setYBy = useFieldEdit((v: number, mode: EditMode) => replace(translateElement(el, 0, v - pos.y), mode), 'blur');
+  // a turn is typed for a rect alone, but a hook is taken on every render
+  const setRotBy = useFieldEdit((v: number, mode: EditMode) => {
+    if (el.shape !== 'rect') return;
+    replace(withGeom(el, { ...el.geom, rot: oneTurn(v) }), mode);
+  }, 'blur');
   const patchMeta = (fields: Record<string, unknown>) => {
     if (!shelfMeta) return;
     patch({ meta: JSON.stringify({ ...shelfMeta, ...fields }) });
@@ -110,7 +164,7 @@ export function ElementPanel({
   return (
     <div>
       <div className="panel-section">
-        <h4>Selected Structure</h4>
+        <h4>{textLabel ? 'Selected Label' : 'Selected Structure'}</h4>
         {labelMeta && (
           <div style={{ marginBottom: 12 }}>
             <span style={{ display: 'block', fontSize: 13, fontWeight: 600, color: 'var(--ink-soft)', marginBottom: 5 }}>Label size</span>
@@ -130,15 +184,18 @@ export function ElementPanel({
                   </button>
                 ))}
               </div>
-              <button
-                type="button"
-                className={`btn sm ${hidden ? 'active' : ''}`}
-                aria-pressed={hidden}
-                title="Hide this element's own label on the map (2D and 3D) — a group pin's name label has its own toggle in the pin panel"
-                onClick={() => patch({ meta: JSON.stringify({ ...metaOf(el), labelHidden: hidden ? undefined : true }) })}
-              >
-                Hide label
-              </button>
+              {/* a label is its name — there is nothing else of it to hide */}
+              {!textLabel && (
+                <button
+                  type="button"
+                  className={`btn sm ${hidden ? 'active' : ''}`}
+                  aria-pressed={hidden}
+                  title="Hide this element's own label on the map (2D and 3D) — a group pin's name label has its own toggle in the pin panel"
+                  onClick={() => patch({ meta: JSON.stringify({ ...metaOf(el), labelHidden: hidden ? undefined : true }) })}
+                >
+                  Hide label
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -194,9 +251,26 @@ export function ElementPanel({
             ))}
           </select>
         </Field>
-        <Field label="Label">
-          <input className="input" value={el.label} maxLength={80} onChange={(e) => patch({ label: e.target.value })} placeholder={el.type === 'shelf' ? 'Aisle 4 · Dairy' : ''} />
+        <Field label={textLabel ? 'Text' : 'Label'}>
+          <input
+            ref={nameField}
+            className="input" value={el.label} maxLength={80}
+            onChange={(e) => patch({ label: e.target.value })}
+            placeholder={textLabel ? 'Type what it says' : el.type === 'shelf' ? 'Aisle 4 · Dairy' : ''}
+          />
         </Field>
+        {el.type === 'poi' && !textLabel && (
+          <p style={{ margin: '0 0 10px' }}>
+            <button
+              type="button"
+              className="btn sm"
+              title="Draw this place's name alone, with no marker — what the Add label tool places"
+              onClick={() => patch({ meta: JSON.stringify({ ...metaOf(el), textOnly: true }) })}
+            >
+              T Make it a label
+            </button>
+          </p>
+        )}
         <Field label="Colour">
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <input type="color" value={effColor} onChange={(e) => patch({ color: e.target.value })} style={{ width: 44, height: 32, border: '1px solid var(--line)', borderRadius: 8, background: '#fff' }} />
@@ -226,21 +300,21 @@ export function ElementPanel({
                 <input
                   className="input" type="number" step={0.25}
                   value={Math.round(pos.x * 100) / 100}
-                  onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) replace(translateElement(el, v - pos.x, 0)); }}
+                  onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) setXBy(v); }}
                 />
               </Field>
               <Field label="Y (m)">
                 <input
                   className="input" type="number" step={0.25}
                   value={Math.round(pos.y * 100) / 100}
-                  onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) replace(translateElement(el, 0, v - pos.y)); }}
+                  onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) setYBy(v); }}
                 />
               </Field>
             </div>
             {el.shape === 'rect' && (() => {
               const g = el.geom;
-              const setRot = (rot: number) =>
-                replace(withGeom(el, { ...g, rot: oneTurn(rot) }));
+              const setRot = (rot: number, mode?: EditMode) =>
+                replace(withGeom(el, { ...g, rot: oneTurn(rot) }), mode);
               return (
                 <div className="field-row" style={{ marginTop: 8 }}>
                   <Field label="Rotation (°)">
@@ -248,7 +322,7 @@ export function ElementPanel({
                       <input
                         className="input" type="number" step={5} min={-360} max={360}
                         value={oneTurn(g.rot)}
-                        onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) setRot(v); }}
+                        onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) setRotBy(v); }}
                       />
                       <button className="btn sm" title="Rotate 90° counter-clockwise" onClick={() => setRot(g.rot - 90)}>↺</button>
                       <button className="btn sm" title="Rotate 90° clockwise" onClick={() => setRot(g.rot + 90)}>↻</button>

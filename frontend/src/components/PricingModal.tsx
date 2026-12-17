@@ -1,14 +1,13 @@
 /**
- * PricingModal — the plans. Everyone has the free plan for good: one store,
- * up to 500 products, 200 MB of photo storage (about 1,000 photos), the owner
- * alone — and, on it, the tools a one-shop owner needs on a busy day: the
- * automatic planogram, low-stock alerts and QR printouts. The membership is
- * everything else — and starts with a free trial (30 days, no card), then
- * $20 a year or $2 a month, sold through Stripe as a Managed Payments sale:
- * Stripe is the merchant of record, and works out the tax. Opened from the
- * "Free plan" pill on the home
- * page, from "Plan" in the account menu, and wherever the server refused
- * something for lack of a plan (see usePlanModal in App.tsx).
+ * PricingModal — the plans. Everyone has the free plan for good: every
+ * store, every product, the whole team, the stock systems and the feeds, and
+ * 200 MB of photo storage (about 1,000 photos). The membership adds two
+ * things — 10 GB of photos, and the store's analytics insights — and starts
+ * with a free trial (30 days, no card), then $20 a year, sold through Stripe
+ * as a Managed Payments sale: Stripe is the merchant of record, and works
+ * out the tax. Opened from the "Free plan" pill on the home page, from
+ * "Plan" in the account menu, and wherever the server refused something for
+ * lack of a plan (see usePlanModal in App.tsx).
  */
 import { useRef, useState } from 'react';
 import { Modal } from './ui';
@@ -29,7 +28,7 @@ export function photoSize(bytes: number): string {
 
 const day = (iso: string) =>
   iso ? new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }) : '';
-/** "$20", "$2" — cents to dollars, without the cents when there are none. */
+/** "$20" — cents to dollars, without the cents when there are none. */
 const usd = (cents: number) => `$${Number((cents / 100).toFixed(2))}`;
 
 /** Days from today to a date, rounded up: 0 on the day itself, negative after it. */
@@ -52,26 +51,19 @@ export default function PricingModal({
   const [busy, setBusy] = useState<'' | 'join' | 'cancel' | 'resume' | 'manage'>('');
   const [notice, setNotice] = useState(initialNotice || '');
   const [error, setError] = useState(initialError || '');
-  const [interval, setInterval] = useState<'year' | 'month'>('year');
   // E6: each attempt to start a checkout is named, and the name goes with the
   // request: one that never got its answer is asked again under the same name,
   // and is answered with the checkout already made — never a second one
   const attempt = useRef(crypto.randomUUID());
-  const pickInterval = (which: 'year' | 'month') => {
-    setInterval(which);
-    attempt.current = crypto.randomUUID(); // another plan is another attempt
-  };
 
   const offered = providers.membership;
   const plan = user?.membership;
   // what the server says is on sale; an account already a member knows its own terms
   const forSale = Boolean(offered?.available);
   const gb = offered?.gb ?? plan?.gb ?? 10;
-  const yearCents = offered?.prices.year.priceCents ?? 2000;
-  const monthCents = offered?.prices.month.priceCents ?? 200;
-  const monthOnSale = forSale && offered?.prices.month.priceCents != null;
+  const yearCents = offered?.priceCents ?? plan?.price_cents ?? 2000;
   const trialDays = offered?.trialDays ?? 30;
-  const priceLine = interval === 'month' ? `${usd(monthCents)} a month` : `${usd(yearCents)} a year`;
+  const priceLine = `${usd(yearCents)} a year`;
 
   const member = Boolean(plan?.active);
   const onTrial = plan?.state === 'trial';
@@ -84,14 +76,14 @@ export default function PricingModal({
   // the trial is offered once an account, to an account that can take it here
   const canTrial = forSale && !member && !plan?.trial_used;
 
-  const join = async (skipTrial = false) => {
+  const join = async () => {
     setBusy('join');
     setError('');
     setNotice('');
     try {
       // Stripe sends the browser straight back to where it was; App.tsx
       // confirms the Checkout Session from the return URL
-      const ask = () => api.planCheckout({ interval, skipTrial, returnPath: window.location.pathname, requestKey: attempt.current });
+      const ask = () => api.planCheckout({ returnPath: window.location.pathname, requestKey: attempt.current });
       // a request that never got its answer may or may not have reached the server (the browser
       // says so with a TypeError): asked again under the same name, it is the same checkout
       const { url } = await ask().catch((e: unknown) => (e instanceof TypeError ? ask() : Promise.reject(e)));
@@ -155,8 +147,6 @@ export default function PricingModal({
   const used = user?.photo_bytes_used ?? 0;
   const quota = user?.photo_bytes_quota ?? (member ? gb * GB : FREE_PHOTO_BYTES);
   const pct = Math.min(100, Math.round((used / quota) * 100));
-  const free = offered?.free;
-
   return (
     <Modal title="Plans" onClose={onClose} wide>
       <div className="plan-cards">
@@ -167,18 +157,13 @@ export default function PricingModal({
           </div>
           <div className="plan-price">$0</div>
           <ul className="plan-list">
-            <li>{free ? `${free.stores} ${free.stores === 1 ? 'store' : 'stores'}` : 'One store'}, up to {free?.products ?? 500} products</li>
+            <li>Every store and every product you like</li>
             <li>{photoSize(FREE_PHOTO_BYTES)} of photos — about 1,000</li>
             <li>The map, the planograms, and tracing a floor plan photo</li>
             <li>Automatic planograms, low-stock alerts and QR printouts</li>
-            <li>CSV in and out, the history, and the export of it all</li>
+            <li>Your whole team, Shopify, the stock API and Google&rsquo;s product feeds</li>
+            <li>Purchase orders and suppliers; CSV in and out, the history, and the export of it all</li>
           </ul>
-          {user && plan?.limited && free && (
-            <p className="plan-usage" style={{ marginBottom: 0 }}>
-              {plan.stores.max !== null && `${plan.stores.used} of ${plan.stores.max} ${plan.stores.max === 1 ? 'store' : 'stores'} · `}
-              {plan.products.max !== null && `${plan.products.used} of ${plan.products.max} products`}
-            </p>
-          )}
         </div>
 
         <div className={`card plan-card${member ? ' member' : ''}`}>
@@ -190,11 +175,6 @@ export default function PricingModal({
           </div>
           <div className="plan-price">
             {usd(yearCents)} <small>a year</small>
-            {monthOnSale && (
-              <>
-                {' '}· {usd(monthCents)} <small>a month</small>
-              </>
-            )}
           </div>
           {forSale && (
             <p className="muted" style={{ fontSize: 12.5, margin: 0 }}>
@@ -203,11 +183,8 @@ export default function PricingModal({
           )}
           <ul className="plan-list">
             <li>Everything in Free</li>
-            <li>As many stores and products as you like</li>
-            <li>{gb} GB of photos</li>
-            <li>Your whole team, each with the right permissions</li>
-            <li>Keeping in step with Shopify, the stock API, and what shoppers searched for</li>
-            <li>Google's product feeds, purchase orders and suppliers</li>
+            <li>{gb} GB of photos — about 50,000</li>
+            <li>Store analytics insights: what shoppers searched for, and what they couldn&rsquo;t find</li>
           </ul>
 
           {user && (
@@ -247,31 +224,12 @@ export default function PricingModal({
                   The last payment for the membership did not complete. Check the card with your bank, then try again.
                 </p>
               )}
-              {monthOnSale && (
-                <div className="seg" role="group" aria-label="How to pay">
-                  <button type="button" aria-checked={interval === 'year'} className={interval === 'year' ? 'active' : ''} onClick={() => pickInterval('year')}>
-                    {usd(yearCents)} a year
-                  </button>
-                  <button type="button" aria-checked={interval === 'month'} className={interval === 'month' ? 'active' : ''} onClick={() => pickInterval('month')}>
-                    {usd(monthCents)} a month
-                  </button>
-                </div>
-              )}
-              {canTrial && (
-                <>
-                  <button type="button" className="btn primary" disabled={busy !== ''} onClick={() => join()}>
-                    {busy === 'join' ? 'Opening Stripe…' : `Start ${trialDays} days free — no card`}
-                  </button>
-                  <p className="muted" style={{ fontSize: 12.5, margin: 0 }}>
-                    Then {priceLine}. If you do nothing when the trial ends, nothing is charged: you keep the free plan.
-                  </p>
-                  <button type="button" className="btn ghost sm" disabled={busy !== ''} onClick={() => join(true)}>
-                    Skip the trial and pay {priceLine} now
-                  </button>
-                </>
-              )}
-              {!canTrial && (
-                <button type="button" className="btn primary" disabled={busy !== ''} onClick={() => join()}>
+              {canTrial ? (
+                <button type="button" className="btn primary" disabled={busy !== ''} onClick={join}>
+                  {busy === 'join' ? 'Opening Stripe…' : `Start ${trialDays} days free — no card`}
+                </button>
+              ) : (
+                <button type="button" className="btn primary" disabled={busy !== ''} onClick={join}>
                   {busy === 'join' ? 'Opening Stripe…' : `Join · ${priceLine}`}
                 </button>
               )}

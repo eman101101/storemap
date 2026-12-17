@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Floor, MapElement, MapPin, PolyGeom, Product, RectGeom, ProductLocation } from '../types';
-import { groupDisplayName, groupLabelHidden as groupNameHidden, labelHidden, labelScaleOf, locationFlags, metaOf, metaString, pinMarkerOf, isRectElement, isShelfRect } from '../types';
+import { groupDisplayName, groupLabelHidden as groupNameHidden, isTextLabel, labelHidden, labelScaleOf, locationFlags, metaOf, metaString, pinMarkerOf, isRectElement, isShelfRect } from '../types';
 import {
   elementPoints, fitViewport, handleCursor, polyPoints, polyMidpoint, rectCorners,
   shelfAnchor, translateElement, focusZoom, sectionMinFrame,
@@ -8,16 +8,18 @@ import {
 } from '../lib/geometry';
 import { TITLE_MIN_PX, acrossMiddle, labelOptions, pinTitleBox, readingAngle, shelfTitle, type TitleBox } from '../lib/mapLabels';
 import { layoutDeptBadges } from '../lib/deptBadges';
-import { zoomAbout } from '../lib/mapGestures';
+import { HANDLE_HALF_PX, handleReach, zoomAbout } from '../lib/mapGestures';
 import { TYPE_COLOR, TYPE_STROKE, shade, inkOn } from '../lib/mapColors';
 import { productPhoto } from '../lib/productPhoto';
 import { aisleContents, aisleIcon, shelfContents } from '../lib/aisleInfo';
-import { placeGlyph } from '../lib/placeSymbols';
+import { placeGlyph, placeMarker } from '../lib/placeSymbols';
+import { MARKER_SIZE } from '../lib/markerIcons';
+import { TEXT_LABEL_PX } from '../lib/mapPicking';
 import { shelfDepartments } from '../lib/departments';
 import { AisleTooltip } from './Map3D';
 import { TOOL_DEF, useMapGestures } from './useMapGestures';
 
-export type EditorTool = 'select' | 'shelf' | 'wall' | 'aisle' | 'entrance' | 'poi' | 'product';
+export type EditorTool = 'select' | 'shelf' | 'wall' | 'aisle' | 'entrance' | 'poi' | 'label' | 'product';
 
 interface Props {
   floor: Floor;
@@ -884,20 +886,45 @@ function ElementNode({
   }
   if (el.shape === 'point') {
     const p = el.geom;
-    // common places read as symbols, not words — a matched glyph replaces the
-    // name label entirely (see placeSymbols)
-    const sym = placeGlyph(el.type, el.label);
-    const glyph = sym ?? (el.type === 'entrance' ? '⬆' : el.type === 'exit' ? '⬇' : '★');
-    // the entrance is the "you are here" marker — draw it bigger than the rest
-    const entrance = el.type === 'entrance';
+    // B13: a label is its name, written where it stands, over whatever is
+    // under it (a halo keeps it legible) — no marker, no colour. Empty, it
+    // says what it is while it is the selection: a name is typed into the panel
+    if (isTextLabel(el)) {
+      return (
+        <g>
+          <text
+            x={p.x} y={p.y} textAnchor="middle" dominantBaseline="central"
+            fontSize={(TEXT_LABEL_PX * labelScaleOf(el)) / scale} fontWeight={600} opacity={label ? 1 : 0.6}
+            className="el-label" stroke="var(--map-floor)" strokeWidth={3.5 / scale} strokeLinejoin="round" paintOrder="stroke"
+          >
+            {label || (selected ? 'Label' : '')}
+          </text>
+        </g>
+      );
+    }
+    // A11: a place's marker: a drawn icon in a coloured circle with a white
+    // ring — one size on screen at every zoom, like a pin — and its name
+    // beside it when no symbol stands in for it (see lib/placeSymbols)
+    const marker = placeMarker(el.type, el.label);
+    const size = el.type === 'entrance' ? MARKER_SIZE.entrance : MARKER_SIZE.place;
     return (
       <g>
-        <circle cx={p.x} cy={p.y} r={entrance ? 0.75 : 0.45} fill={fill} stroke="#fff" strokeWidth={1.6} vectorEffect="non-scaling-stroke" />
-        <text x={p.x} y={p.y} textAnchor="middle" dominantBaseline="central" fontSize={entrance ? 0.9 : 0.52} fill="#fff" pointerEvents="none">
-          {glyph}
-        </text>
-        {label && !sym && showLabels && !hidden && (
-          <text x={p.x + (entrance ? 1.05 : 0.7)} y={p.y} dominantBaseline="central" fontSize={fs} className="el-label">
+        <circle cx={p.x} cy={p.y} r={size.r / scale} fill={fill} stroke="#fff" strokeWidth={2 / scale} className="marker-badge" />
+        {marker.kind === 'icon' ? (
+          <g
+            transform={`translate(${p.x - size.box / scale / 2} ${p.y - size.box / scale / 2}) scale(${size.box / scale / 24})`}
+            fill="none" stroke="#fff" strokeWidth={(size.stroke * 24) / size.box}
+            strokeLinecap="round" strokeLinejoin="round" pointerEvents="none"
+          >
+            {marker.icon.d.map((d) => <path key={d} d={d} />)}
+          </g>
+        ) : (
+          <text x={p.x} y={p.y} textAnchor="middle" dominantBaseline="central" fontSize={(size.box - 1) / scale} fill="#fff" pointerEvents="none">
+            {marker.emoji}
+          </text>
+        )}
+        {label && !placeGlyph(el.type, el.label) && showLabels && !hidden && (
+          <text x={p.x + (size.r + 5) / scale} y={p.y} dominantBaseline="central" fontSize={fs} className="el-label">
             {label}
           </text>
         )}
@@ -983,12 +1010,24 @@ function PolyOverlay({ pts, scale }: { pts: PolyGeom; scale: number }) {
   const D = 26 / scale;
   const rx = mx + nx * D;
   const ry = my + ny * D;
+  const ends = [{ t: 'p0', x: x0, y: y0 }, { t: 'p1', x: x1, y: y1 }];
+  const reach = handleReach([...ends.map((e) => ({ x: e.x, y: e.y })), { x: rx, y: ry }], scale, HANDLE_HALF_PX, coarsePointer());
   return (
     <g>
       <line x1={x0} y1={y0} x2={x1} y2={y1} stroke="#2f6fd4" strokeWidth={1.5} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" />
-      <rect data-handle="p0" x={x0 - hs} y={y0 - hs} width={hs * 2} height={hs * 2} rx={2 / scale} fill="#fff" stroke="#2f6fd4" strokeWidth={1.5} vectorEffect="non-scaling-stroke" style={{ cursor: 'move' }} />
-      <rect data-handle="p1" x={x1 - hs} y={y1 - hs} width={hs * 2} height={hs * 2} rx={2 / scale} fill="#fff" stroke="#2f6fd4" strokeWidth={1.5} vectorEffect="non-scaling-stroke" style={{ cursor: 'move' }} />
+      {ends.map((end, i) => (
+        <g key={end.t}>
+          {reach[i]! > HANDLE_HALF_PX && (
+            <rect data-handle={end.t} className="handle-touch" x={end.x - reach[i]! / scale} y={end.y - reach[i]! / scale}
+              width={(reach[i]! / scale) * 2} height={(reach[i]! / scale) * 2} fill="transparent" pointerEvents="all" />
+          )}
+          <rect data-handle={end.t} x={end.x - hs} y={end.y - hs} width={hs * 2} height={hs * 2} rx={2 / scale} fill="#fff" stroke="#2f6fd4" strokeWidth={1.5} vectorEffect="non-scaling-stroke" style={{ cursor: 'move' }} />
+        </g>
+      ))}
       <line x1={mx} y1={my} x2={rx} y2={ry} stroke="#2f6fd4" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+      {reach[2]! > HANDLE_HALF_PX * 1.1 && (
+        <circle data-handle="rot" className="handle-touch" cx={rx} cy={ry} r={reach[2]! / scale} fill="transparent" pointerEvents="all" />
+      )}
       <circle data-handle="rot" cx={rx} cy={ry} r={hs * 1.1} fill="#fff" stroke="#2f6fd4" strokeWidth={1.5} vectorEffect="non-scaling-stroke" style={{ cursor: 'grab' }} />
     </g>
   );
@@ -1105,11 +1144,20 @@ function ProductPin({
 
 /** Selection outline + 8 resize handles + rotation handle (screen-constant sizes). */
 
+/** B16: whether the pointer in hand is a finger (a phone, a tablet): the
+ *  selection's handles show a little larger for one — and reach further
+ *  (lib/mapGestures, handleReach). */
+const coarsePointer = () => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+
+/** The half-width each of the selection's handles shows as: a finger's are a little larger to see. */
+const handleShown = () => (coarsePointer() ? 5.5 : HANDLE_HALF_PX);
+
 function SelectionOverlay({ r, scale }: { r: RectGeom; scale: number }) {
   const corners = rectCorners(r);
   const cx = r.x + r.w / 2;
   const cy = r.y + r.h / 2;
-  const hs = 4.5 / scale; // handle half-size
+  const shown = handleShown();
+  const hs = shown / scale; // handle half-size
   const edgeMids = corners.map((p, i) => {
     const q = corners[(i + 1) % 4];
     return { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
@@ -1126,6 +1174,9 @@ function SelectionOverlay({ r, scale }: { r: RectGeom; scale: number }) {
   const D = r.h / 2 + 26 / scale;
   const rotHandle = { x: cx + Math.sin(a) * D, y: cy - Math.cos(a) * D };
   const rotStem = { x: cx + (r.h / 2) * Math.sin(a), y: cy - (r.h / 2) * Math.cos(a) };
+  // how far each can be reached from (the turn handle's is the last)
+  const reach = handleReach([...handles.map((h) => h.p), rotHandle], scale, shown, coarsePointer());
+  const ROT_SHOWN = 6;
   return (
     <g pointerEvents="none">
       <polygon
@@ -1136,28 +1187,44 @@ function SelectionOverlay({ r, scale }: { r: RectGeom; scale: number }) {
         strokeDasharray="5 3"
         vectorEffect="non-scaling-stroke"
       />
-      {handles.map((h) => (
-        <rect
-          key={h.t}
-          data-handle={h.t}
-          x={h.p.x - hs}
-          y={h.p.y - hs}
-          width={hs * 2}
-          height={hs * 2}
-          fill="#fff"
-          stroke="#2f6f3e"
-          strokeWidth={1.6}
-          vectorEffect="non-scaling-stroke"
-          pointerEvents="all"
-          style={{ cursor: handleCursor(h.t, r.rot) }}
-        />
+      {handles.map((h, i) => (
+        <g key={h.t}>
+          {reach[i]! > shown && (
+            <rect
+              data-handle={h.t}
+              className="handle-touch"
+              x={h.p.x - reach[i]! / scale}
+              y={h.p.y - reach[i]! / scale}
+              width={(reach[i]! / scale) * 2}
+              height={(reach[i]! / scale) * 2}
+              fill="transparent"
+              pointerEvents="all"
+            />
+          )}
+          <rect
+            data-handle={h.t}
+            x={h.p.x - hs}
+            y={h.p.y - hs}
+            width={hs * 2}
+            height={hs * 2}
+            fill="#fff"
+            stroke="#2f6f3e"
+            strokeWidth={1.6}
+            vectorEffect="non-scaling-stroke"
+            pointerEvents="all"
+            style={{ cursor: handleCursor(h.t, r.rot) }}
+          />
+        </g>
       ))}
       <line x1={rotStem.x} y1={rotStem.y} x2={rotHandle.x} y2={rotHandle.y} stroke="#2f6f3e" strokeWidth={1.4} vectorEffect="non-scaling-stroke" />
+      {reach[8]! > ROT_SHOWN && (
+        <circle data-handle="rot" className="handle-touch" cx={rotHandle.x} cy={rotHandle.y} r={reach[8]! / scale} fill="transparent" pointerEvents="all" />
+      )}
       <circle
         data-handle="rot"
         cx={rotHandle.x}
         cy={rotHandle.y}
-        r={6 / scale}
+        r={ROT_SHOWN / scale}
         fill="#2f6f3e"
         stroke="#fff"
         strokeWidth={1.6}

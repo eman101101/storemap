@@ -22,7 +22,7 @@ export function buildTourSteps({ tryMode, openPanel, enter3d }: {
     {
       selector: '.tool-rail',
       title: 'Pick a tool — things are placed in 2D',
-      body: 'Choose a tool (Shelf, Wall, Aisle / Zone, Entrance, Interest points, Add item group), then drag on the map to place it — or click once for a default-sized object.',
+      body: 'Choose a tool (Shelf, Wall, Aisle / Zone, Entrance, Interest points, Add label, Add item group), then drag on the map to place it — or click once for a default-sized object.',
     },
     {
       selector: '.tool-hint',

@@ -5,9 +5,8 @@
  * what matches is left alone, as nothing moved.
  */
 import { useEffect, useRef, useState } from 'react';
-import { api, ApiError } from '../../api';
+import { api } from '../../api';
 import BarcodeScanner from '../BarcodeScanner';
-import { usePlanModal } from '../../contexts';
 import type { StockRow } from '../../types';
 
 type Filter = 'all' | 'typed' | 'differing';
@@ -19,13 +18,12 @@ export const barcodeMatches = (have: string | null | undefined, read: string): b
 };
 
 export default function StockCount({ storeId, stock, onCounted }: { storeId: string; stock: StockRow[]; onCounted: () => void }) {
-  const { openPlan } = usePlanModal();
   const [typed, setTyped] = useState<Record<string, string>>({});
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string; needPlan?: boolean } | null>(null);
+  const [message, setMessage] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [scanning, setScanning] = useState(false);
   const [scanNote, setScanNote] = useState('');
   const [limit, setLimit] = useState(150);
@@ -62,7 +60,7 @@ export default function StockCount({ storeId, stock, onCounted }: { storeId: str
       setFilter('all');
       onCounted();
     } catch (err) {
-      setMessage({ kind: 'error', text: err instanceof Error ? err.message : 'The count could not be applied', needPlan: err instanceof ApiError && err.status === 402 });
+      setMessage({ kind: 'error', text: err instanceof Error ? err.message : 'The count could not be applied' });
     } finally {
       setBusy(false);
     }
@@ -121,10 +119,7 @@ export default function StockCount({ storeId, stock, onCounted }: { storeId: str
       {scanNote && <div className="error-note" role="status">{scanNote}</div>}
 
       {message && (
-        <div className={message.kind === 'error' ? 'error-note' : 'ok-note'} role="status" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-          <span style={{ flex: 1, minWidth: 180 }}>{message.text}</span>
-          {message.needPlan && <button type="button" className="btn sm" onClick={() => openPlan(message.text)}>See plans</button>}
-        </div>
+        <div className={message.kind === 'error' ? 'error-note' : 'ok-note'} role="status">{message.text}</div>
       )}
 
       {stock.length === 0 ? (

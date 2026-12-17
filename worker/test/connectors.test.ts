@@ -239,25 +239,18 @@ describe('a stock webhook', () => {
 });
 
 describe('connectors and the membership', () => {
-  it('are the stock API’s kin: the membership’s to set up — and what is set keeps running', async () => {
-    const limited = await startApi({ STRIPE_SECRET_KEY: 'sk_test_x', STRIPE_YEAR_PRICE_ID: 'price_year' });
+  it('are the free plan’s: on the free plan, where memberships are on sale, they are set up — and turned off when not wanted', async () => {
+    const forSale = await startApi({ STRIPE_SECRET_KEY: 'sk_test_x', STRIPE_YEAR_PRICE_ID: 'price_year' });
     try {
-      const free = await limited.signIn('free-owner');
+      const free = await forSale.signIn('free-owner');
       const { store } = await makeStore(free, 'Free Mart');
       for (const path of ['stock-source', 'webhook']) {
-        const refused = await post(free, `/api/stores/${store.id}/integrations/${path}`, { url: 'https://till.example/stock.csv' });
-        expect(refused.status, path).toBe(402);
-        expect(await refused.json(), path).toMatchObject({ upgrade: true });
+        expect((await post(free, `/api/stores/${store.id}/integrations/${path}`, { url: 'https://till.example/stock.csv' })).status, path).toBe(200);
       }
-      await limited.env.DB.prepare("UPDATE users SET member_until = '2999-01-01' WHERE id = 'free-owner'").run();
-      expect((await post(free, `/api/stores/${store.id}/integrations/stock-source`, { url: 'https://till.example/stock.csv' })).status).toBe(200);
-      // the membership ends: the source is still read on the hour, and can be turned off
-      await limited.env.DB.prepare("UPDATE users SET member_until = '2000-01-01' WHERE id = 'free-owner'").run();
       expect(await free.json(`/api/stores/${store.id}/integrations/stock-source`)).toMatchObject({ connected: true });
-      expect((await post(free, `/api/stores/${store.id}/integrations/stock-source`, { url: 'https://elsewhere.example/stock.csv' })).status).toBe(402);
       expect((await free.fetch(`/api/stores/${store.id}/integrations/stock-source`, { method: 'DELETE' })).status).toBe(200);
     } finally {
-      limited.close();
+      forSale.close();
     }
   });
 });

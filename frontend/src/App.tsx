@@ -133,9 +133,9 @@ export default function App() {
       });
   }, [location.pathname, location.search, loading, auth.user, navigate, refresh]);
 
-  // A limit of the free plan met anywhere (api.ts fires this on a 402 that
-  // carries `upgrade`): the plans are the answer, so they open — with the
-  // server's own sentence — on whichever page made the call.
+  // What is the membership's, asked for anywhere (api.ts fires this on a 402
+  // that carries `upgrade`): the plans are the answer, so they open — with
+  // the server's own sentence — on whichever page made the call.
   useEffect(() => {
     const onLimit = (e: Event) => setPlanModal({ open: true, error: (e as CustomEvent<string>).detail });
     window.addEventListener(PLAN_LIMIT_MET, onLimit);
@@ -152,7 +152,7 @@ export default function App() {
       <LoginModalContext.Provider value={{ openLogin }}>
       <ThemeProvider>
         <div className={'app-shell' + (isEditorRoute ? ' has-editor' : '')}>
-          {!isViewer && <TopNav />}
+          {!isViewer && <TopNav editing={isEditorRoute} />}
           <ErrorBoundary>
             <Suspense fallback={<div className="route-loading" role="status">Loading…</div>}>
               <Routes>
@@ -193,16 +193,23 @@ export default function App() {
 }
 
 /** The site's top bar: the brand on the left, the Account menu on the right
- *  (theme, sign-in, FAQ and Settings all live inside it — see AccountMenu). */
-function TopNav() {
+ *  (theme, sign-in, FAQ and Settings all live inside it — see AccountMenu).
+ *  Over an editor (`editing`) it is those two alone: the site's ways on — the
+ *  case for mapping a shop, the store finder — are a visitor's, and above a
+ *  map being drawn they took room from the map. */
+export function TopNav({ editing = false }: { editing?: boolean }) {
   return (
     <nav className="topnav">
       <Link to="/" className="brand" aria-label="item.place — home">
         <BlockText text="item.place" cell={2.4} />
       </Link>
       <div className="spacer" />
-      <Link to="/why" className="topnav-link">Why map a Store?</Link>
-      <Link to="/stores" className="topnav-link">Find a store</Link>
+      {!editing && (
+        <>
+          <Link to="/why" className="topnav-link">Why map a Store?</Link>
+          <Link to="/stores" className="topnav-link">Find a store</Link>
+        </>
+      )}
       <AccountMenu />
     </nav>
   );

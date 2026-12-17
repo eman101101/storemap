@@ -1,6 +1,6 @@
 /**
  * TryEditor — the no-account sandbox at /try/:slug. `blank` opens an empty
- * store; any example slug (e.g. from the homepage carousel) opens a scratch
+ * store; any example slug (a store's own page offers its copy) opens a scratch
  * copy of that store's live map. Everything runs against a LocalSession:
  * full editing works, maps persist only to this device (localStorage), and
  * the sandbox banner offers Export, Start over and sign-in-to-save.

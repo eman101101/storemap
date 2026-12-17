@@ -151,6 +151,24 @@ export function rotatedPoly(orig: PolyGeom, center: WorldPt, fromAngle: number, 
 }
 
 /** The element with one vertex of its line moved to a point. */
+/** What a selection handle's square shows as: its half-width, in px. */
+export const HANDLE_HALF_PX = 4.5;
+/** …and, under a finger, the most the invisible target spread about it reaches. */
+export const HANDLE_TOUCH_PX = 22;
+
+/** B16: each handle's half-width in px, `shown` being what it draws as. Under a
+ *  finger (`coarse`) an invisible target spreads about a handle to at most
+ *  22 px — and never so far as to meet its neighbour's (not past 45 % of the
+ *  way there), so the middle of a shelf still moves the shelf rather than
+ *  resizing it. With a mouse, a handle is what it shows. */
+export function handleReach(points: WorldPt[], scale: number, shown: number, coarse: boolean): number[] {
+  if (!coarse) return points.map(() => shown);
+  return points.map((p, i) => {
+    const nearest = Math.min(...points.filter((_, j) => j !== i).map((q) => Math.hypot(q.x - p.x, q.y - p.y) * scale));
+    return Math.max(shown, Math.min(HANDLE_TOUCH_PX, nearest * 0.45));
+  });
+}
+
 export function movedVertex(el: MapElement, index: number, pt: WorldPt): MapElement {
   if (!isPolyElement(el)) return el;
   const pts = el.geom.slice();

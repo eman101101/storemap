@@ -9,7 +9,6 @@ import { sentText } from '../validate';
 import { adjustStock, setStock, setMinimum, stockForStore, movementsForStore, lowStockForStore, generateApiKey, hashKey } from '../stock';
 import { requireAuth } from '../session';
 import { recordAudit } from '../audit';
-import { memberOnly } from '../membership';
 import { announceStock } from '../connectors';
 
 const app = new Hono<StoreEnv>();
@@ -99,8 +98,6 @@ app.get('/:storeId/keys', storeOf, async (c) => {
 app.post('/:storeId/keys', storeOf, async (c) => {
   const env = c.env;
   const store = c.get('store');
-  const limit = await memberOnly(c, env, c.get('config'), String(store.owner_id), 'api_keys');
-  if (limit) return limit;
   const body = await jsonBody(c);
   const name = String(body?.name || 'API key').slice(0, 80);
   const cnt = await first(env, 'SELECT COUNT(*) c FROM store_api_keys WHERE store_id = ? AND revoked = 0', String(store.id));

@@ -59,16 +59,10 @@ const notANumber = (v: unknown) => typeof v === 'number' && !Number.isFinite(v);
  * a price or a quantity that is not a number is dropped from the save, and the
  * owner is told. An empty cell is simply no price / no count — not reported, or
  * a catalogue with an empty price column would be all warnings.
- *
- * `refused` is the import's own reason for holding a row back — the free
- * plan's product limit — and is the reason given for a row that has something
- * to save and was not saved for it.
  */
-export function csvRowProblem(row: Record<string, unknown>, written: boolean, refused?: string): string {
+export function csvRowProblem(row: Record<string, unknown>, written: boolean): string {
   const has = (v: unknown) => String(v ?? '') !== '';
   if (!written) {
-    // the import's own reason for holding a row back (the free plan's limit)
-    if (refused && (has(row.name) || has(row.sku) || has(row.barcode))) return refused;
     if (!has(row.sku) && !has(row.barcode) && !has(row.name)) {
       return 'No name, SKU or barcode — there is nothing to save this row against.';
     }

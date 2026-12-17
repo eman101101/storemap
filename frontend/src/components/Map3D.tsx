@@ -52,6 +52,10 @@ interface Props {
   grid?: number | null;
   selectedId?: string | null;
   onSelectElement?: (id: string | null) => void;
+  /** B15: edit mode: the shelf of the item group selected on the map — it keeps
+   *  the preview outline a hover gives it, as the 2D map keeps it (there is
+   *  no hover under a finger, and a press puts one away). */
+  highlightId?: string | null;
   /** Drag delta relative to drag start, in world meters (already snapped). */
   onElementDrag?: (id: string, dx: number, dy: number, phase: 'begin' | 'live' | 'push') => void;
   /** Element-level edits from keyboard shortcuts (rotate/delete/nudge). */
@@ -77,7 +81,7 @@ interface Props {
   onUnavailable?: () => void;
 }
 
-export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, route, onPinClick, stockPins = [], showItems = true, stockFaces = true, fullStocking = false, camera, onCamera, tripStops, theme = MODERN_THEME, onElementClick, edit = false, grid = 0.25, selectedId, onSelectElement, onElementDrag, onElementsChange, focusElement, fitSignal = 0, zoomCommand = null, wheelZoom = 'always', touchAction = 'none', locked = false, pickFilter = 'all', onUnavailable }: Props) {
+export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, route, onPinClick, stockPins = [], showItems = true, stockFaces = true, fullStocking = false, camera, onCamera, tripStops, theme = MODERN_THEME, onElementClick, edit = false, grid = 0.25, selectedId, onSelectElement, highlightId = null, onElementDrag, onElementsChange, focusElement, fitSignal = 0, zoomCommand = null, wheelZoom = 'always', touchAction = 'none', locked = false, pickFilter = 'all', onUnavailable }: Props) {
   const { canvasRef, glCanvasRef, sceneRef, size, ready, failed, preparing, overlayContext } = useGlScene({ onUnavailable });
   // the camera is fitted to the canvas's SHAPE: a portrait canvas needs the
   // eye farther back to keep the whole floor in its narrow sideways view
@@ -105,7 +109,9 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
 
   useSceneFrame({
     sceneRef, size, overlayContext, camRef, hitsRef, drawRef, requestDraw,
-    cam, images, elements, route, pins: pins3d, tripStops, theme, edit, selectedId, hoverPick: pointer.hoverPick, ready, failed,
+    cam, images, elements, route, pins: pins3d, tripStops, theme, edit, selectedId, ready, failed,
+    // what a click would select previews first; with the pointer on nothing else, the selected group's shelf holds the outline
+    hoverPick: pointer.hoverPick ?? highlightId,
   });
 
   const { handlers, grabbing, hoverAisle, hoverShelf, hoverPinLocId, hoverPick, pickTipAt } = pointer;

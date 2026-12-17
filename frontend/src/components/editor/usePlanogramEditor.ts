@@ -6,7 +6,7 @@ import { useCallback, type Dispatch, type SetStateAction } from 'react';
 import type { EditorApi } from '../../localStore';
 import { autoArranged, facingFootprints, findFreeFacingU, shelfLocalToWorld, worldToShelfLocal, type ShelfLayout } from '../../lib/shelfLayout';
 import { locationFlags, metaOf, type Floor, type MapElement, type ProductLocation, metaNumber } from '../../types';
-import type { ChangeElements } from './shared';
+import type { ChangeElements, EditMode } from './shared';
 import type { PinSave, PinStore } from './usePinStore';
 
 export function usePlanogramEditor({
@@ -24,12 +24,14 @@ export function usePlanogramEditor({
 }) {
   const { locations, setLocations, ownerOf, stampOwner, forgetOwner, promoteGroupPin, persistPinUpdate, schedulePinSaves } = pins;
 
-  /** File a change to the edited shelf's planogram options (kept in its meta). */
-  const setShelfMeta = useCallback((patch: Record<string, unknown>, label: string) => {
+  /** File a change to the edited shelf's planogram options (kept in its meta).
+   *  B14: a slider's drag files it as a gesture (editor/useFieldEdit); a
+   *  stepper's click, as one change. */
+  const setShelfMeta = useCallback((patch: Record<string, unknown>, label: string, mode: EditMode = 'push') => {
     if (!shelfPreview) return;
     changeElements(
       floorElements.map((el) => (el.id === shelfPreview.id ? { ...el, meta: JSON.stringify({ ...metaOf(el), ...patch }) } : el)),
-      'push',
+      mode,
       label
     );
   }, [changeElements, floorElements, shelfPreview]);
@@ -140,14 +142,14 @@ export function usePlanogramEditor({
 
   /** Planogram-only length (metres) — stored as a planogram option on the
    *  shelf's meta. The shelf's footprint on the map is never touched. */
-  const resizeShelfArea = useCallback((w: number) => {
-    setShelfMeta({ planWidth: Math.min(60, Math.max(0.3, w)) }, 'set planogram length');
+  const resizeShelfArea = useCallback((w: number, mode?: EditMode) => {
+    setShelfMeta({ planWidth: Math.min(60, Math.max(0.3, w)) }, 'set planogram length', mode);
   }, [setShelfMeta]);
 
   /** Drawn planogram row height (px) — one band height shared by every view
    *  mode, so toggling diagram/photos/image never resizes the drawing. */
-  const setShelfRowH = useCallback((rowH: number) => {
-    setShelfMeta({ rowH: Math.min(200, Math.max(64, Math.round(rowH))) }, 'set planogram row height');
+  const setShelfRowH = useCallback((rowH: number, mode?: EditMode) => {
+    setShelfMeta({ rowH: Math.min(200, Math.max(64, Math.round(rowH))) }, 'set planogram row height', mode);
   }, [setShelfMeta]);
 
   const changeShelfRows = useCallback((levels: number) => {

@@ -215,7 +215,7 @@ label.field > span { display: block; font-size: 13px; font-weight: 600; color: v
 /* ---------- Landing ---------- */
 .hero {
   display: grid;
-  /* the rotating example map, then the one CTA. minmax(0, 1fr): a child's
+  /* the example map, then the row of calls to action. minmax(0, 1fr): a child's
      minimum width must not stretch the track — a CTA row too wide to wrap
      once pushed the whole hero 167px past the edge of a phone */
   grid-template-columns: minmax(0, 1fr);
@@ -229,7 +229,7 @@ label.field > span { display: block; font-size: 13px; font-weight: 600; color: v
   border-radius: 18px;
   overflow: hidden;
   /* as tall as the first screen has room for below the wordmark: the hero
-     ends — its carousel bar included — inside the first screen. A fixed share
+     ends — its button included — inside the first screen. A fixed share
      of the viewport left that bar below the fold on nearly every screen.
      --hero-above is this section's measured offset from the top of the page
      (Landing sets it); the 36px is the section's own top padding plus air. */
@@ -252,7 +252,7 @@ label.field > span { display: block; font-size: 13px; font-weight: 600; color: v
   /* the same, leaving the CTA row (~110px) on the first screen too */
   .hero-visual { height: clamp(260px, calc(var(--app-h) - var(--hero-above, 236px) - 130px), 460px); }
 }
-/* an example still loading, or one that failed — never a silent blank slide */
+/* an example still loading, or one that failed — never a silent blank */
 .hero-wait {
   position: absolute; inset: 0; z-index: 1;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
@@ -622,17 +622,31 @@ html[data-mode='dark'] .tool-rail .tool-btn.danger:not(:disabled):hover { backgr
 .glossary dd { margin: 2px 0 0 0; font-size: 12.5px; color: var(--ink-soft); line-height: 1.5; }
 .modal h4 { margin: 18px 0 0; font-size: 14px; color: var(--green-dark); letter-spacing: 0.02em; }
 
-.view-toggle {
+.view-toggle, .bar-view {
   margin-left: auto; flex-shrink: 0; z-index: 8;
   display: inline-flex; background: var(--surface-glass); border: 1px solid var(--line);
   border-radius: 12px; overflow: hidden; box-shadow: 0 2px 12px rgba(0,0,0,0.07);
 }
-.view-toggle button {
+.view-toggle button, .bar-view button {
   border: none; background: transparent; padding: 7px 14px; font-size: 12.5px; font-weight: 700;
   color: var(--ink-soft); cursor: pointer; font-family: var(--font);
 }
-.view-toggle button + button { border-left: 1px solid var(--line); }
-.view-toggle button.active { background: var(--green); color: #fff; }
+.view-toggle button + button, .bar-view button + button { border-left: 1px solid var(--line); }
+.view-toggle button.active, .bar-view button.active { background: var(--green); color: #fff; }
+
+/* where the editor's two sit over the map (the tour finds the first by .view-toggle) */
+.map-view { position: absolute; top: 10px; left: 12px; z-index: 5; box-shadow: var(--shadow); }
+/* the Add-item tool's Group / Single choice */
+.mode-toggle { position: absolute; top: 10px; left: 180px; z-index: 5; box-shadow: var(--shadow); }
+
+/* The editor's bar on a phone lays out in two rows (see the phone rules at the
+   end of the editor section). Its pieces for that: glyphs that stand in for
+   words (every button keeps its name), the break between the rows, the view
+   switch the bar carries there, and a controls entry in the tools menu where
+   the map's own button is a desk's. None of them show on a desk. */
+.bar-glyph { margin-right: 4px; }
+.bar-break, .bar-view, .map-tools .phone-only { display: none; }
+.bar-view { margin-left: 0; }
 
 .cat-chip {
   border: 1px solid var(--line); background: var(--surface-solid); border-radius: 999px;
@@ -905,6 +919,8 @@ html[data-mode='dark'] .tool-rail .tool-btn.danger:not(:disabled):hover { backgr
 }
 /* dark floor: labels go brighter so they read on both the floor and fixtures */
 html[data-mode='dark'] .el-label { fill: var(--ink); }
+/* a place's marker — the way in, the tills, the lift: the circle under its icon, lifted a little off the floor */
+.marker-badge { filter: drop-shadow(0 1px 3px rgba(17, 24, 19, 0.35)); }
 .pin-pulse { animation: pinPulse 1.6s ease-out infinite; transform-origin: center; transform-box: fill-box; }
 @keyframes pinPulse {
   0% { opacity: 0.7; transform: scale(0.6); }
@@ -1071,6 +1087,10 @@ label.plan-width > .plan-width-input { display: flex; align-items: center; gap: 
 @media (max-width: 860px) {
   .plan-trace-bar { top: 50px; left: 60px; transform: none; max-width: calc(100% - 72px); }
   .plan-trace-bar input[type='range'] { width: 64px; max-width: 100%; }
+}
+@media (max-width: 760px) {
+  /* the 2D / 3D switch has left the map's top-left for the bar: the bar sits where it did */
+  .plan-trace-bar { top: 12px; }
 }
 
 /* an empty floor says how to begin: centred over the floor, leaving the map
@@ -1299,7 +1319,7 @@ html[data-mode='dark'] .gh-walker circle { stroke: #131518; }
   vertical-align: 1px;
 }
 
-/* ---------- Homepage: examples carousel inside the rotating 3D hero ---------- */
+/* ---------- Homepage: the example's own bar and button inside the 3D hero ---------- */
 .hero-map { animation: fadeIn 0.45s ease; }
 /* the hero's own top bar: the store pill on the left, the route chip on the
    right (searching lives in the store view, not here) */
@@ -1327,27 +1347,17 @@ html[data-mode='dark'] .gh-walker circle { stroke: #131518; }
 }
 .hero-demo-chip b { color: var(--ink); font-size: 13px; }
 .hero-demo-chip .route-badge-x { flex-shrink: 0; }
-.hero-carousel {
+/* the hero's one button: into the example's store view. The strip it sits
+   on takes no touches of its own — the map stays draggable all round it */
+.hero-actions {
   position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 2;
-  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
-  background: var(--surface-glass); border: 1px solid var(--line); border-radius: 14px;
-  padding: 8px 10px; box-shadow: 0 4px 18px rgba(0,0,0,0.12);
+  display: flex; justify-content: center; pointer-events: none;
 }
-.hero-carousel-nav { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.hero-carousel-nav > button {
-  width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--line); flex-shrink: 0;
-  background: var(--surface); color: var(--ink); cursor: pointer; font-size: 18px; line-height: 1;
+.hero-actions .btn {
+  pointer-events: auto;
+  padding: 7px 18px; font-size: 13.5px;
+  box-shadow: 0 4px 18px rgba(0,0,0,0.18);
 }
-.hero-carousel-nav > button:hover { background: var(--hover); }
-.hero-dots { display: flex; gap: 4px; flex-wrap: wrap; }
-.hero-dots button {
-  border: 1px solid transparent; background: transparent; color: var(--ink-soft); cursor: pointer;
-  border-radius: 999px; padding: 5px 11px; font-size: 12.5px; font-weight: 600; font-family: var(--font);
-  white-space: nowrap;
-}
-.hero-dots button:hover { background: var(--hover); color: var(--ink); }
-.hero-dots button.active { background: var(--green); border-color: var(--green); color: #fff; }
-.hero-carousel-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 @media (max-width: 760px) {
   /* one column: store pill, then the search across the full width */
   .hero-top { grid-template-columns: minmax(0, 1fr); }
@@ -1356,8 +1366,7 @@ html[data-mode='dark'] .gh-walker circle { stroke: #131518; }
 @media (max-width: 640px) {
   .hero-store-pill { font-size: 13px; gap: 6px; }
   .hero-store-pill .muted { display: none; }
-  .hero-carousel { padding: 8px; }
-  .hero-dots button { padding: 4px 8px; font-size: 12px; }
+  .hero-actions .btn { padding: 6px 14px; font-size: 12.5px; }
 }
 
 /* ---------- Phone & tablet: keep every surface un-overlapped ---------- */
@@ -1372,19 +1381,32 @@ html[data-mode='dark'] .gh-walker circle { stroke: #131518; }
   .topnav .brand svg { max-width: 100%; height: auto; }
   .topnav-link { flex-shrink: 0; margin-right: 2px; font-size: 13px; white-space: nowrap; }
   .hero-tagline { font-size: 15px; }
-  /* exactly two lines: ‹ names › on one, actions on the other */
-  .hero-carousel-nav { flex-wrap: nowrap; min-width: 0; }
-  .hero-dots { flex: 1; min-width: 0; flex-wrap: nowrap; overflow: hidden; justify-content: center; }
-  .hero-dots button { max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 4px 8px; font-size: 12px; }
-  .hero-carousel-actions { flex-wrap: nowrap; justify-content: center; width: 100%; }
-  .hero-carousel-actions .btn { padding: 5px 10px; font-size: 12.5px; }
   .planogram-card { padding: 12px; }
   .planogram-card-head { flex-direction: column; align-items: flex-start; }
 
-  /* editor: the top bar rows stay readable, buttons shrink to fit */
+  /* B16 — editor: the bar in two rows — the store, its floors, Undo / Redo
+     and the map tools; then the 2D / 3D switch, the help and the saving. The switch
+     moves up here out of the map, and takes the Controls button with it, so
+     the map's top is the map's and the tool rail has the whole height */
   .editor-top { gap: 6px; padding: 6px 8px; }
-  .editor-top .btn { padding: 5px 8px; font-size: 12.5px; }
-  .editor-top .store-name { font-size: 13px; flex-basis: 100%; }
+  /* …and each is a finger's size: most are a glyph alone here */
+  .editor-top .btn { padding: 5px 8px; font-size: 12.5px; min-height: 34px; min-width: 38px; justify-content: center; }
+  .editor-top .store-name { font-size: 13px; flex: 0 1 auto; min-width: 0; max-width: 42vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .editor-top .bar-word { display: none; }
+  .editor-top .bar-glyph { margin-right: 0; }
+  .bar-break { display: inline; flex-basis: 100%; height: 0; }
+  .bar-view { display: inline-flex; }
+  .map-view, .controls-btn { display: none; }
+  .map-tools.open { display: flex; flex-wrap: wrap; flex-basis: 100%; }
+  .map-tools .phone-only { display: inline-flex; }
+  /* the nav above the editor gives the map a little more of the phone */
+  .app-shell.has-editor .topnav { padding: 5px 10px; }
+  /* the tool rail has the map's whole height to stand in */
+  .tool-rail { top: 10px; bottom: 10px; }
+  .mode-toggle { left: 12px; }
+  .map-offer { padding-top: 12px; }
+  /* the 3D hint lies between the rail and the zoom buttons, in two lines */
+  .map-wrap .map-hint-center { left: 58px; right: 64px; transform: none; max-width: none; text-align: center; }
   .controls-card { width: min(320px, calc(100vw - 24px)); }
   .tool-hint { max-width: calc(100% - 140px); font-size: 11.5px; }
 
@@ -1397,16 +1419,14 @@ html[data-mode='dark'] .gh-walker circle { stroke: #131518; }
   .topnav { gap: 4px; padding: 8px 10px; }
   .topnav .account-btn { padding-right: 8px; gap: 5px; font-size: 13px; }
 }
-@media (max-width: 340px) {
-  /* the narrowest phones: Account keeps its glyph and loses its word */
+@media (max-width: 388px) {
+  /* a phone too narrow for the header's whole row — brand, two links, Account
+     need 388 px — so Account keeps its glyph and loses its word; left on, the
+     row pushed every public page past the screen's edge */
   .account-btn .account-label { display: none; }
 }
 
 @media (max-width: 1024px) and (min-width: 761px) {
-  /* tablet: two-line carousel as well */
-  .hero-carousel-nav { flex-wrap: nowrap; }
-  .hero-dots { flex: 1; min-width: 0; flex-wrap: nowrap; overflow: hidden; }
-  .hero-carousel-actions { flex-wrap: nowrap; justify-content: center; width: 100%; }
   .editor-top .btn { padding: 6px 10px; }
 }
 
@@ -1814,18 +1834,6 @@ kbd {
   .powered-by { right: 8px; bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
 }
 
-/* ---------- Phone: the homepage hero ---------- */
-@media (max-width: 640px) {
-  /* the three names cannot sit beside the arrows — and the store pill above
-     already names the example on show — so the tabs become dots */
-  .hero-dots { flex: 0 0 auto; gap: 6px; }
-  .hero-dots button {
-    width: 32px; height: 32px; max-width: none; padding: 0; border-radius: 50%;
-    font-size: 0; /* the name leaves the screen, not the accessibility tree */
-    background: var(--chip); border-color: var(--line);
-  }
-}
-
 /* aisle strip labels: white outline on the light floor, dark on the dark one */
 .el-label.isle { paint-order: stroke; stroke: #ffffff; }
 html[data-mode='dark'] .el-label { paint-order: stroke; stroke: rgba(8, 10, 9, 0.6); stroke-width: 0.09em; }
@@ -1849,7 +1857,7 @@ html[data-mode='dark'] .el-label.isle { stroke: rgba(8, 10, 9, 0.85); stroke-wid
 .plan-meter > span { display: block; height: 100%; background: var(--green); border-radius: 999px; transition: width 0.3s ease; }
 
 /* The plan banner — one line at the top of the owner's pages (PlanBanner):
-   how the trial is going, or how full the free plan is. */
+   how the trial is going, or how much free photo storage is left. */
 .plan-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 14px; padding: 10px 14px; border-radius: 12px;
   background: var(--card, #fff); border: 1px solid var(--line); font-size: 13px; }
 .plan-banner > .muted { margin: 0; font-size: 13px; }

@@ -105,11 +105,11 @@ const QUESTIONS: { q: string; a: ReactNode }[] = [
     q: 'What is free, and what does the membership add?',
     a: (
       <p>
-        The free plan is yours for good: <b>one store</b>, up to <b>500 products</b>, 200 MB of photos (about
-        1,000), and the automatic planogram, low-stock alerts and QR printouts. The membership adds everything
-        else — as many stores and products as you like, <b>10 GB</b> of photos, your whole team, Shopify, the
-        stock API and Google&rsquo;s product feeds. It starts with <b>30 days free, no card</b>; after that
-        it&rsquo;s <b>$20 a year</b> or <b>$2 a month</b>, and you can cancel any time. When it ends nothing is
+        The free plan is yours for good: <b>every store</b> and <b>every product</b>, your whole team, Shopify,
+        the stock API, Google&rsquo;s product feeds, purchase orders and suppliers, and 200 MB of photos (about
+        1,000). The membership adds two things: <b>10 GB</b> of photos and <b>store analytics insights</b> &mdash;
+        what shoppers searched for, and what they couldn&rsquo;t find. It starts with <b>30 days free, no
+        card</b>; after that it&rsquo;s <b>$20 a year</b>, and you can cancel any time. When it ends nothing is
         deleted: the account goes back to the free plan. It&rsquo;s under <b>Account → Plan</b>.
       </p>
     ),

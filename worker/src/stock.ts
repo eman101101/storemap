@@ -168,15 +168,12 @@ export function movementsForStore(env: Env, storeId: string, limit = 50) {
 /**
  * Upsert a product by SKU (then barcode, then name) and optionally set its stock.
  * Returns { product, created, level }. Used by CSV sync and the v1 API.
- * With `canCreate` false a row that would make a NEW product is not written
- * (null, as a row with nothing to save against is) — the free plan's product
- * limit, for a sync or a call that would go past it.
  */
 export async function upsertProduct(
   env: Env,
   storeId: string,
   input: Record<string, unknown>,
-  { source = 'api', canCreate = true, canSetSupplier = true }: { source?: string; canCreate?: boolean; canSetSupplier?: boolean } = {}
+  { source = 'api' }: { source?: string } = {}
 ): Promise<{ product: Record<string, unknown>; created: boolean; level: Record<string, unknown> | null } | null> {
   const s = (v: unknown, max = 200): string => (typeof v === 'string' ? v.trim().slice(0, max) : '');
   const sku = s(input.sku, 60);
@@ -194,7 +191,7 @@ export async function upsertProduct(
     // duplicate a SKU. SQLite requires the index's WHERE clause repeated in
     // the conflict target for a partial index.
     const before = await first(env, 'SELECT id FROM products WHERE store_id = ? AND sku = ?', storeId, sku);
-    if (!before && (!name || !canCreate)) return null;
+    if (!before && !name) return null;
     await run(
       env,
       `INSERT INTO products (id, store_id, name, brand, sku, barcode, price) VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -229,7 +226,7 @@ export async function upsertProduct(
       );
       product = (await first(env, 'SELECT * FROM products WHERE id = ?', existing.id))!;
     } else {
-      if (!name || !canCreate) return null;
+      if (!name) return null;
       const id = newId();
       await run(
         env,
@@ -244,7 +241,7 @@ export async function upsertProduct(
   if (input.minimum !== undefined && input.minimum !== null && Number.isFinite(Number(input.minimum))) {
     await setMinimum(env, String(product.id), Number(input.minimum));
   }
-  if (canSetSupplier) await writeSupplierFields(env, storeId, [supplierFields(String(product.id), input)]);
+  await writeSupplierFields(env, storeId, [supplierFields(String(product.id), input)]);
   let level: Record<string, unknown> | null = null;
   if (input.quantity !== undefined && input.quantity !== null && Number.isFinite(Number(input.quantity))) {
     const cur = await first(env, 'SELECT quantity FROM stock_levels WHERE product_id = ?', product.id);
@@ -309,20 +306,18 @@ function bindableGroups(rows: { barcode: string; name: string }[]): { barcode: s
  * Returns, per row, whether it was written — upsertProduct's non-null answer.
  * test/csv-import.test.ts imports one file both ways and compares every row.
  *
- * `createCap` is how many NEW products this import may make (the free plan's
- * limit, less what the account already holds): a row past it that would make
- * one is left out — it is not written, and its index goes to `capped` — while
- * every row that updates a product the store has still goes in. Left unset,
- * there is no cap.
+ * `createCap` is how many NEW products this import may make: a row past it
+ * that would make one is left out — it is not written — while every row that
+ * updates a product the store has still goes in. Left unset, there is no cap.
  */
 export async function importCsvRows(
   env: Env,
   storeId: string,
   rows: Record<string, unknown>[],
-  { source = 'api', createCap, capped, canSetSupplier = true }: { source?: string; createCap?: number | null; capped?: number[]; canSetSupplier?: boolean } = {},
+  { source = 'api', createCap }: { source?: string; createCap?: number } = {},
 ): Promise<boolean[]> {
   let made = 0; // new products so far
-  const pastCap = (): boolean => createCap !== undefined && createCap !== null && made >= createCap;
+  const pastCap = (): boolean => createCap !== undefined && made >= createCap;
   // read as upsertProduct reads a row
   const s = (v: unknown, max = 200): string => (typeof v === 'string' ? v.trim().slice(0, max) : '');
   const read = rows.map((input) => {
@@ -406,7 +401,7 @@ export async function importCsvRows(
     if (r.sku) {
       const before = bySku.get(r.sku);
       if (!before && !r.name) continue; // a new product needs a name
-      if (!before && pastCap()) { capped?.push(i); continue; }
+      if (!before && pastCap()) continue;
       if (!before) made += 1;
       const id = before?.id ?? newId();
       // upsertProduct's own statement: atomic on the UNIQUE(store_id, sku) partial index
@@ -454,7 +449,7 @@ export async function importCsvRows(
         product = existing;
       } else {
         if (!r.name) continue; // a new product needs a name
-        if (pastCap()) { capped?.push(i); continue; }
+        if (pastCap()) continue;
         made += 1;
         const id = newId();
         stmts = [stmt(env, `INSERT INTO products (id, store_id, name, brand, sku, barcode, price) VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -484,7 +479,7 @@ export async function importCsvRows(
     statements.push(...stmts);
   }
   await flush();
-  if (canSetSupplier) await writeSupplierFields(env, storeId, sourced.filter((s) => written[s.row]).map(({ id, supplier, cost }) => ({ id, supplier, cost })));
+  await writeSupplierFields(env, storeId, sourced.filter((s) => written[s.row]).map(({ id, supplier, cost }) => ({ id, supplier, cost })));
   return written;
 }
 

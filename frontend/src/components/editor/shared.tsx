@@ -20,6 +20,7 @@ const TOOLS: { id: EditorTool; label: string; icon: string; group?: string }[] =
   { id: 'aisle', label: 'Aisle / Zone', icon: '▣', group: 'mark' },
   { id: 'entrance', label: 'Entrance', icon: '⬆', group: 'point' },
   { id: 'poi', label: 'Interest points', icon: '★', group: 'point' },
+  { id: 'label', label: 'Add label', icon: 'T', group: 'point' },
   { id: 'product', label: 'Add item group', icon: '🧺', group: 'point' },
 ];
 
@@ -39,6 +40,7 @@ export const TOOL_HINTS: Partial<Record<EditorTool, string>> = {
   aisle: 'Drag to draw an aisle / zone rectangle (click for a default size) · label it in the panel',
   entrance: 'Click to place the entrance marker',
   poi: 'Click to place a point of interest',
+  label: 'Click to place a label · type what it says in the panel',
   product: 'Click a shelf to add an item group to it · switch to Single for one item · Esc cancels',
 };
 
@@ -48,8 +50,11 @@ export type SaveState = 'saved' | 'saving' | 'dirty' | 'error';
 
 /** How the editor's parts file a change to the floor's elements: 'begin'
  *  snapshots undo history at a gesture's start, 'live' applies silently while
- *  it streams, 'push' snapshots and applies. */
-export type ChangeElements = (next: MapElement[], mode: 'begin' | 'live' | 'push', label?: string) => void;
+ *  it streams, 'push' snapshots and applies. A slider or a typed field is a
+ *  gesture too (editor/useFieldEdit). */
+export type EditMode = 'begin' | 'live' | 'push';
+
+export type ChangeElements = (next: MapElement[], mode: EditMode, label?: string) => void;
 
 export const HISTORY_CAP = 100;
 

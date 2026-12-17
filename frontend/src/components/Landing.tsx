@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import Map3D from './Map3D';
-import GridHero, { BlockText } from './GridHero';
+import GridHero from './GridHero';
 import { PlanogramSvg } from './ShelfDetail';
 import { compactFilledLayout, computeShelfLayout, photoTurn, stockedLayout, type ShelfLayout, type ShelfSlot } from '../lib/shelfLayout';
 import { buildGroupPins } from '../lib/itemGroups';
@@ -16,11 +16,15 @@ import PricingModal from './PricingModal';
 import { useExamplePayloads, type ExampleLoad } from './useExamplePayloads';
 import { useTheme } from '../theme';
 
-/** The homepage examples — the three example stores on item.place, opened as
- *  no-account sandbox copies from the hero. A database without them (a fresh
- *  local one) shows the hero without them. */
+/** The example the hero shows — the first of them, and the largest. One
+ *  store, not a rotation: it has the one way in, its own store view. */
+const HERO = { slug: 'walmart-example', name: 'Walmart Example', kind: 'Supercenter' };
+
+/** The homepage examples — the three example stores on item.place. The hero
+ *  shows one; all three are searched for the planogram band's shelves. A
+ *  database without them (a fresh local one) shows the page without them. */
 const EXAMPLES = [
-  { slug: 'walmart-example', name: 'Walmart Example', kind: 'Supercenter' },
+  HERO,
   { slug: 'home-depot-example', name: 'Home Depot Example', kind: 'Hardware Store' },
   { slug: 'convenience-store-example', name: 'Convenience Store Example', kind: 'Convenience Store' },
 ];
@@ -32,8 +36,6 @@ const EXAMPLE_SLUGS = EXAMPLES.map((ex) => ex.slug);
 const HERO_SPIN_RAD = 0.5;
 const HERO_SPIN_MS = 2600;
 const DEMO_EVERY_MS = 5000;
-/** How long each example holds the hero before the carousel moves on. */
-const SLIDE_MS = 8000;
 
 /** What the hero is showing: an item, the group its pin stands for, and the
  *  route from the entrance. */
@@ -398,77 +400,35 @@ export function ShelfCard({ pick }: { pick: PlanogramPick }) {
   );
 }
 
-/** The hero visual cycles the live examples; each carries edit + view actions. */
-function HeroCarousel({ loads, onRetry }: { loads: Record<string, ExampleLoad>; onRetry: () => void }) {
-  const [idx, setIdx] = useState(0);
-  const [paused, setPaused] = useState(false);
-
-  // rotate through the examples until the visitor takes over
-  const reduced =
-    typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-  // one countdown per example, restarted by every slide change: a manual ‹ ›
-  // or tab click always gets its full turn, where a free-running interval
-  // could move on again a moment later
-  useEffect(() => {
-    if (paused || reduced) return;
-    const t = window.setTimeout(() => setIdx((i) => (i + 1) % EXAMPLES.length), SLIDE_MS);
-    return () => window.clearTimeout(t);
-  }, [idx, paused, reduced]);
-
-  const current = EXAMPLES[idx];
-  const load = loads[current.slug];
-  const data = load?.status === 'ready' ? load.data : null;
-  const go = (dir: number) => setIdx((i) => (i + dir + EXAMPLES.length) % EXAMPLES.length);
-
+/** The hero visual: one example store, live — and the one way into it, the
+ *  store view. (It used to turn through all three; the other examples are on
+ *  Find a store, and a store's own page still offers a copy to edit.) */
+function HeroExample({ load, onRetry }: { load: ExampleLoad; onRetry: () => void }) {
+  const data = load.status === 'ready' ? load.data : null;
   return (
-    <div
-      className="hero-visual"
-      onPointerEnter={() => setPaused(true)}
-      onPointerLeave={() => setPaused(false)}
-    >
+    <div className="hero-visual">
       {data ? (
-        <HeroMap key={current.slug} data={data} kind={current.kind} />
+        <HeroMap data={data} kind={HERO.kind} />
       ) : (
-        // never a silent blank slide: say so, and offer another go
+        // never a silent blank: say so, and offer another go
         <div className="hero-wait" role="status">
-          {load?.status === 'failed' ? (
+          {load.status === 'failed' ? (
             <>
               <p>This example didn't load.</p>
               <button className="btn sm" onClick={onRetry}>Try again</button>
             </>
           ) : (
-            <p>Loading {current.name}…</p>
+            <p>Loading {HERO.name}…</p>
           )}
         </div>
       )}
-      <div className="hero-carousel">
-        <div className="hero-carousel-nav">
-          <button aria-label="Previous example" onClick={() => go(-1)}>‹</button>
-          <div className="hero-dots" role="tablist" aria-label="Example stores">
-            {EXAMPLES.map((ex, i) => (
-              <button
-                key={ex.slug}
-                role="tab"
-                aria-selected={i === idx}
-                className={i === idx ? 'active' : ''}
-                title={ex.name}
-                onClick={() => setIdx(i)}
-              >
-                {ex.name}
-              </button>
-            ))}
-          </div>
-          <button aria-label="Next example" onClick={() => go(1)}>›</button>
+      {data && (
+        <div className="hero-actions">
+          <Link className="btn primary sm" to={`/s/${HERO.slug}`} title="Opens this store as its shoppers see it: search, routes, shelf planograms">
+            ▶ View live
+          </Link>
         </div>
-        {data && (
-          <div className="hero-carousel-actions">
-            <Link className="btn primary sm" to={`/try/${current.slug}`} title="Opens this store as a sandbox copy in the editor">
-              ⧉ Edit a copy
-            </Link>
-            <Link className="btn sm" to={`/s/${current.slug}`}>▶ View live</Link>
-          </div>
-        )}
-      </div>
+      )}
     </div>
   );
 }
@@ -491,7 +451,7 @@ export default function Landing() {
   const picks = usePlanogramPicks(payloads);
 
   // how much of the first screen sits above the hero — the hero is sized to
-  // what is left, so its carousel bar ends inside the first screen
+  // what is left, so its button ends inside the first screen
   const heroRef = useRef<HTMLElement>(null);
   useEffect(() => {
     const hero = heroRef.current;
@@ -514,17 +474,17 @@ export default function Landing() {
       <p className="hero-tagline">Customer facing maps and planograms.</p>
 
       <section className="hero" ref={heroRef}>
-        <HeroCarousel loads={loads} onRetry={retry} />
+        <HeroExample load={loads[HERO.slug]} onRetry={retry} />
         <div className="hero-cta">
-          <Link to={user ? '/dashboard' : '/try/blank'} className="btn primary" aria-label="Create a Map">
-            <BlockText text="Create a Map" cell={4} />
+          <Link to={user ? '/dashboard' : '/try/blank'} className="btn primary">
+            Create a Map
           </Link>
           <Link className="btn" to="/why" title="Four short reasons — with pictures">
             Why map a Store?
           </Link>
           <button
             className="btn"
-            title="The free plan is yours for good: one store, 500 products, planograms, low-stock alerts and QR printouts · the membership is $20 a year after a 30-day free trial"
+            title="The free plan is yours for good: every store, every product, planograms, low-stock alerts and QR printouts · the membership adds 10 GB of photos and store analytics insights for $20 a year after a 30-day free trial"
             onClick={() => setPricingOpen(true)}
           >
             See plans — there’s a free one

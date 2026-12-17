@@ -2,7 +2,7 @@
  *  turned, a rect drawn. */
 import { describe, it, expect } from 'vitest';
 import {
-  committedRect, draggedOffset, handleInteraction, movedVertex, panDrag, pinchViewport,
+  committedRect, draggedOffset, HANDLE_HALF_PX, handleInteraction, handleReach, movedVertex, panDrag, pinchViewport,
   rectBetween, resizePointer, rotatedPoly, rotatedRect, startPinch, zoomAbout,
 } from './mapGestures';
 import { rotateRectTo, screenToWorld, type Viewport, type WorldPt } from './geometry';
@@ -262,5 +262,29 @@ describe('movedVertex — dragging an endpoint of a line', () => {
   it('is only for lines: anything else comes back as it went', () => {
     const shelf = rect({ x: 0, y: 0, w: 4, h: 2, rot: 0 });
     expect(movedVertex(shelf, 0, { x: 9, y: 9 })).toBe(shelf);
+  });
+});
+
+describe('handleReach — how far a selection’s handle can be reached from', () => {
+  // the corners of a shelf 10 m by 2 m, in metres: at 20 px to the metre, 200 px apart along it and 40 px across
+  const corners = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 2 }, { x: 0, y: 2 }];
+
+  it('with a mouse, a handle is what it shows', () => {
+    expect(handleReach(corners, 20, HANDLE_HALF_PX, false)).toEqual([4.5, 4.5, 4.5, 4.5]);
+  });
+
+  it('under a finger the target spreads to 22 px each way — and never past 45 % of the way to the next handle, so no two meet', () => {
+    // 40 px between the rows: 18 each way leaves 4 px between two targets
+    expect(handleReach(corners, 20, 5.5, true)).toEqual([18, 18, 18, 18]);
+    // 5 m apart (100 px): the full 22
+    expect(handleReach([{ x: 0, y: 0 }, { x: 5, y: 0 }], 20, 5.5, true)).toEqual([22, 22]);
+    // 0.4 m apart (8 px — a wall, zoomed out): never less than it shows — wider, the two would overlap
+    expect(handleReach([{ x: 0, y: 0 }, { x: 0.4, y: 0 }], 20, 5.5, true)).toEqual([5.5, 5.5]);
+    // a handle with no neighbour (a point’s turn handle): nothing to stay clear of
+    expect(handleReach([{ x: 0, y: 0 }], 20, 6, true)).toEqual([22]);
+  });
+
+  it('is so many pixels, not metres: the same shelf zoomed in three times has room for the full target', () => {
+    expect(handleReach(corners, 60, 5.5, true)).toEqual([22, 22, 22, 22]);
   });
 });

@@ -46,17 +46,22 @@ describe('WhyMap', () => {
     });
   });
 
-  it('promotes the free plan as something to use: what it holds, and that it lasts', () => {
+  it('promotes the free plan as something to use: what it holds, that it lasts — and the two things the membership adds', () => {
     renderPage();
-    expect(screen.getByText(/One store, up to 500 products, planograms, low-stock alerts and QR codes to print by the door: free, for good/)).toBeInTheDocument();
-    expect(screen.getByText('One store, 500 products')).toBeInTheDocument();
+    expect(screen.getByText(/Every store, every product, planograms, low-stock alerts and QR codes to print by the door: free, for good/)).toBeInTheDocument();
+    expect(screen.getByText('Every store, every product')).toBeInTheDocument();
+    expect(screen.getByText('10 GB of photos')).toBeInTheDocument();
+    expect(screen.getByText('Store analytics insights')).toBeInTheDocument();
     expect(screen.getByText(/30 days free, no card/)).toBeInTheDocument();
     expect(screen.getByText('Member · $20 a year')).toBeInTheDocument();
   });
 
-  it('starts a map without an account, or from the dashboard once signed in; and shows the plans on request', () => {
+  it('starts a map without an account, or from the dashboard once signed in — its name in ordinary letters; and shows the plans on request', () => {
     renderPage();
-    expect(screen.getByRole('link', { name: 'Create a Map' })).toHaveAttribute('href', '/try/blank');
+    const create = screen.getByRole('link', { name: 'Create a Map' });
+    expect(create).toHaveAttribute('href', '/try/blank');
+    expect(create.textContent).toBe('Create a Map'); // none of the wordmark's blocks
+    expect(create.querySelector('svg')).toBeNull();
     cleanup();
     renderPage({ id: 'u1', email: 'a@b.co', name: 'Ana', avatar_url: '', provider: 'email' });
     expect(screen.getByRole('link', { name: 'Create a Map' })).toHaveAttribute('href', '/dashboard');

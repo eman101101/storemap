@@ -306,12 +306,10 @@ describe('duplicating a store', () => {
     const smallStatements = await duplicate(small);
     const bigStatements = await duplicate(big);
     // It used to be one query per floor and one per product. Now: the session
-    // and role lookups, the slug check, one count of its products (for the
-    // free plan's limits — which ask nothing more where no plan is for sale),
-    // five bulk reads, one batch, the clone, and the audit entry that says
-    // who made it.
+    // and role lookups, the slug check, five bulk reads, one batch, the clone,
+    // and the audit entry that says who made it.
     expect(bigStatements.length).toBe(smallStatements.length);
-    expect(bigStatements.length).toBe(14);
+    expect(bigStatements.length).toBe(13);
     expect(bigStatements.filter((s) => s.startsWith('batch')).length).toBeGreaterThan(0);
     // …and the elements of all its floors really did come from ONE query
     expect(api.sql.filter((s) => s.startsWith('SELECT * FROM map_elements WHERE floor_id IN (SELECT')).length).toBeGreaterThan(0);

@@ -374,16 +374,29 @@ describe('ShelfDetail', () => {
     expect(shopped.textContent).not.toContain('just outside');
   });
 
-  it('editor: the Row height slider persists via onRowHeightChange', () => {
+  it('editor: the Row height and Length sliders report through their callbacks — and a drag of either is one gesture: it begins, streams, and is filed once at release', () => {
     const shelf = parseElement(row);
-    let rowH: number | null = null;
+    const rowHeights: [number, string | undefined][] = [];
+    const lengths: [number, string | undefined][] = [];
     const { container } = render(
-      <ShelfDetail shelf={shelf} pins={[]} onClose={() => {}} editing onRowHeightChange={(v) => (rowH = v)} />
+      <ShelfDetail
+        shelf={shelf} pins={[]} onClose={() => {}} editing
+        onRowHeightChange={(v, mode) => rowHeights.push([v, mode])}
+        onShelfResize={(v, mode) => lengths.push([v, mode])}
+      />
     );
-    const slider = container.querySelector('input[type="range"][min="64"]') as HTMLInputElement;
-    expect(slider).toBeTruthy();
-    fireEvent.change(slider, { target: { value: '160' } });
-    expect(rowH).toBe(160);
+    const rowHeight = container.querySelector('input[type="range"][min="64"]') as HTMLInputElement;
+    const length = container.querySelector('input[type="range"][min="0.5"]') as HTMLInputElement;
+    expect(rowHeight).toBeTruthy();
+    expect(length).toBeTruthy();
+    fireEvent.change(rowHeight, { target: { value: '160' } });
+    fireEvent.change(rowHeight, { target: { value: '180' } });
+    fireEvent.pointerUp(window);
+    expect(rowHeights).toEqual([[160, 'begin'], [180, 'live'], [180, 'push']]);
+    fireEvent.change(length, { target: { value: '12.3' } });
+    fireEvent.change(length, { target: { value: '14' } });
+    fireEvent.keyUp(window);
+    expect(lengths).toEqual([[12.3, 'begin'], [14, 'live'], [14, 'push']]);
   });
 
   it('editor: the toolbar offers ＋ Add item and the facing panel has no add-another button', () => {

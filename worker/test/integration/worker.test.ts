@@ -8,7 +8,6 @@ import { createHmac } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startServer, type SignedIn, type TestServer } from '../harness';
 import { FREE_PHOTO_BYTES, PLAN_PHOTO_BYTES } from '../../src/photos';
-import { FREE_PLAN } from '../../src/config';
 import { saveIntegration, removeIntegration } from '../../src/shopify';
 import { AVIF, JPEG, LINE_ART_BYTES, NOT_LINE_ART_BYTES, REFUSED } from '../helpers/images';
 import { stripeFake } from '../helpers/stripe';
@@ -89,7 +88,7 @@ describe('sign-in and sessions', () => {
     expect(me.user).toBeNull();
     expect(me.providers).toEqual({
       hanko: false, hankoApiUrl: '',
-      membership: { available: false, trialDays: 30, gb: 10, prices: { year: { priceCents: 2000 }, month: { priceCents: null } }, free: { stores: 1, products: 500, limited: false } },
+      membership: { available: false, trialDays: 30, gb: 10, priceCents: 2000 },
     });
   });
 
@@ -361,15 +360,12 @@ describe('the membership', () => {
     return billing.fetch('/api/webhooks/stripe', { method: 'POST', headers: { 'content-type': 'application/json', 'stripe-signature': `t=${ts},v1=${sig}` }, body });
   };
 
-  it('is advertised once Stripe is configured, with what the free plan holds', async () => {
+  it('is advertised once Stripe is configured — one plan, a year, after a trial', async () => {
     const me = await billing.json('/api/auth/me');
-    expect(me.providers.membership).toEqual({
-      available: true, trialDays: 30, gb: 10, prices: { year: { priceCents: 2000 }, month: { priceCents: 200 } },
-      free: { stores: 1, products: 500, limited: true },
-    });
+    expect(me.providers.membership).toEqual({ available: true, trialDays: 30, gb: 10, priceCents: 2000 });
     // for sale once the key is set, though no Price was named: the app makes its own in Stripe
     expect(stripe.on('/products')).toEqual([]);
-    expect(await plan(alice)).toMatchObject({ state: 'free', active: false, renews_at: '', cancel_at: '', gb: 10, price_cents: 2000, trial_used: false, status: '' });
+    expect(await plan(alice)).toMatchObject({ state: 'free', active: false, renews_at: '', cancel_at: '', gb: 10, price_cents: 2000, trial_used: false, status: '', limited: true });
   });
 
   it("an account's first checkout is its free trial: 30 days, and no card asked for", async () => {
@@ -378,7 +374,7 @@ describe('the membership', () => {
     // the membership's product was made in Stripe for it, as Managed Payments needs it
     const product = stripe.on('/products')[0];
     expect(product.apiVersion).toBe('2026-02-25.preview');
-    expect(Object.fromEntries(product.body)).toMatchObject({ tax_code: 'txcd_10103001', 'default_price_data[unit_amount]': '2000', 'default_price_data[recurring][interval]': 'year' });
+    expect(Object.fromEntries(product.body)).toMatchObject({ name: 'StoreMap membership', tax_code: 'txcd_10103001', 'default_price_data[unit_amount]': '2000', 'default_price_data[recurring][interval]': 'year' });
     // and the checkout is a Managed Payments subscription on its Price, recorded before it was asked for
     const asked = stripe.on('/checkout/sessions')[0];
     expect(asked.apiVersion).toBe('2026-02-25.preview');
@@ -391,7 +387,6 @@ describe('the membership', () => {
     expect(asked.body.get('payment_method_collection')).toBe('if_required');
     // with no card behind it the trial simply ends: nothing is ever charged unasked
     expect(asked.body.get('subscription_data[trial_settings][end_behavior][missing_payment_method]')).toBe('cancel');
-    expect(asked.body.get('subscription_data[metadata][interval]')).toBe('year');
 
     // the customer pays on Stripe's page; another account cannot confirm Alice's checkout — refused as not theirs (403), not as a failed call
     stripe.pay(started.sessionId);
@@ -399,7 +394,7 @@ describe('the membership', () => {
 
     const confirmed = await confirm(alice, started.sessionId);
     expect(confirmed.status).toBe(200);
-    expect((JSON.parse(await confirmed.text())).membership).toMatchObject({ state: 'trial', active: true, interval: 'year', trial_used: true, status: 'trialing' });
+    expect((JSON.parse(await confirmed.text())).membership).toMatchObject({ state: 'trial', active: true, trial_used: true, status: 'trialing' });
     const after = await userRowOn(billing, alice.user.id);
     expect(after).toMatchObject({
       photo_plan_active: 1, photo_bytes_quota: PLAN_PHOTO_BYTES, stripe_customer_id: stripe.sessions.get(started.sessionId)!.customer, photo_bytes_used: 0,
@@ -418,7 +413,7 @@ describe('the membership', () => {
     Object.assign(subscription, { status: 'active', trial_end: null, current_period_end: paid, cancel_at: null });
     const converted = await send({ type: 'customer.subscription.updated', data: { object: { id: subscription.id, customer: subscription.customer, status: 'active' } } });
     expect((JSON.parse(await converted.text())).result).toMatchObject({ handled: true, userId: alice.user.id });
-    expect(await plan(alice)).toMatchObject({ state: 'member', active: true, trial_ends_at: '', renews_at: new Date(paid * 1000).toISOString(), interval: 'year', status: 'active' });
+    expect(await plan(alice)).toMatchObject({ state: 'member', active: true, trial_ends_at: '', renews_at: new Date(paid * 1000).toISOString(), status: 'active' });
     // the account has had its trial, for good
     expect((await userRowOn(billing, alice.user.id)).membership_trial_used_at).not.toBe('');
 
@@ -462,27 +457,20 @@ describe('the membership', () => {
     expect(await plan(alice)).toMatchObject({ state: 'free', active: false, renews_at: '', cancel_at: '', trial_ends_at: '' });
     expect(after.membership_trial_used_at).not.toBe('');
 
-    // back for more: the trial has been had, so a checkout now takes payment at once — a year, or a month
-    const year = (await checkout(alice, { requestKey: '9b1e6c40-3d2a-4a55-9f10-000000000002' }).then((r) => r.json())) as { sessionId: string };
-    const askedYear = stripe.on('/checkout/sessions').at(-1)!.body;
-    expect(askedYear.get('line_items[0][price]')).toBe(stripe.prices.get(stripe.sessions.get(year.sessionId)!.priceId)!.id);
-    expect(askedYear.get('subscription_data[trial_period_days]')).toBeNull();
-    expect(askedYear.get('payment_method_collection')).toBeNull();
-    const month = (await checkout(alice, { interval: 'month' }).then((r) => r.json())) as { sessionId: string };
-    const askedMonth = stripe.on('/checkout/sessions').at(-1)!.body;
-    expect(stripe.prices.get(stripe.sessions.get(month.sessionId)!.priceId)!.recurring.interval).toBe('month');
-    expect(askedMonth.get('subscription_data[metadata][interval]')).toBe('month');
-    // and the year's link, still open, is put by at Stripe: one checkout open at a time
-    expect(stripe.sessions.get(year.sessionId)!.status).toBe('expired');
+    // back for more: the trial has been had, so a checkout now takes payment at once
+    const again = (await checkout(alice, { requestKey: '9b1e6c40-3d2a-4a55-9f10-000000000002' }).then((r) => r.json())) as { sessionId: string };
+    const asked = stripe.on('/checkout/sessions').at(-1)!.body;
+    expect(asked.get('line_items[0][price]')).toBe(stripe.prices.get(stripe.sessions.get(again.sessionId)!.priceId)!.id);
+    expect(asked.get('subscription_data[trial_period_days]')).toBeNull();
+    expect(asked.get('payment_method_collection')).toBeNull();
 
-    // Bob has had no trial: his first checkout is one, on the month's Price — unless he skips it
-    const bobs = (await checkout(bob, { interval: 'month' }).then((r) => r.json())) as { sessionId: string };
+    // Bob has had no trial: his first checkout is one — there is no asking past it, whatever the request says
+    const bobs = (await checkout(bob, { requestKey: '9b1e6c40-3d2a-4a55-9f10-000000000003', skipTrial: true }).then((r) => r.json())) as { sessionId: string };
     expect(stripe.on('/checkout/sessions').at(-1)!.body.get('subscription_data[trial_period_days]')).toBe('30');
-    expect(stripe.on('/checkout/sessions').at(-1)!.body.get('subscription_data[metadata][interval]')).toBe('month');
-    const skipped = (await checkout(bob, { interval: 'month', skipTrial: true }).then((r) => r.json())) as { sessionId: string };
-    expect(stripe.on('/checkout/sessions').at(-1)!.body.get('subscription_data[trial_period_days]')).toBeNull();
-    expect(stripe.on('/checkout/sessions').at(-1)!.body.get('subscription_data[metadata][interval]')).toBe('month');
-    expect(skipped.sessionId).not.toBe(bobs.sessionId);
+    // and the link of a second attempt, the first still open, is put by at Stripe: one checkout open at a time
+    const second = (await checkout(bob, { requestKey: '9b1e6c40-3d2a-4a55-9f10-000000000004' }).then((r) => r.json())) as { sessionId: string };
+    expect(stripe.sessions.get(bobs.sessionId)!.status).toBe('expired');
+    expect(second.sessionId).not.toBe(bobs.sessionId);
   });
 
   it('refuses to sell a membership whose Price is not the advertised one', async () => {
@@ -506,79 +494,55 @@ describe('the membership', () => {
   });
 });
 
-/* ---- the free plan's limits, where memberships are on sale ---- */
+/* ---- what the membership is, where it is on sale: the analytics insights (and, in photos.ts, room for photos) — and nothing else ---- */
 
-describe("the free plan's limits", () => {
+describe('the free plan, where memberships are on sale', () => {
   let shop: TestServer;
   let dave: SignedIn;
 
   beforeAll(async () => {
-    // Stripe configured and the Prices named, so the limits are in force — and
-    // Stripe is never asked: nobody here tries to pay
+    // Stripe configured, so the membership's one gate is in force — and Stripe
+    // is never asked: nobody here tries to pay
     shop = await startServer({ STRIPE_SECRET_KEY: 'sk_test_integration', STRIPE_YEAR_PRICE_ID: 'price_year', STRIPE_API_BASE: 'http://127.0.0.1:9/v1' });
     dave = await shop.signIn('dave@example.com');
   }, 120_000);
   afterAll(async () => { await shop?.close(); });
 
-  it('hold the account to one store — and to the products it may add, never to what it already has', async () => {
-    const first = await dave.json('/api/stores', { method: 'POST', headers: JSONH, body: JSON.stringify({ name: 'The one shop' }) });
-    expect(first.store.name).toBe('The one shop');
-    const second = await dave.fetch('/api/stores', { method: 'POST', headers: JSONH, body: JSON.stringify({ name: 'A second shop' }) });
-    expect(second.status).toBe(402);
-    expect(await second.json()).toMatchObject({ error: 'The free plan holds 1 store. Join to add more.', upgrade: true, limit: 'stores' });
+  const post = (path: string, body: unknown) => dave.fetch(path, { method: 'POST', headers: JSONH, body: JSON.stringify(body) });
 
-    // the account is one product short of the free plan's 500
+  it('is every store, every product, the team, a key, the feeds and a supplier — a second store and a file of 600 products, none of it refused', async () => {
+    const first = await dave.json('/api/stores', { method: 'POST', headers: JSONH, body: JSON.stringify({ name: 'The first shop' }) });
+    expect((await post('/api/stores', { name: 'A second shop' })).status).toBe(201);
+    expect(((await dave.json('/api/auth/me')).user.membership)).toMatchObject({ state: 'free', active: false, limited: true });
     const storeId = first.store.id as string;
-    const rows = Array.from({ length: FREE_PLAN.products - 1 }, (_, i) => shop.env.DB.prepare('INSERT INTO products (id, store_id, name, sku) VALUES (?, ?, ?, ?)').bind(`p${i}`, storeId, `Product ${i}`, `SKU-${i}`));
-    for (let i = 0; i < rows.length; i += 50) await shop.env.DB.batch(rows.slice(i, i + 50));
-    const made = await dave.json(`/api/stores/${storeId}/products`, { method: 'POST', headers: JSONH, body: JSON.stringify({ name: 'The last one in' }) });
-    expect(made.product.name).toBe('The last one in');
-    const over = await dave.fetch(`/api/stores/${storeId}/products`, { method: 'POST', headers: JSONH, body: JSON.stringify({ name: 'One too many' }) });
-    expect(over.status).toBe(402);
-    expect(await over.json()).toMatchObject({ limit: 'products', upgrade: true });
-    // what is there can still be changed, and removed — and the map says how full the plan is
-    expect((await dave.fetch(`/api/products/${made.product.id}`, { method: 'PATCH', headers: JSONH, body: JSON.stringify({ price: 2.5 }) })).status).toBe(200);
-    const me = (await dave.json('/api/auth/me')).user.membership;
-    expect(me).toMatchObject({ state: 'free', limited: true, stores: { used: 1, max: 1 }, products: { used: 500, max: 500 } });
 
-    // an import goes on updating what the store has; only its new products are held back
-    const csv = 'name,sku,price\r\nThe last one in,,9\r\nA newcomer,NEW-1,3\r\nAnother,NEW-2,3\r\n';
+    // a file of 600 new products goes in whole — the free plan once held 500 — and says who they are bought from
+    const csv = `name,sku,price,supplier\r\n${Array.from({ length: 600 }, (_, i) => `Product ${i},SKU-${i},2,Acme`).join('\r\n')}\r\n`;
     const imported = await dave.json(`/api/stores/${storeId}/integrations/csv`, { method: 'POST', headers: JSONH, body: JSON.stringify({ csv }) });
-    expect(imported).toMatchObject({ imported: 1, total: 3 });
-    expect(imported.errors.map((e: { row: number; error: string }) => [e.row, e.error])).toEqual([
-      [3, 'Not added: the free plan holds 500 products. Join to add the rest.'],
-      [4, 'Not added: the free plan holds 500 products. Join to add the rest.'],
-    ]);
-    // the copy of a store is a second store
-    expect((await dave.fetch(`/api/stores/${storeId}/duplicate`, { method: 'POST', headers: JSONH, body: '{}' })).status).toBe(402);
-  }, 30_000); // it fills a store to the plan's limit, row by row through D1: not a test of how fast
+    expect(imported).toMatchObject({ imported: 600, total: 600, errors: [], errors_more: 0 });
+    const n = async (sql: string, ...args: string[]) => ((await shop.env.DB.prepare(sql).bind(...args).first()) as { n: number }).n;
+    expect(await n('SELECT COUNT(*) AS n FROM products WHERE store_id = ?', storeId)).toBe(600);
+    expect(await n("SELECT COUNT(*) AS n FROM products WHERE store_id = ? AND supplier_id = (SELECT id FROM suppliers WHERE store_id = ? AND name = 'Acme')", storeId, storeId)).toBe(600);
 
-  it("keep the team, Shopify, the API keys and the search analytics to members — until one is given by hand", async () => {
+    expect((await post(`/api/stores/${storeId}/members/invite`, { email: 'mate@example.com', role: 'viewer' })).status).toBe(201);
+    expect((await post(`/api/stores/${storeId}/keys`, { name: 'Till' })).status).toBe(201);
+    expect((await post(`/api/stores/${storeId}/integrations/google`, { store_code: '1234' })).status).toBe(200);
+    expect((await post(`/api/stores/${storeId}/suppliers`, { name: 'Another supplier' })).status).toBe(201);
+  }, 30_000); // it imports 600 rows through D1: not a test of how fast
+
+  it('keeps the search analytics to members — until one is given by hand', async () => {
     const storeId = (await dave.json('/api/stores/mine')).stores[0].id as string;
-    const post = (path: string, body: unknown) => dave.fetch(path, { method: 'POST', headers: JSONH, body: JSON.stringify(body) });
-    /** The 402 a limit answers with, naming the limit — or the test fails on what came back. */
-    const refused = async (path: string, body: unknown, limit: string) => {
-      const res = await post(path, body);
-      expect(res.status, `${path}: ${limit}`).toBe(402);
-      expect(await res.json()).toMatchObject({ limit, upgrade: true });
-    };
-    await refused(`/api/stores/${storeId}/members/invite`, { email: 'mate@example.com', role: 'viewer' }, 'team');
-    await refused(`/api/stores/${storeId}/keys`, { name: 'Till' }, 'api_keys');
-    // refused before Shopify is asked anything about the token
-    await refused(`/api/stores/${storeId}/integrations/shopify`, { shop: 'acme.myshopify.com', token: 'shpat_x' }, 'shopify');
-    const searches = await dave.fetch(`/api/stores/${storeId}/analytics/search`);
-    expect(searches.status).toBe(402);
-    expect(((await searches.json()) as { limit: string }).limit).toBe('analytics');
+    const refused = await dave.fetch(`/api/stores/${storeId}/analytics/search`);
+    expect(refused.status).toBe(402);
+    expect(await refused.json()).toMatchObject({ error: 'Store analytics insights are part of the membership. Join to see them.', upgrade: true, limit: 'analytics' });
 
-    // a membership given by hand — member_until, a date in the database — opens all of it
+    // a membership given by hand — member_until, a date in the database — opens it
     await shop.env.DB.prepare("UPDATE users SET member_until = '2999-12-31' WHERE id = ?").bind(dave.user.id).run();
     expect(((await dave.json('/api/auth/me')).user.membership)).toMatchObject({ state: 'member', active: true, gifted_until: '2999-12-31' });
-    expect((await post(`/api/stores/${storeId}/members/invite`, { email: 'mate@example.com', role: 'viewer' })).status).toBe(201);
-    expect((await post('/api/stores', { name: 'A second shop' })).status).toBe(201);
-    expect((await post(`/api/stores/${storeId}/products`, { name: 'One more' })).status).toBe(201);
-    // the day it runs out, the limits are back — and nothing went anywhere
+    expect((await dave.fetch(`/api/stores/${storeId}/analytics/search`)).status).toBe(200);
+    // the day it runs out it is shut again — and nothing went anywhere
     await shop.env.DB.prepare("UPDATE users SET member_until = '2000-01-01' WHERE id = ?").bind(dave.user.id).run();
-    expect((await post('/api/stores', { name: 'A third shop' })).status).toBe(402);
+    expect((await dave.fetch(`/api/stores/${storeId}/analytics/search`)).status).toBe(402);
     expect((await dave.json('/api/stores/mine')).stores).toHaveLength(2);
   });
 });

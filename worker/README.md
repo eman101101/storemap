@@ -98,9 +98,10 @@ deploy button for other people's own copies is a separate project's business,
 and is not wired in this repository.
 
 After the deploy you get a `https://storemap.<your-subdomain>.workers.dev`
-URL — open it. On item.place the homepage hero cycles the three example
-stores (**View live** opens the shopper viewer, **Edit a copy — free** the
-no-account sandbox editor); they are not seeded into a new deployment. To
+URL — open it. On item.place the homepage hero shows one of the three example
+stores (**View live** opens the shopper viewer; **Edit map** on a store's own
+page opens the no-account sandbox editor); they are not seeded into a new
+deployment. To
 sign in and publish your own maps, use the sign-in modal (Hanko,
 once `HANKO_API_URL` is set). There is no built-in local login.
 
@@ -128,8 +129,8 @@ Everything has a working default; no setup is required to try it:
 | `PUBLIC_BASE_URL` | *(unset → request origin)* | canonical origin for share links + printed QR codes; set it to your custom domain when you attach one (a plain var in `wrangler.jsonc`) |
 | `SESSION_SECRET` | *(unset → generated + stored in D1)* | used only for a database that has no stored secret yet: one is generated on first boot so sessions survive across isolates; override with `npx wrangler secret put SESSION_SECRET` for strict control |
 | `HANKO_API_URL` | *(unset)* | Hanko sign-in (passkeys, email passcodes, social) — the tenant URL from the Hanko console; the token audience is the App URL (= `PUBLIC_BASE_URL` or the request origin), override with `HANKO_APP_URL`. The only built-in way to sign in — there is no local login |
-| `STRIPE_SECRET_KEY` | *(unset)* | the membership, sold through Stripe Checkout as a **Managed Payments** sale: Stripe is the merchant of record and sees to the sales tax, VAT and GST of it (`src/stripe.ts`). A secret key comes from the Stripe Dashboard's *Developers → API keys* page (`npx wrangler secret put STRIPE_SECRET_KEY`); it stays in the server's configuration and is in no answer, log line or page. With it set the membership is on sale — both intervals, $20 a year and $2 a month — and the first checkout makes the membership's products in Stripe, each with a tax code, and remembers their Prices. With it unset the membership is explained but not sold (`providers.membership.available` is false) **and the free plan's limits are not in force**: an instance that cannot take a payment cannot ask anyone to pay |
-| `STRIPE_YEAR_PRICE_ID`, `STRIPE_MONTH_PRICE_ID` | *(unset)* | optional: Prices made by hand, to sell by instead of the ones the app makes — an active $20.00 USD price billed yearly and an active $2.00 USD price billed monthly; `src/stripe.ts` checks each before selling by it |
+| `STRIPE_SECRET_KEY` | *(unset)* | the membership, sold through Stripe Checkout as a **Managed Payments** sale: Stripe is the merchant of record and sees to the sales tax, VAT and GST of it (`src/stripe.ts`). A secret key comes from the Stripe Dashboard's *Developers → API keys* page (`npx wrangler secret put STRIPE_SECRET_KEY`); it stays in the server's configuration and is in no answer, log line or page. With it set the membership is on sale — $20 a year, after a 30-day trial — and the first checkout makes the membership's product in Stripe, with a tax code, and remembers its Price. With it unset the membership is explained but not sold (`providers.membership.available` is false) **and nothing is withheld**: an instance that cannot take a payment cannot ask anyone to pay |
+| `STRIPE_YEAR_PRICE_ID` | *(unset)* | optional: a Price made by hand, to sell by instead of the one the app makes — an active $20.00 USD price billed yearly; `src/stripe.ts` checks it before selling by it |
 | `STRIPE_WEBHOOK_SECRET` | *(unset)* | signing secret of the endpoint at `/api/webhooks/stripe`, listening to `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `customer.subscription.created`, `.updated`, `.deleted`, `invoice.paid` and `invoice.payment_failed` (and `customer.subscription.trial_will_end`); without it webhook events are refused |
 | `STRIPE_API_VERSION` | *(unset → `2026-02-25.preview`)* | the API version every call names in `Stripe-Version`: by default the release Managed Payments was introduced in. Make the webhook endpoint with the same version |
 | `STRIPE_MANAGED_PAYMENTS` | *(unset → on)* | `off` sells without Managed Payments, for a business Stripe cannot be the merchant of record for — the tax of the sale is then the seller's to see to |
@@ -172,29 +173,32 @@ exactly as before (session cookie or Hanko sign-in).
 
 ## The membership, the free plan and photo metering
 
-Everyone has the **free plan for good** (`FREE_PLAN` in `src/config.ts`; who
-may do what is `src/membership.ts`): one store, 500 products, the owner alone
-— with planograms, low-stock alerts, QR printouts and counting stock part of
-it. The **membership** — $20.00 a year or $2.00 a month (`MEMBERSHIP` in
-`src/config.ts`) — lifts the limits: every store and product, the whole team,
-10 GB of photos, Shopify, API keys, search analytics, Google's feeds,
-suppliers and purchase orders, and the stock connectors.
+Everyone has the **free plan for good**: every store, every product, the whole
+team, Shopify, the API keys and the stock connectors, Google's feeds, the
+suppliers and purchase orders — and planograms, low-stock alerts, QR
+printouts and counting stock. The **membership** (`MEMBERSHIP` in
+`src/config.ts`) — $20.00 a year, after a 30-day trial — adds **two things,
+and nothing else**: room for photos, 10 GB against the free plan's 200 MB
+(`src/photos.ts`), and the store's **analytics insights**. `src/membership.ts`
+holds the one gate, `analyticsLocked`, on
+`GET /api/stores/:id/analytics/search`.
 
 The rule the limits follow: they stop an owner **adding** past them. Nothing
 already there is hidden, deleted or switched off, a shopper never meets one
 (the public map is never limited), and what is connected keeps running. A met
-limit answers **402** `{ error, upgrade: true, limit }` — `limit` is the
-feature's name — which the page reads as "show the plans". **They are in force
-only where memberships are sold**: without `STRIPE_SECRET_KEY` everything is
-as free as it was before the membership existed.
+limit answers **402** `{ error, upgrade: true }` — with `limit: "analytics"`
+where it is the insights — which the page reads as "show the plans". **They
+are in force only where memberships are sold**: without `STRIPE_SECRET_KEY`
+everything is as free as it was before the membership existed.
 
 The membership is a Stripe subscription, sold as a **Managed Payments**
 checkout (`src/stripe.ts`): Stripe is the merchant of record — it calculates
 and remits the sales tax, VAT and GST of each sale in the countries it covers,
 handles fraud, disputes and the buyer's transaction questions, and takes its
 standard processing fee **plus 3.5% of each successful payment** for doing so.
-`POST /api/auth/plan/checkout` (`{ interval: "year" | "month", skipTrial,
-returnPath, requestKey }`) sends the browser to Checkout, `/plan/confirm`
+`POST /api/auth/plan/checkout` (`{ returnPath, requestKey }`) sends the
+browser to Checkout — an account's first checkout is its trial, and every one
+after it takes payment; there is no way round that — `/plan/confirm`
 turns it on when it returns, `/plan/cancel` and `/plan/resume` set or clear
 *cancel at period end*. Cancelling runs to the end of the period paid for;
 when a membership ends the account goes back to the free plan and **nothing
@@ -219,13 +223,15 @@ event to arrive once, in order, or after the write before it:
   something at Stripe — making a product, cancelling or resuming, the portal
   link, ending a duplicate subscription: the parameters exactly as sent, and
   Stripe's answer once it came.
-- The membership's **products** are made in Stripe by the first checkout
+- The membership's **product** is made in Stripe by the first checkout
   (`POST /v1/products`, with `tax_code` — *Software as a service, business
   use* — and a `default_price_data` of the advertised terms) and remembered
-  in that table; a Price named in the environment is sold by instead. Either
+  in that table under a key that is a fingerprint of the whole request, terms
+  and wording; a Price named in the environment is sold by instead. Either
   way a Price is checked to be the advertised terms before anything is sold
-  by it. A change of terms makes a new product rather than moves a Price that
-  members are already on.
+  by it. A change to the terms or the words makes a new product rather than
+  moves a Price that members are already on — the one left behind is archived
+  in Stripe's dashboard.
 - The account carries the subscription's state as Stripe last said it
   (`users.membership_status`), with the moment it was read
   (`membership_synced_at`): a write lands only if nothing read later has
@@ -265,9 +271,9 @@ code; test mode and live mode are separate):
    change. Tax is added on top of the price unless the dashboard's *Tax
    settings → Include tax in prices* is on.
 
-As far as this pass knows none of these has been switched for item.place,
-and nothing here has run against real Stripe: every test stands a double in
-its place.
+On item.place the first checkout has run against real Stripe in its test
+mode — the product was made, and a Checkout Session — but no webhook endpoint
+is configured yet. Every test here stands a double in Stripe's place.
 
 **The trial.** An account's first checkout starts **30 free days and asks for
 no card** (`payment_method_collection=if_required`), once an account
@@ -283,9 +289,9 @@ membership runs through that day, whatever Stripe says:
 UPDATE users SET member_until = '2027-12-31' WHERE id = '<user id>';
 ```
 
-Do this for the accounts that must keep working **before**
-`STRIPE_SECRET_KEY` is set: the limits come into force for every other
-account the moment a deployment has it.
+Do this for the accounts that must have the analytics insights, or the photo
+room, **before** `STRIPE_SECRET_KEY` is set: both become the membership's for
+every other account the moment a deployment has it.
 
 `POST /api/auth/plan/portal` (signed in, 20/min) opens Stripe's **Customer
 Portal** — change card, see an invoice — for an account on the plan
@@ -370,7 +376,7 @@ or a count — so the ledger is the one history of the shop's stock
   quantity }], note }` — writes only the lines that differ from the book, each
   a movement whose reason says it was counted (`source` `stocktake`). Part of
   the free plan.
-- **Suppliers and purchase orders** (member-only) — `GET/POST
+- **Suppliers and purchase orders** — `GET/POST
   /api/stores/:id/suppliers`, `PATCH/DELETE …/suppliers/:supplierId`,
   `GET/POST /api/stores/:id/orders`, and `POST …/orders/:orderId/order`,
   `/receive`, `/cancel`. An order goes draft → ordered → received, or is
@@ -408,10 +414,8 @@ or a count — so the ledger is the one history of the shop's stock
   secret is made anew each time the address is saved and shown once; the server
   keeps only a sealed copy.
 
-Turning either on is the membership's (`memberOnly(…, 'api_keys')`, as an API
-key is); what is on keeps running whatever the account's standing afterwards —
-the hourly run, a read or a send by hand, the status and turning it off are
-never gated.
+Either is free to turn on, like an API key; what is on keeps running — the
+hourly run, a read or a send by hand, the status and turning it off.
 
 ## Google's local inventory feeds
 
@@ -434,9 +438,9 @@ quantity said. The token (`gf_…`) is the whole of the lock, as Google sends
 nothing but the address: it is long, lives in the path, is looked up by its
 hash, and can be changed (`POST /api/stores/:id/integrations/google/rotate`).
 A wrong token or file is a 404. Set up and changed on the store tab's Google
-panel (`GET/POST/DELETE /api/stores/:id/integrations/google`) — turning it on
-or changing it is the membership's (`memberOnly(…, 'feeds')`), and the address
-goes on answering whatever the account's standing afterwards.
+panel (`GET/POST/DELETE /api/stores/:id/integrations/google`), free to turn on
+and to change; the address goes on answering whatever the account's standing
+afterwards.
 
 ## Circuit breaker
 
@@ -512,7 +516,7 @@ status to a meaning:
 | --- | --- |
 | 400 | The request itself is wrong — a field missing or malformed. |
 | 401 | Not signed in, or no valid key. |
-| 402 | Payment needed: the photo storage is full, or a free plan's limit is met. The answer carries `upgrade: true`, and `limit` where it is a plan's. |
+| 402 | Payment needed: the photo storage is full, or the analytics insights were asked for by an account that is not a member. The answer carries `upgrade: true`, which the page reads as "show the plans". |
 | 403 | Signed in, and not allowed. |
 | 404 | The thing named is not there for this caller — a stranger's is as good as missing, so its existence is not given away. |
 | 409 | Refused by a state it is in (already on the plan; not paid yet; a map changed under a cursor). |
@@ -563,8 +567,8 @@ cd worker && npm run dev            # = wrangler dev --config ../wrangler.jsonc
 - **627 unit tests in 47 files**, over a D1 double backed by a real in-memory
   SQLite (`test/helpers/d1.ts`) — the Worker's SQL runs exactly as written.
   Crypto and sessions, Hanko and Access token verification, element
-  validation, CSV, the photo meter, the membership (the trial, the limits and
-  what is never gated) against a stand-in for Stripe's API — products and
+  validation, CSV, the photo meter, the membership (the trial, the one gate and
+  everything that is free) against a stand-in for Stripe's API — products and
   Prices, Checkout Sessions, subscriptions and the portal, honouring
   idempotency keys as Stripe does (`test/helpers/stripe.ts`; the same
   stand-in serves the integration and browser suites) — including a request
@@ -592,8 +596,8 @@ cd worker && npm run dev            # = wrangler dev --config ../wrangler.jsonc
 
 The same harness drives the Playwright suite in `e2e/` (15 journeys — among
 them the membership's: a first checkout's 30 free days with no card, the trial
-cancelled and the trial skipped to pay at once, a checkout whose answer is
-lost on the way and asked for again under the same name, and the plans where
+cancelled, an account that has had its trial paying a year at once, a checkout
+whose answer is lost on the way and asked for again under the same name, and the plans where
 Stripe is not configured).
 `npm run typecheck` (`tsc --noEmit`) is clean, and `npm run lint` (ESLint, flat
 config) reports no errors.

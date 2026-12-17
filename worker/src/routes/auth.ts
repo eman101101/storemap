@@ -1,7 +1,7 @@
 /** Auth routes (Hanko sign-in, session, the membership). */
 import { Hono } from 'hono';
 import type { Context } from 'hono';
-import type { AppEnv, Env, MembershipInterval } from '../config';
+import type { AppEnv, Env } from '../config';
 import { providersConfigured } from '../config';
 import { verifyOidcToken } from '../crypto';
 import { json, rateLimit, badRequest, fail } from '../http';
@@ -9,7 +9,6 @@ import { issueSession, clearSession, endSession, upsertUser, currentUser, requir
 import { getCookie } from 'hono/cookie';
 import { createMembershipCheckout, confirmMembershipCheckout, setMembershipCancellation, createPortalSession, membershipStatus, PlanError } from '../stripe';
 import { FREE_PHOTO_BYTES } from '../photos';
-import { standingFor } from '../membership';
 
 const app = new Hono<AppEnv>();
 
@@ -79,8 +78,8 @@ app.get('/me', async (c) => {
       id: u.id, email: u.email, name: u.name, avatar_url: u.avatar_url, provider: u.provider,
       photo_bytes_used: u.photo_bytes_used ?? 0,
       photo_bytes_quota: u.photo_bytes_quota ?? FREE_PHOTO_BYTES,
-      // the plan the account is on, and how much of the free plan's limits it has used
-      membership: { ...membershipStatus(u), ...(await standingFor(c.env, cfg, u.id)) },
+      // the plan the account is on; `limited`: memberships are on sale here, so what is the member's is withheld
+      membership: { ...membershipStatus(u), limited: cfg.stripe.enabled },
     } : null,
     providers: providersConfigured(cfg),
   });
@@ -102,26 +101,21 @@ function planFailure(c: Context, what: string, err: unknown, again: string): Res
   return fail(c, 502, again);
 }
 
-const intervalOf = (v: unknown): MembershipInterval | null => (v === 'year' || v === 'month' ? v : null);
-
 /** Start the subscription: the Stripe Checkout URL to send the browser to. An
- *  account's first checkout is its free trial — no card — unless it says to
- *  skip it. `interval` is how the member will pay: a year (the default) or a
- *  month. `requestKey` names this one attempt for the browser: sent again
- *  after a lost answer, it is answered with the link already made. */
+ *  account's first checkout is its free trial — no card; every one after it
+ *  takes payment. `requestKey` names this one attempt for the browser: sent
+ *  again after a lost answer, it is answered with the link already made. */
 app.post('/plan/checkout', planLimiter, requireAuth, async (c) => {
   const env = c.env as Env;
   const cfg = c.get('config');
   if (!cfg.stripe.enabled) return badRequest(c, 'The membership is not for sale on this instance');
   const u = c.get('user') as UserRow;
   if (u.photo_plan_active) return fail(c, 409, 'This account is already a member', { membership: membershipStatus(u) });
-  const body = await c.req.json().catch(() => ({}) as { interval?: unknown; skipTrial?: unknown; returnPath?: unknown; requestKey?: unknown });
-  const interval = intervalOf(body?.interval) ?? 'year';
+  const body = await c.req.json().catch(() => ({}) as { returnPath?: unknown; requestKey?: unknown });
   try {
     const session = await createMembershipCheckout(env, cfg.publicBaseUrl, {
       user: u,
-      interval,
-      trial: body?.skipTrial !== true && !u.membership_trial_used_at,
+      trial: !u.membership_trial_used_at,
       returnPath: body?.returnPath,
       requestKey: body?.requestKey,
     });
