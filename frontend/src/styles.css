@@ -1348,12 +1348,14 @@ html[data-mode='dark'] .gh-walker circle { stroke: #131518; }
 .hero-demo-chip b { color: var(--ink); font-size: 13px; }
 .hero-demo-chip .route-badge-x { flex-shrink: 0; }
 /* the hero's one button: into the example's store view. The strip it sits
-   on takes no touches of its own — the map stays draggable all round it */
-.hero-actions {
+   on takes no touches of its own — the map stays draggable all round it.
+   The name is the hero's own on purpose: `hero-actions` is the plain row of
+   buttons on the start, not-found and error screens, and carries no rule */
+.hero-view {
   position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 2;
   display: flex; justify-content: center; pointer-events: none;
 }
-.hero-actions .btn {
+.hero-view .btn {
   pointer-events: auto;
   padding: 7px 18px; font-size: 13.5px;
   box-shadow: 0 4px 18px rgba(0,0,0,0.18);
@@ -1366,7 +1368,7 @@ html[data-mode='dark'] .gh-walker circle { stroke: #131518; }
 @media (max-width: 640px) {
   .hero-store-pill { font-size: 13px; gap: 6px; }
   .hero-store-pill .muted { display: none; }
-  .hero-actions .btn { padding: 6px 14px; font-size: 12.5px; }
+  .hero-view .btn { padding: 6px 14px; font-size: 12.5px; }
 }
 
 /* ---------- Phone & tablet: keep every surface un-overlapped ---------- */

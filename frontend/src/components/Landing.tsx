@@ -423,7 +423,7 @@ function HeroExample({ load, onRetry }: { load: ExampleLoad; onRetry: () => void
         </div>
       )}
       {data && (
-        <div className="hero-actions">
+        <div className="hero-view">
           <Link className="btn primary sm" to={`/s/${HERO.slug}`} title="Opens this store as its shoppers see it: search, routes, shelf planograms">
             ▶ View live
           </Link>
