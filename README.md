@@ -162,10 +162,11 @@ then open http://localhost:8787.
   - **Place markers** are drawn icons in a circle — the way in, the way out, the
     service desk, the tills, the lift — one size on screen at every zoom; a place
     named for a department keeps the aisle's emoji
-  - **On a phone** the map gets the room: the bar lays out in two rows and carries
-    the 2D / 3D switch, the controls card sits in the map tools menu, the fitted
-    floor keeps clear of the tool rail and the panel's handle, and the resize
-    handles have finger-sized targets
+  - **On a phone** the map gets the room: the bar lays out in two rows — its first
+    line stays one line whatever the store and its floors are called, and several
+    floors scroll sideways — and carries the 2D / 3D switch, the controls card
+    sits in the map tools menu, the fitted floor keeps clear of the tool rail
+    and the panel's handle, and the resize handles have finger-sized targets
   - **Shelf tool + starter template** — drag shelf rows on the grid, or start a new
     map from the blank-shelves template (walls, entrance, labelled aisle rows)
   - **Trace a photo of your floor plan** — a drawing on paper, a plan on a screen:
@@ -271,7 +272,7 @@ bindings — so they need the SPA built first
 ```bash
 cd frontend
 npm run lint           # ESLint (flat config); react-hooks/exhaustive-deps is an error
-npm test               # 1155 tests in 88 files: coordinate transforms, hit-testing, resize/translate,
+npm test               # 1156 tests in 88 files: coordinate transforms, hit-testing, resize/translate,
                        # the pointer gestures of the 2D map and what it picks up, its place
                        # markers' icons and their reading for the 3D overlay, text labels,
                        # shelf planogram computation, element parse/serialise,

@@ -26,7 +26,7 @@ export function AddFloorButton({ storeId, onCreated }: { storeId: string; onCrea
   };
   return (
     <>
-      <button className="floor-tab" onClick={() => setOpen(true)} title="Add floor">＋</button>
+      <button className="floor-tab floor-add" onClick={() => setOpen(true)} title="Add floor">＋</button>
       {open && (
         <Modal title="Add a floor" onClose={() => setOpen(false)}>
           <form onSubmit={submit}>

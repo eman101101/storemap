@@ -146,6 +146,23 @@ describe('the editor’s top bar', () => {
     fireEvent.click(screen.getByRole('button', { name: '⌨ Controls' }));
     expect(onControls).toHaveBeenCalledTimes(1);
   });
+
+  it('keeps its first line together — the store, its floors, Undo, Redo and the map tools — with the tools menu outside it, free to take a line of its own', () => {
+    bar();
+    const line = document.querySelector('.editor-top > .bar-line') as HTMLElement;
+    expect(line.querySelector('.store-name')).toHaveTextContent(store.name);
+    expect(within(line).getByRole('button', { name: 'Ground floor' })).toBeInTheDocument();
+    expect(line.contains(button(/^Undo/))).toBe(true);
+    expect(line.contains(button('Redo'))).toBe(true);
+    expect(line.contains(button('Show map tools'))).toBe(true);
+    // on a phone the line stays one line whatever the names; the menu opens below it
+    expect(line.querySelector('.map-tools')).toBeNull();
+    expect(document.querySelector('.editor-top > .bar-line + .map-tools')).not.toBeNull();
+    // the way to one more floor is told apart from the floors it lists
+    const add = line.querySelector('button.floor-add');
+    expect(add).toHaveClass('floor-tab');
+    expect(add).toHaveAttribute('title', 'Add floor');
+  });
 });
 
 describe('the controls card', () => {

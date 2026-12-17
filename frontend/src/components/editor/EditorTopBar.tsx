@@ -2,9 +2,10 @@
  *  tools, the help — and, for a signed-in store, how the saving stands.
  *
  *  B16: on a phone it lays out in two rows (see the stylesheet): the store and its
- *  floors with Undo, Redo and the map tools; then the 2D / 3D switch (which
- *  over the map would take the map's own room — `view`), the help and the
- *  saving. Words give way to glyphs there; each button keeps its name. */
+ *  floors with Undo, Redo and the map tools — one line at any width, the names
+ *  giving way first; then the 2D / 3D switch (which over the map would take
+ *  the map's own room — `view`), the help and the saving. Words give way to
+ *  glyphs there; each button keeps its name. */
 import { useState } from 'react';
 import type { Floor, Store } from '../../types';
 import { Modal } from '../ui';
@@ -66,34 +67,38 @@ export function EditorTopBar({
   return (
     <>
       <div className="editor-top">
-        <span className="store-name">
-          {store.name}
-          {tryMode && <span className="try-chip" title="No account — your map is saved on this device only">sandbox</span>}
-        </span>
-        <div className="floor-tabs">
-          {floors.map((f) => (
-            <button key={f.id} className={`floor-tab ${f.id === floorId ? 'active' : ''}`} onClick={() => onSwitchFloor(f.id)}>
-              {f.name}
-            </button>
-          ))}
-          <AddFloorButton storeId={store.id} onCreated={onFloorCreated} />
+        {/* the bar's first line: on a phone it is one line at any width (see
+            the stylesheet) — the names give way before anything moves down */}
+        <div className="bar-line">
+          <span className="store-name">
+            {store.name}
+            {tryMode && <span className="try-chip" title="No account — your map is saved on this device only">sandbox</span>}
+          </span>
+          <div className="floor-tabs">
+            {floors.map((f) => (
+              <button key={f.id} className={`floor-tab ${f.id === floorId ? 'active' : ''}`} onClick={() => onSwitchFloor(f.id)}>
+                {f.name}
+              </button>
+            ))}
+            <AddFloorButton storeId={store.id} onCreated={onFloorCreated} />
+          </div>
+          <div className="spacer" style={{ flex: 1 }} />
+          <button className="btn sm" disabled={count.past === 0} onClick={onUndo} title={undoName} aria-label={undoName}>
+            <span className="bar-glyph" aria-hidden>↩</span><span className="bar-word">Undo{undoLabel && count.past > 0 ? `: ${undoLabel}` : ''}</span>
+          </button>
+          <button className="btn sm" disabled={count.future === 0} onClick={onRedo} title="Redo" aria-label="Redo">
+            <span className="bar-glyph" aria-hidden>↪</span><span className="bar-word">Redo</span>
+          </button>
+          <button
+            className="btn sm map-tools-toggle"
+            aria-expanded={mapToolsOpen}
+            aria-label={mapToolsOpen ? 'Hide map tools' : 'Show map tools'}
+            title={mapToolsOpen ? 'Hide map tools' : 'Show map tools'}
+            onClick={() => setMapToolsOpen((v) => !v)}
+          >
+            <Icon name="tools" />
+          </button>
         </div>
-        <div className="spacer" style={{ flex: 1 }} />
-        <button className="btn sm" disabled={count.past === 0} onClick={onUndo} title={undoName} aria-label={undoName}>
-          <span className="bar-glyph" aria-hidden>↩</span><span className="bar-word">Undo{undoLabel && count.past > 0 ? `: ${undoLabel}` : ''}</span>
-        </button>
-        <button className="btn sm" disabled={count.future === 0} onClick={onRedo} title="Redo" aria-label="Redo">
-          <span className="bar-glyph" aria-hidden>↪</span><span className="bar-word">Redo</span>
-        </button>
-        <button
-          className="btn sm map-tools-toggle"
-          aria-expanded={mapToolsOpen}
-          aria-label={mapToolsOpen ? 'Hide map tools' : 'Show map tools'}
-          title={mapToolsOpen ? 'Hide map tools' : 'Show map tools'}
-          onClick={() => setMapToolsOpen((v) => !v)}
-        >
-          <Icon name="tools" />
-        </button>
         <div className={`map-tools ${mapToolsOpen ? 'open' : ''}`}>
           <button
             className="btn sm"
@@ -134,8 +139,6 @@ export function EditorTopBar({
             <button className="btn sm phone-only" onClick={onControls} title="What a drag, a pinch and the keys do in the view that is open">⌨ Controls</button>
           )}
         </div>
-        {/* a phone's bar breaks here: a desk's goes on */}
-        <span className="bar-break" aria-hidden />
         {view && (
           <div className="bar-view" role="group" aria-label="View">
             <button className={!view.is3d ? 'active' : ''} aria-pressed={!view.is3d} onClick={() => view.onSwitch(false)} title="2D editor">
