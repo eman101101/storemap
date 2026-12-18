@@ -2,6 +2,7 @@
  *  shelf, or one new item), creating a group, and dropping an existing
  *  product onto a shelf. A group keeps ONE map pin — its first facing; every
  *  other facing is planogram-only and never draws as a pin. */
+import { FEATURES } from '../../lib/features';
 import { useCallback, useState, type Dispatch, type SetStateAction } from 'react';
 import type { EditorApi, LocalSession } from '../../localStore';
 import { GROUP_FACING_W, groupPrice } from '../../lib/itemGroups';
@@ -135,7 +136,8 @@ export function useProductPlacement({
     const created: Product[] = [];
     for (let i = 0; i < fresh.length; i += 6) {
       const made = await Promise.all(fresh.slice(i, i + 6).map(async (it, k) => {
-        const price = it.price !== '' && Number.isFinite(Number(it.price)) ? Number(it.price) : groupPrice(it.name, i + k);
+        // A14: while prices are off for now a new item is given none — the demo price waits with them
+      const price = !FEATURES.price ? null : it.price !== '' && Number.isFinite(Number(it.price)) ? Number(it.price) : groupPrice(it.name, i + k);
         try {
           const { product } = await apix.addProduct(store.id, {
             name: it.name,

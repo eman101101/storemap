@@ -48,7 +48,9 @@ describe('WhyMap', () => {
 
   it('promotes the free plan as something to use: what it holds, that it lasts — and the two things the membership adds', () => {
     renderPage();
-    expect(screen.getByText(/Every store, every product, planograms, low-stock alerts and QR codes to print by the door: free, for good/)).toBeInTheDocument();
+    // A14: low-stock alerts are not promised while the stock features are off for now
+    expect(screen.getByText(/Every store, every product, planograms, QR codes to print by the door: free, for good/)).toBeInTheDocument();
+    expect(screen.queryByText('Low-stock alerts')).toBeNull();
     expect(screen.getByText('Every store, every product')).toBeInTheDocument();
     expect(screen.getByText('10 GB of photos')).toBeInTheDocument();
     expect(screen.getByText('Store analytics insights')).toBeInTheDocument();

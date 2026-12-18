@@ -1,9 +1,10 @@
 import { useMemo } from 'react';
-import type { Floor, MapElement } from '../types';
+import { isShelfRect, type Floor, type MapElement } from '../types';
 import { fitCamera, MODERN_THEME, type Camera3D, type MapTheme } from '../lib/render3d';
 import type { WorldPt } from '../lib/geometry';
-import { aisleContents, aisleIcon, shelfContents, AISLE_REACH_M, SHELF_TOL_M } from '../lib/aisleInfo';
-import type { Pin } from '../lib/stocking';
+import { aisleContents, aisleIcon, aisleSign, shelfContents, AISLE_REACH_M, SHELF_TOL_M, type AisleSign } from '../lib/aisleInfo';
+import { shelfDepartments } from '../lib/departments';
+import { SHELF_STOCKING, type Pin } from '../lib/stocking';
 import { useGlScene } from './map3d/useGlScene';
 import { useSceneCamera } from './map3d/useSceneCamera';
 import { useCameraCommands } from './map3d/useCameraCommands';
@@ -30,7 +31,9 @@ interface Props {
    *  per-pin hit targets except the focused pins — the floor reads as clean
    *  fixtures + area labels instead of thousands of product blocks. */
   showItems?: boolean;
-  /** Draw the per-product blocks on shelf faces (off for clean, pin-free maps). */
+  /** A12: draw the per-product blocks on shelf faces. Off by default while
+   *  shelf photos are off for now (`SHELF_STOCKING`, lib/stocking.ts); also
+   *  off for clean, pin-free maps. */
   stockFaces?: boolean;
   /** Experimental: stock every shelf of a big floor — a full stack a pin, its
    *  photo included — instead of only the searched item's neighbourhood
@@ -81,7 +84,7 @@ interface Props {
   onUnavailable?: () => void;
 }
 
-export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, route, onPinClick, stockPins = [], showItems = true, stockFaces = true, fullStocking = false, camera, onCamera, tripStops, theme = MODERN_THEME, onElementClick, edit = false, grid = 0.25, selectedId, onSelectElement, highlightId = null, onElementDrag, onElementsChange, focusElement, fitSignal = 0, zoomCommand = null, wheelZoom = 'always', touchAction = 'none', locked = false, pickFilter = 'all', onUnavailable }: Props) {
+export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, route, onPinClick, stockPins = [], showItems = true, stockFaces = SHELF_STOCKING, fullStocking = false, camera, onCamera, tripStops, theme = MODERN_THEME, onElementClick, edit = false, grid = 0.25, selectedId, onSelectElement, highlightId = null, onElementDrag, onElementsChange, focusElement, fitSignal = 0, zoomCommand = null, wheelZoom = 'always', touchAction = 'none', locked = false, pickFilter = 'all', onUnavailable }: Props) {
   const { canvasRef, glCanvasRef, sceneRef, size, ready, failed, preparing, overlayContext } = useGlScene({ onUnavailable });
   // the camera is fitted to the canvas's SHAPE: a portrait canvas needs the
   // eye farther back to keep the whole floor in its narrow sideways view
@@ -107,9 +110,23 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
 
   const { images } = useScenePhotos({ layer, photoUrls, stockParts, requestDraw });
 
+  // A13: what each aisle's sign says — its number, and the departments of the
+  // shelves that line it, as a store hangs it over the aisle
+  const aisleSigns = useMemo(() => {
+    const shelves = elements.filter(isShelfRect);
+    const deptOf = shelfDepartments(elements, stockPins);
+    const byId = new Map<string, AisleSign>();
+    for (const el of elements) {
+      if (el.type !== 'aisle' || !el.label.trim()) continue;
+      const sign = aisleSign(el, shelves, deptOf);
+      if (sign) byId.set(el.id, sign);
+    }
+    return byId;
+  }, [elements, stockPins]);
+
   useSceneFrame({
     sceneRef, size, overlayContext, camRef, hitsRef, drawRef, requestDraw,
-    cam, images, elements, route, pins: pins3d, tripStops, theme, edit, selectedId, ready, failed,
+    cam, images, elements, route, pins: pins3d, tripStops, theme, edit, selectedId, ready, failed, aisleSigns,
     // what a click would select previews first; with the pointer on nothing else, the selected group's shelf holds the outline
     hoverPick: pointer.hoverPick ?? highlightId,
   });

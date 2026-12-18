@@ -66,14 +66,19 @@ then open http://localhost:8787.
   opens — so visitors who never open one never download it. A device without
   WebGL2 (or whose GPU takes its context back) is shown the 2D plan instead,
   and told why. Only what changed is rebuilt: a dragged shelf costs that
-  shelf, a hover the one shelf it lifts a facing on, and the product photos
-  share a few texture pages instead of a texture each. Shelves look stocked:
-  every pinned product draws a colored facing block on its shelf face.
-- **Shelf photos** — on a 3D map, each pinned product's photo stands on its
-  shelf where the product is. A store with more than 500 pinned products shows
-  them only around a searched item, to stay fast; there, a **Photos** switch
-  above the zoom buttons stocks every shelf instead — experimental, and
-  demanding on the device. The choice is kept per device.
+  shelf, a hover the one shelf it lifts a facing on. (While shelf photos are
+  on, the photos share a few texture pages instead of a texture each.)
+- **Shelf photos — off for now.** Each pinned product's photo can stand on its
+  shelf in 3D, where the product is — a store with more than 500 pinned
+  products only around a searched item, with a **Photos** switch above the
+  zoom buttons to stock every shelf instead. One switch brings the photos and
+  the switch back: `SHELF_STOCKING` in `frontend/src/lib/stocking.ts`.
+- **Stock and price — off for now.** Nothing of either is shown while they are
+  being refined: no price on an item's sheet, in the search, on a planogram or
+  on a printout; no Stock page, low-stock badge, Shopify or Google panel on the
+  owner's side; and an item that is not on the map is said so, not called out
+  of stock. The data stays where it is and the API is untouched. One line each
+  brings them back: `FEATURES` in `frontend/src/lib/features.ts`.
 - **Big catalogues** — a store with more than 2,000 items opens with its first
   2,000 and fetches the rest a page at a time ("Show more products").
 - **Themes** — light/dark/system appearance for the whole app via the
@@ -83,6 +88,15 @@ then open http://localhost:8787.
 - Multi-floor support, entrance/exit markers, tap a shelf (2D) to see its layout
 - Aisle labels on the map (2D and 3D); hover an aisle's `≡` symbol for what's
   stocked along it
+- **Aisle signs** — zoomed out, an aisle is `AISLE 4`; zoomed in, it reads
+  like the sign over it, `4 · Pantry · Drinks`, and the shelf titles
+  (the sections) come in closer still. What an aisle says depends on the zoom
+  alone — never on how the map is turned — and a sign with no room on its
+  strip is hung whole over the aisle or left out, never cut down.
+- **On a phone** — the item looked up is one row: its name, **＋** to add it
+  to the list, and a turn that opens the rest (photo, where it is, the
+  actions). The list is one row too, opened the same way, so the map keeps
+  the screen.
 - Touch-first: one-finger pan, pinch zoom, two-finger drag to pan the 3D
   camera sideways; fully responsive
 
@@ -93,17 +107,24 @@ then open http://localhost:8787.
   and 200 MB of photos. The **membership** — $20 a year, after 30 free days
   with no card asked for — adds two things and nothing else: **10 GB of
   photos** and the **store's analytics insights** (what shoppers searched for,
-  and what they couldn't find). **A limit stops adding and never hides or
-  deletes anything**: shoppers never see a limit, what a lapsed account
-  already has stays whole and editable, and what it connected keeps running.
-  The limits are in force only where the instance sells memberships (Stripe
-  configured); a membership can also be given by hand.
+  and what they couldn't find). **The photo allowance stops adding and never
+  hides or deletes anything**: shoppers never see it, and what an account
+  already has stays whole and editable when a membership ends. A membership
+  can also be given by hand.
 - **“Why map a Store?”** — the case in four short paragraphs with a picture
   each, a link in the header and a button on the homepage, ending on the free
   plan (`/why`).
+- **Homepage** — the animated wordmark; then a first screen that holds the
+  pitch, the live 3D demo of an example store and the actions — **Create a
+  Map** is above the fold on every screen — and below it the four reasons as
+  picture tiles (the same drawings and titles as the page), two example
+  planograms, and the way to the store directory.
 - **Automatic planograms** — **✨ Auto arrange** orders a shelf's facings by
   category, then brand, then name, from the bottom row up; adding a whole
   category to a shelf arranges it as it goes.
+- **Stock and price are off for now** in the interface — the alerts, feeds,
+  orders, connectors and the Shopify sync below are all built and tested, and
+  come back with their switch (`FEATURES` in `frontend/src/lib/features.ts`).
 - **Low-stock alerts** — a minimum per item (by hand, in a file, or through
   the API); what is at or under it is listed on the Stock page and badged on
   the dashboard, with what is already on order said first.
@@ -174,7 +195,7 @@ then open http://localhost:8787.
     under the map, and drawn over. An empty floor takes the plan's shape; the
     photo's strength, hiding it and removing it sit on the map
   - debounced autosave — draw and it's saved
-- Product catalogue with categories, prices, brands, SKUs
+- Product catalogue with categories, brands, SKUs — and a price on each item, kept but not shown while prices are off
 - Pin products to shelves; move them anytime
 - **Shelf layout view** — tap a shelf on the public map (or “View shelf layout” in the
   editor) to see the actual front of the shelf: bays, levels, and each product's facing
@@ -213,6 +234,7 @@ then open http://localhost:8787.
   Customer Portal to change card or see an invoice.
 
 **Stock**
+*Off for now in the interface, while stock and price are being refined — the pages, the API and the data are all still there, behind `FEATURES` in `frontend/src/lib/features.ts`.*
 - Built-in stock tracking: per-product levels, adjust/set counts, full movement log
 - **Four pages** on the Stock page: Levels, **Count** (the shelf against the
   book — type what is there, or **Scan** an item's barcode to be taken to its
@@ -272,7 +294,7 @@ bindings — so they need the SPA built first
 ```bash
 cd frontend
 npm run lint           # ESLint (flat config); react-hooks/exhaustive-deps is an error
-npm test               # 1156 tests in 88 files: coordinate transforms, hit-testing, resize/translate,
+npm test               # 1181 tests in 91 files: coordinate transforms, hit-testing, resize/translate,
                        # the pointer gestures of the 2D map and what it picks up, its place
                        # markers' icons and their reading for the 3D overlay, text labels,
                        # shelf planogram computation, element parse/serialise,
@@ -282,7 +304,8 @@ npm test               # 1156 tests in 88 files: coordinate transforms, hit-test
                        # 3D projection, box/route mesh building, the shared overlay,
                        # the WebGL camera, its buffers and its pages of photos,
                        # what stands on a 3D map's shelves and the shelf photos,
-                       # the Photos switch,
+                       # the Photos switch, aisle signs and what an aisle holds,
+                       # the shopper's view on a phone, stock and price switched off,
                        # the paged viewer, the CSV import, the error reporter,
                        # the Account menu, the plans dialog and its banner,
                        # the barcode scanner, the “Why map a Store?” page,

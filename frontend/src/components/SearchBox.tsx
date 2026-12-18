@@ -10,6 +10,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { PublicStorePayload, SearchHit } from '../types';
 import type { GroupPins } from '../lib/itemGroups';
 import { SECTION_KIND, type Section } from '../lib/sections';
+import { FEATURES, priceText } from '../lib/features';
 
 /** One row of the results dropdown: a place in the store, or an item. */
 type Row = { kind: 'section'; section: Section } | { kind: 'hit'; hit: SearchHit };
@@ -35,7 +36,7 @@ export function searchHits(data: PublicStorePayload, q: string, groupPins: Group
       focusId: first ? groupPins.of(first).id : null,
       sub: [
         product.brand,
-        product.price != null ? `$${product.price.toFixed(2)}` : '',
+        priceText(product.price),
         group ? `in ${group}` : first ? floorName(first.floor_id) : '',
       ].filter(Boolean),
     });
@@ -239,7 +240,8 @@ export default function SearchBox({
                   )}
                   <span className="rname">
                     <b>{name}</b>
-                    <span>{[h.product.brand, 'out of stock'].filter(Boolean).join(' · ')}</span>
+                    {/* A14: nothing is said about stock while stock is off for now */}
+                    <span>{[h.product.brand, FEATURES.stock ? 'out of stock' : 'not on the map'].filter(Boolean).join(' · ')}</span>
                   </span>
                   {!photo(h.product) && <span className="dot" style={{ background: h.product.category_color || '#2f6f3e' }} />}
                 </div>

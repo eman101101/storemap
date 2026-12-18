@@ -1,11 +1,24 @@
 /** The homepage's planogram card: a shelf stocked the way a real one is, and
  *  its local edit mode — including the quarter-turn for a facing's photo. */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi, beforeAll, afterAll } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ShelfCard, type PlanogramPick } from './Landing';
 import { LoadedImage } from '../test/loadedImage';
 import type { Product } from '../types';
 import type { ShelfLayout } from '../lib/shelfLayout';
+
+// A14: prices and stock are off for now (lib/features.ts). This file is a test of
+// them, so they are turned on for this file by name — the off state has its own tests.
+import { FEATURES } from '../lib/features';
+
+beforeAll(() => {
+  FEATURES.price = true;
+  FEATURES.stock = true;
+});
+afterAll(() => {
+  FEATURES.price = false;
+  FEATURES.stock = false;
+});
 
 const product = (id: string, name: string, photo = ''): Product =>
   ({ id, store_id: 's', category_id: null, name, brand: '', sku: '', barcode: '', description: '', price: 3.5, image_url: photo, image_crop_url: '' }) as Product;

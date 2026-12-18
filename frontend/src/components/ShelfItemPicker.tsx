@@ -12,6 +12,7 @@
  * whole category" puts every product of a category that is not on the shelf
  * yet, and the planogram is then arranged for them (EditorPage).
  */
+import { priceText } from '../lib/features';
 import { useMemo, useState } from 'react';
 import { Modal } from './ui';
 import type { Product } from '../types';
@@ -103,7 +104,7 @@ export default function ShelfItemPicker({
                 <span className="shelf-picker-name">
                   <b>{p.name}</b>
                   <span className="muted">
-                    {[p.brand, p.price != null ? `$${p.price.toFixed(2)}` : '', p.category_name].filter(Boolean).join(' · ')}
+                    {[p.brand, priceText(p.price), p.category_name].filter(Boolean).join(' · ')}
                   </span>
                 </span>
                 <span className="shelf-picker-go" aria-hidden>＋</span>

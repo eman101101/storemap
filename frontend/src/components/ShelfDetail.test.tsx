@@ -1,12 +1,25 @@
 /** Component tests: shelf detail modal, CSV-free unit paths of the types module. */
 import { useState } from 'react';
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, afterEach, vi, beforeAll, afterAll } from 'vitest';
 import { act, cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import ShelfDetail from './ShelfDetail';
 import { LoadedImage } from '../test/loadedImage';
 import type { ShelfStrip } from '../lib/shelfWindow';
 import { parseElement, elementToRow, isRect, isPoint, isPoly } from '../types';
 import type { MapElementRow, Product, ProductLocation, ShelfWindowSlot } from '../types';
+
+// A14: prices and stock are off for now (lib/features.ts). This file is a test of
+// them, so they are turned on for this file by name — the off state has its own tests.
+import { FEATURES } from '../lib/features';
+
+beforeAll(() => {
+  FEATURES.price = true;
+  FEATURES.stock = true;
+});
+afterAll(() => {
+  FEATURES.price = false;
+  FEATURES.stock = false;
+});
 
 const row: MapElementRow = {
   id: 'shelf-1', floor_id: 'f1', type: 'shelf', shape: 'rect',

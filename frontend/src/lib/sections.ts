@@ -14,8 +14,8 @@ import type { MapElement, RectGeom } from '../types';
 import { groupDisplayName, metaOf, type RectElement, isShelfRect } from '../types';
 import type { MapPin } from '../types';
 import { shelfDepartments } from './departments';
-import { bboxOf, distToPolyline, elementContains, polyPoints, rectCorners, type WorldPt } from './geometry';
-import { aisleIcon } from './aisleInfo';
+import { bboxOf, elementContains, polyPoints, rectCorners, type WorldPt } from './geometry';
+import { aisleIcon, aisleLining, AISLE_LINING_M } from './aisleInfo';
 
 export type SectionKind = 'aisle' | 'department' | 'area' | 'group';
 
@@ -43,9 +43,6 @@ export interface Section {
 export const SECTION_KIND: Record<SectionKind, string> = { aisle: 'Aisle', department: 'Department', area: 'Area', group: 'Shelf' };
 
 export interface Box { x0: number; y0: number; x1: number; y1: number }
-
-/** How far from an aisle's line a shelf still lines it — half a shopper's aisle. */
-export const AISLE_LINING_M = 2.0;
 
 const unique = (list: (string | null | undefined)[]) => [...new Set(list.filter((v): v is string => !!v))];
 
@@ -93,15 +90,9 @@ export function buildSections(elements: MapElement[], pins: MapPin[]): Section[]
   const deptOf = shelfDepartments(elements, pins);
   const labelledAreas = elements.filter((e) => e.type === 'zone' && !!e.label?.trim());
 
-  // the shelves that line an aisle: within reach of its line, or inside it where it is drawn as a strip
-  const lining = (aisle: MapElement) =>
-    shelves.filter((s) => {
-      if (aisle.shape === 'polyline') {
-        const r = s.geom;
-        return distToPolyline(centerOf(s), polyPoints(aisle)) <= AISLE_LINING_M + Math.min(r.w, r.h) / 2;
-      }
-      return aisle.shape === 'rect' && elementContains(aisle, centerOf(s), 0);
-    });
+  // the shelves that line an aisle: within reach of its line, or inside it
+  // where it is drawn as a strip (the same shelves its sign is made of)
+  const lining = (aisle: MapElement) => aisleLining(aisle, shelves);
   const boxOf = (ids: string[]): Box | null => {
     const boxes = ids.map((id) => byId.get(id)).filter((s): s is RectElement => !!s).map((s) => boxOfRect(s.geom));
     return boxes.length ? union(boxes) : null;

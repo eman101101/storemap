@@ -2,7 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import type { MapElement } from '../types';
 import { polyMidpoint, distToPolyline } from './geometry';
-import { aisleContents, shelfContents, AISLE_REACH_M, SHELF_TOL_M } from './aisleInfo';
+import { aisleContents, aisleNumber, aisleSign, aisleLining, shelfContents, signWord, AISLE_LINING_M, AISLE_REACH_M, SHELF_TOL_M, SIGN_CHARS } from './aisleInfo';
+import { shelfDepartments } from './departments';
 
 const el = (type: string, shape: string, geom: unknown): MapElement =>
   ({ id: `x-${Math.random().toString(36).slice(2, 7)}`, floor_id: 'f', type, shape, geom, label: '', color: '', meta: '', z_index: 1 }) as MapElement;
@@ -105,5 +106,67 @@ describe('shelfContents', () => {
 
   it('non-rect elements report empty', () => {
     expect(shelfContents(el('aisle', 'polyline', [[0, 0], [1, 1]]), [pin(0, 0, 'A', 'C')])).toEqual({ categories: [], count: 0, examples: [] });
+  });
+});
+
+describe('aisleSign — what an aisle’s sign says (A13)', () => {
+  /** A shelf `w` long centred on (x, y), in a department. */
+  const shelf = (id: string, x: number, y: number, w: number, department: string): MapElement => ({
+    ...el('shelf', 'rect', { x: x - w / 2, y: y - 0.45, w, h: 0.9, rot: 0 }), id, meta: JSON.stringify({ department }),
+  });
+  const aisle = (label: string): MapElement => ({ ...el('aisle', 'polyline', [[0, 10], [20, 10]]), label });
+  const signed = (a: MapElement, shelves: MapElement[]) => aisleSign(a, shelves, shelfDepartments(shelves, []));
+
+  it('a name that is a number is the head of its sign; a name that is not one is the head whole', () => {
+    expect(aisleNumber('Aisle 34')).toBe('34');
+    expect(aisleNumber('Aisle 12B')).toBe('12B');
+    expect(aisleNumber('Row 7')).toBe('7');
+    expect(aisleNumber('34')).toBe('34');
+    expect(aisleNumber('Main Street')).toBeNull();
+    expect(aisleNumber('Aisle 3 & 4')).toBeNull();
+    expect(signed(aisle('Main Street'), [])).toEqual({ head: 'Main Street', categories: [] });
+    expect(signed(aisle(''), [])).toBeNull();
+  });
+
+  it('the shelves that line an aisle are within half a shopper\'s aisle and half a shelf of its line — nothing further', () => {
+    const near = shelf('near', 10, 8.2, 6, 'Dairy');
+    const far = shelf('far', 10, 30, 6, 'Dairy');
+    expect(AISLE_LINING_M).toBe(2.0);
+    expect(aisleLining(aisle('Aisle 3'), [near, far]).map((s) => s.id)).toEqual(['near']);
+  });
+
+  it('the sign is what the shelves along the aisle hold — the department with the most shelves first', () => {
+    const shelves = [
+      shelf('a', 3, 8.2, 6, 'Baby'), shelf('b', 3, 11, 6, 'Baby'),
+      shelf('c', 9, 8.2, 6, 'Pet Care'), shelf('d', 9, 11, 6, 'Pet Care'), shelf('e', 9, 11.8, 6, 'Pet Care'),
+      shelf('f', 16, 8.2, 6, 'Paper & Cleaning'),
+    ];
+    // three each of Pet Care and Baby, one of Paper & Cleaning — which the sign has no room for
+    expect(signed(aisle('Aisle 7'), shelves)).toEqual({ head: '7', categories: ['Pet Care', 'Baby'] });
+    // a shelf with no department to its name says nothing
+    const bare: MapElement = { ...shelf('bare', 10, 11, 6, 'x'), meta: '' };
+    expect(signed(aisle('Aisle 7'), [bare])).toEqual({ head: '7', categories: [] });
+  });
+
+  it('a sign has room for 26 characters and three departments — and names the first whatever its length', () => {
+    const shelves = [
+      shelf('p1', 3, 8.2, 6, 'Pantry'), shelf('p2', 3, 11, 6, 'Pantry'), shelf('p3', 9, 8.2, 6, 'Pantry'),
+      shelf('b', 9, 11, 6, 'Breakfast & Coffee'), shelf('s', 16, 8.2, 6, 'Snacks & Candy'),
+    ];
+    expect(SIGN_CHARS).toBe(26);
+    expect(signed(aisle('Aisle 2'), shelves)).toEqual({ head: '2', categories: ['Pantry', 'Breakfast'] });
+    // never a fourth, though there is room
+    const four = ['a', 'b', 'c', 'd'].map((id, i) => shelf(id, 2 + i * 4, 11, 3, `D${i}`));
+    expect(signed(aisle('Aisle 9'), four)).toEqual({ head: '9', categories: ['D0', 'D1', 'D2'] });
+    // the first is named however long it is
+    expect(signed(aisle('Aisle 16'), [shelf('k', 10, 11, 6, 'Kitchen & Dining & Entertaining & More')])).toEqual({ head: '16', categories: ['Kitchen'] });
+    // two departments written the same way are named once
+    expect(signed(aisle('Aisle 10'), [shelf('x', 3, 11, 6, 'Auto Care'), shelf('y', 9, 11, 6, 'Auto & Tires')])).toEqual({ head: '10', categories: ['Auto Care', 'Auto'] });
+  });
+
+  it('a department is written by the first of the names it goes by together', () => {
+    expect(signWord('Breakfast & Coffee')).toBe('Breakfast');
+    expect(signWord('Frozen')).toBe('Frozen');
+    expect(signWord('Home Office')).toBe('Home Office');
   });
 });

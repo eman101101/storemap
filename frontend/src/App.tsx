@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Routes, Route, Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Navigate, Routes, Route, Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { FEATURES } from './lib/features';
 import { api, ApiError, PLAN_LIMIT_MET } from './api';
 import type { AuthInfo } from './types';
 import { AuthContext, LoginModalContext, PlanModalContext, useLoginModal } from './contexts';
@@ -23,6 +24,13 @@ const StockPage = lazy(() => import('./components/StockPage'));
 const PrintPage = lazy(() => import('./components/PrintPage'));
 const StoreDirectory = lazy(() => import('./components/StoreDirectory'));
 const InviteAcceptPage = lazy(() => import('./components/Team'));
+
+/** A14: the stock pages' address leads to the store's map while the stock
+ *  features are off for now — an old bookmark lands somewhere useful. */
+function StockOff() {
+  const { storeId } = useParams<{ storeId: string }>();
+  return <Navigate to={`/dashboard/stores/${storeId ?? ''}`} replace />;
+}
 
 export default function App() {
   const [auth, setAuth] = useState<AuthInfo>({ user: null, providers: { hanko: false } });
@@ -164,7 +172,8 @@ export default function App() {
                 <Route path="/dashboard" element={<Dashboard />} />
                 <Route path="/try/:slug" element={<TryEditor />} />
                 <Route path="/dashboard/stores/:storeId" element={<EditorPage />} />
-                <Route path="/dashboard/stores/:storeId/stock" element={<StockPage />} />
+                {/* A14: the stock pages wait with the stock features, off for now — their address leads to the map */}
+                <Route path="/dashboard/stores/:storeId/stock" element={FEATURES.stock ? <StockPage /> : <StockOff />} />
                 <Route path="/dashboard/stores/:storeId/prints" element={<PrintPage />} />
                 <Route path="/s/:slug" element={<ViewerPage />} />
                 <Route path="*" element={<NotFound />} />

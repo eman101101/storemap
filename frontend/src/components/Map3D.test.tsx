@@ -54,9 +54,12 @@ function renderMap({
   onUnavailable,
   onCamera = vi.fn<(c: Camera3D) => void>(),
   strict = false,
-}: { edit?: boolean; onUnavailable?: () => void; onCamera?: CamSpy; strict?: boolean } = {}) {
+  stockFaces = true,
+}: { edit?: boolean; onUnavailable?: () => void; onCamera?: CamSpy; strict?: boolean; stockFaces?: boolean | null } = {}) {
+  // the stocking tests ask for it by name (null leaves the prop out, for the map's own default —
+  // SHELF_STOCKING, off for now)
   const map = (extra: { route?: typeof route; focusPinId?: string | null } = {}) => (
-    <Map3D floor={floor} elements={elements} pins={pins} stockPins={pins} route={route} camera={CAM} onCamera={onCamera} edit={edit} onUnavailable={onUnavailable} {...extra} />
+    <Map3D floor={floor} elements={elements} pins={pins} stockPins={pins} {...(stockFaces === null ? {} : { stockFaces })} route={route} camera={CAM} onCamera={onCamera} edit={edit} onUnavailable={onUnavailable} {...extra} />
   );
   const view = render(strict ? <StrictMode>{map()}</StrictMode> : map());
   const canvas = view.container.querySelector('canvas[aria-label="3D store map"]') as HTMLCanvasElement;
@@ -97,6 +100,22 @@ describe('Map3D', () => {
     const { container } = renderMap({ edit: true });
     expect(container.querySelector('canvas.map3d-gl')).not.toBeNull();
     expect((await scene()).of('setFixtures')).toHaveLength(1);
+  });
+
+  it('while shelf photos are off for now, a map stands nothing on its shelves — asked for by name, they come back', async () => {
+    const { unmount } = renderMap({ stockFaces: null });
+    const bare = await scene();
+    await waitFor(() => expect(bare.of('setStock')).toHaveLength(1));
+    // the shelf's own faces are there — the box, and its painted boards — and nothing stands on them
+    expect((bare.of('setFixtures')[0]![0] as Map<string, Face[]>).get('e1')!.length).toBeGreaterThan(5);
+    const [stock, photos] = bare.of('setStock')[0]! as [Map<string, Face[]>, Set<string>];
+    expect(stock.size).toBe(0);
+    expect(photos.size).toBe(0);
+    unmount();
+    renderMap();
+    const stocked = await scene();
+    await waitFor(() => expect(stocked.of('setStock')).toHaveLength(1));
+    expect((stocked.of('setStock')[0]![0] as Map<string, Face[]>).get('e1')!.length).toBeGreaterThan(0);
   });
 
   it('hands the scene the floor, the fixtures, the stocking and the route — each once', async () => {

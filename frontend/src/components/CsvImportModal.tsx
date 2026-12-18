@@ -15,6 +15,7 @@ import { useDeferredValue, useMemo, useRef, useState } from 'react';
 import { api, type CsvImportResult, type CsvRowError } from '../api';
 import { copyToClipboard, Field, Modal } from './ui';
 import { CHUNK_ROWS, chunkCsv, previewCsv, parseCsv, toCsvText } from '../lib/csvPreview';
+import { FEATURES } from '../lib/features';
 
 const MB = 1048576;
 
@@ -202,9 +203,11 @@ export default function CsvImportModal({
       ) : (
         <form onSubmit={(e) => { e.preventDefault(); run(); }}>
           <p className="muted" style={{ fontSize: 13 }}>
-            Columns: <code>name</code>, <code>sku</code>, <code>barcode</code>, <code>brand</code>, <code>price</code>,{' '}
-            <code>quantity</code>, <code>minimum</code>, <code>supplier</code>, <code>cost</code> (aliases like <code>Product Name</code>,{' '}
-            <code>Stock</code>, <code>RRP</code> also work).
+            Columns: <code>name</code>, <code>sku</code>, <code>barcode</code>, <code>brand</code>
+            {FEATURES.price && <>, <code>price</code></>}
+            {FEATURES.stock && <>, <code>quantity</code>, <code>minimum</code>, <code>supplier</code>, <code>cost</code></>} (aliases like <code>Product Name</code>
+            {FEATURES.stock && <>, <code>Stock</code></>}
+            {FEATURES.price && <>, <code>RRP</code></>} also work).
             Rows with a matching SKU update the existing product.
           </p>
           <div
@@ -240,7 +243,7 @@ export default function CsvImportModal({
               rows={5}
               value={text}
               onChange={(e) => { setText(e.target.value); setFileName(''); }}
-              placeholder={'sku,name,quantity,price\nMILK-2,Oat Milk 1L,12,2.50'}
+              placeholder={FEATURES.stock ? 'sku,name,quantity,price\nMILK-2,Oat Milk 1L,12,2.50' : FEATURES.price ? 'sku,name,price\nMILK-2,Oat Milk 1L,2.50' : 'sku,name\nMILK-2,Oat Milk 1L'}
             />
           </Field>
 

@@ -6,6 +6,7 @@
  * run an action first (e.g. switch the map to 3D) so the right controls are
  * on screen. GlossaryModal is the reference for every label the editor shows.
  */
+import { FEATURES } from '../lib/features';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Modal } from './ui';
 
@@ -207,7 +208,7 @@ export function GlossaryModal({ onClose }: { onClose: () => void }) {
         <dt>Map</dt>
         <dd>Floors (add, rename, reorder) and the list of everything on the current floor — click one to select it.</dd>
         <dt>Products</dt>
-        <dd>Categories and products: add items, set price/brand/photo, then pin them to shelves. This is also where the shelf layout preview opens.</dd>
+        <dd>Categories and products: add items, set {FEATURES.price ? 'price/' : ''}brand/photo, then pin them to shelves. This is also where the shelf layout preview opens.</dd>
         <dt>Store</dt>
         <dd>Store name, public link and sharing settings.</dd>
         <dt>History</dt>

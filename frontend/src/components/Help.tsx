@@ -5,6 +5,7 @@
  * in — neither needs an account) and, once signed in, every session of the
  * account at once.
  */
+import { FEATURES } from '../lib/features';
 import { useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Modal } from './ui';
@@ -46,15 +47,20 @@ const QUESTIONS: { q: string; a: ReactNode }[] = [
       </p>
     ),
   },
-  {
-    q: "What does 'out of stock' mean in the results?",
-    a: (
-      <p>
-        The store's map doesn't place that item on any shelf right now. It comes from the map rather than a
-        live stock feed, so it's still worth asking a staff member.
-      </p>
-    ),
-  },
+  // A14: said only while stock is on — while it is off for now, such an item is "not on the map"
+  ...(FEATURES.stock
+    ? [
+        {
+          q: "What does 'out of stock' mean in the results?",
+          a: (
+            <p>
+              The store's map doesn't place that item on any shelf right now. It comes from the map rather than a
+              live stock feed, so it's still worth asking a staff member.
+            </p>
+          ),
+        },
+      ]
+    : []),
   {
     q: 'Can I plan a trip with several items?',
     a: (
@@ -105,8 +111,9 @@ const QUESTIONS: { q: string; a: ReactNode }[] = [
     q: 'What is free, and what does the membership add?',
     a: (
       <p>
-        The free plan is yours for good: <b>every store</b> and <b>every product</b>, your whole team, Shopify,
-        the stock API, Google&rsquo;s product feeds, purchase orders and suppliers, and 200 MB of photos (about
+        The free plan is yours for good: <b>every store</b> and <b>every product</b>, your whole team
+        {FEATURES.stock && FEATURES.price && <>, Shopify, the stock API, Google&rsquo;s product feeds, purchase orders and suppliers</>}, and{' '}
+        200 MB of photos (about
         1,000). The membership adds two things: <b>10 GB</b> of photos and <b>store analytics insights</b> &mdash;
         what shoppers searched for, and what they couldn&rsquo;t find. It starts with <b>30 days free, no
         card</b>; after that it&rsquo;s <b>$20 a year</b>, and you can cancel any time. When it ends nothing is

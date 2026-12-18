@@ -4,6 +4,11 @@
  * this device, and followed while the map is open. Nothing is drawn here (jsdom
  * has no canvas): the 3D map's scene stands in as a blank one, and what the
  * switch does to the shelves is stocking.ts.
+ *
+ * Shelf photos are off for now (`SHELF_STOCKING`, stocking.ts), and with them
+ * the switch; so that the switch's own behaviour stays covered for the day they
+ * come back, it is turned on for this file — and its absence, while it is off,
+ * is ViewerPage.stockingOff.test.tsx.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -16,6 +21,7 @@ import { HEAVY_PINS } from '../lib/stocking';
 import type { Product, ProductLocation, PublicStorePayload } from '../types';
 
 vi.mock('../lib/threeScene', async () => (await import('../test/fakeScene')).fakeSceneModule());
+vi.mock('../lib/stocking', async (load) => ({ ...(await load<typeof import('../lib/stocking')>()), SHELF_STOCKING: true }));
 
 const product = (id: string, name: string): Product => ({
   id, store_id: 's', category_id: null, name, brand: '', sku: '', barcode: '', description: '', price: 1.5,

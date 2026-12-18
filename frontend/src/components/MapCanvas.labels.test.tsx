@@ -328,3 +328,31 @@ describe('MapCanvas names', () => {
   });
 
 });
+
+describe('A13: an aisle’s sign in 2D — its number and what it holds, where its strip has room', () => {
+  const aisle = (pts: number[][]) =>
+    parseElement({ id: 'a', floor_id: 'f1', type: 'aisle', shape: 'polyline', geometry: JSON.stringify(pts), label: 'Aisle 2', color: '', meta: '', z_index: 0 });
+  // two departments along a 12 m aisle: "2 · Dairy · Pet Care"
+  const lined = [shelf('s1', { x: 2, y: 5.6, w: 12, h: 0.9, rot: 0 }, 'Milk', 'Dairy'), shelf('s2', { x: 2, y: 3.5, w: 12, h: 0.9, rot: 0 }, 'Pet Food', 'Pet Care')];
+
+  it('is written along the strip once the zoom gives it room — the number in bold, the rest after — and is its name before that', () => {
+    // 12 m of strip at 10 px to a metre: 110 px of room, and the sign wants 160
+    expect(texts(draw([aisle([[2, 5], [14, 5]]), ...lined], 10), 'AISLE 2')).toHaveLength(1);
+    const near = draw([aisle([[2, 5], [14, 5]]), ...lined], 20);
+    const signed = texts(near, '2 · Dairy · Pet Care')[0]!;
+    expect([...signed.querySelectorAll('tspan')].map((t) => [t.textContent, t.getAttribute('font-weight')])).toEqual([['2', '700'], [' · Dairy · Pet Care', null]]);
+    expect(signed.getAttribute('font-weight')).toBeNull();
+    expect(texts(near, 'AISLE 2')).toHaveLength(0);
+    // one department alone fits sooner
+    expect(texts(draw([aisle([[2, 5], [14, 5]]), lined[0]!], 10), '2 · Dairy')).toHaveLength(1);
+  });
+
+  it('is the same text at every zoom past the first that has room for it — a wider strip signs sooner than a narrow canvas', () => {
+    const short = aisle([[2, 5], [7, 5]]);
+    // 5 m at 20 px to a metre: 92 px of room — its name still; at 40, its sign, whole
+    expect(texts(draw([short, ...lined], 20), 'AISLE 2')).toHaveLength(1);
+    expect(texts(draw([short, ...lined], 40), '2 · Dairy · Pet Care')).toHaveLength(1);
+    // and never far out: under four pixels to a metre a long strip keeps the name
+    expect(texts(draw([aisle([[0, 5], [19, 5]]), ...lined], 3), 'AISLE 2')).toHaveLength(1);
+  });
+});

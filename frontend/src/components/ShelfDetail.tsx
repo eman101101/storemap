@@ -12,6 +12,7 @@
  * export is a shelf's dialog around it. Each says how it works and what it
  * looks like.
  */
+import { FEATURES, priceText } from '../lib/features';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Modal } from './ui';
 import type { MapElement, Product, ProductLocation } from '../types';
@@ -476,9 +477,10 @@ export function PlanogramSvg({
                 </tspan>
               ))}
             </text>
-            {s.product.price != null && (
+            {/* A14: no price under a facing while prices are off for now */}
+            {priceText(s.product.price) && (
               <text x={box.x + FRAME + box.w / 2} y={box.y + box.h - 4} textAnchor="middle" fontSize={9} fill="var(--pg-ink-soft)" pointerEvents="none">
-                ${s.product.price.toFixed(2)}
+                {priceText(s.product.price)}
               </text>
             )}
             {halo}
@@ -487,7 +489,7 @@ export function PlanogramSvg({
       })}
       {/* shelf-edge price labels, one per run of a product, on the board it
           stands on (the strip in front of the shelf edge) */}
-      {priceTags && runs.map((r) => {
+      {priceTags && FEATURES.price && runs.map((r) => {
         if (r.product.price == null || r.to - r.from < 22) return null;
         const cx = (r.from + r.to) / 2;
         const w = Math.min(54, r.to - r.from - 6);
@@ -496,7 +498,7 @@ export function PlanogramSvg({
           <g key={`tag-${r.key}`} pointerEvents="none">
             <rect x={cx - w / 2} y={board - 5.5} width={w} height={12} rx={2} fill="var(--pg-tag)" stroke="var(--pg-tag-line)" strokeWidth={0.6} />
             <text x={cx} y={board + 3.8} textAnchor="middle" fontSize={8} fontWeight={600} fill="var(--pg-ink)">
-              ${r.product.price.toFixed(2)}
+              {priceText(r.product.price)}
             </text>
           </g>
         );
@@ -861,7 +863,7 @@ export default function ShelfDetail({
               <span className="muted">
                 {[
                   selectedSlot.s.product.brand,
-                  selectedSlot.s.product.price != null ? `$${selectedSlot.s.product.price.toFixed(2)}` : '',
+                  priceText(selectedSlot.s.product.price),
                   selectedSlot.s.product.category_name,
                   selectedWhere
                     ? `${selectedWhere.charAt(0).toUpperCase()}${selectedWhere.slice(1)}`

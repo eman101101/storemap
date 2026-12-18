@@ -25,7 +25,8 @@ import { BROWSE_ROWS, browseHits, mergePage, moreToSee, searchesOnServer } from 
 import { parseListParam, listUrl, linesToList, fuzzyMatch } from '../lib/shopList';
 import { formatStoreHours } from '../lib/storeHours';
 import { getViewPref, setViewPref, getStockingPref, setStockingPref, STOCKING_EVENT, type StockingPref } from '../lib/prefs';
-import { HEAVY_PINS } from '../lib/stocking';
+import { HEAVY_PINS, SHELF_STOCKING } from '../lib/stocking';
+import { priceText } from '../lib/features';
 import { fitCamera, cameraStep, MODERN_THEME, DARK_THEME, type Camera3D } from '../lib/render3d';
 import { useAuth } from '../contexts';
 import { useTheme } from '../theme';
@@ -79,7 +80,7 @@ function remoteHit(row: SearchResult): SearchHit {
     facing: { shelfId: place.shelfId, shelfLabel: row.shelf_label ?? null, level: place.level, u: place.u },
     sub: [
       row.brand,
-      row.price != null ? `$${row.price.toFixed(2)}` : '',
+      priceText(row.price),
       row.shelf_label ? `in ${row.shelf_label}` : row.category_name,
     ].filter(Boolean),
   };
@@ -155,6 +156,14 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   // up on the map, the walk is drawn to it and its shelf groups are listed in a card
   const [section, setSection] = useState<Section | null>(null);
   const [sheetProduct, setSheetProduct] = useState<Product | null>(null);
+  // A15: on a phone the item's sheet opens as one row — its name, a way onto
+  // the list, and the rest behind a turn — and the list of stops as one row
+  // too; each unfolds on request, and a new item starts folded again
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [groupOpen, setGroupOpen] = useState(false);
+  const [tripOpen, setTripOpen] = useState(false);
+  useEffect(() => setSheetOpen(false), [sheetProduct]);
+  useEffect(() => setGroupOpen(false), [groupSheetId, section]);
   const [offline, setOffline] = useState(!navigator.onLine);
   // owned here so toggling 2D↔3D keeps the 3D angle
   const [cam3d, setCam3d] = useState<Camera3D | null>(null);
@@ -469,6 +478,8 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   }, [mapMounted]);
   /** Canvas width ÷ height — what the 3D camera is fitted to. */
   const aspect = chrome ? chrome.w / chrome.h : undefined;
+  /** The map laid out as a phone's (the stylesheet's own line, 760 px). */
+  const narrow = !!chrome && chrome.w <= 760;
   /** The 2D fit on a phone (portrait or rotated landscape): clear of the bar and controls. */
   const mapFit = useMemo(
     () => (chrome && (chrome.w <= 760 || chrome.h <= 500) ? { pad: 12, insets: { top: chrome.top + 8, bottom: chrome.h <= 500 ? 48 : 96 } } : undefined),
@@ -1176,8 +1187,9 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
             <CameraToggle onOpen={() => setCamPadOpen(true)} />
           ))}
           <ZoomPad onZoom={(dir) => setZoomCmd({ k: dir > 0 ? 1.3 : 0.77, seq: (zoomCmd?.seq ?? 0) + 1 })} />
-          {/* only where it makes a difference: a small store stocks every shelf as it is */}
-          {view3d && floorPins.length > HEAVY_PINS && (
+          {/* only where it makes a difference: a small store stocks every shelf as it is —
+              and not at all while shelf photos are off for now (A12) */}
+          {view3d && SHELF_STOCKING && floorPins.length > HEAVY_PINS && (
             <button
               type="button"
               className="stocking-toggle"
@@ -1203,8 +1215,17 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
               )}
             </span>
           </div>
-          <button className="edit-btn" onClick={goEdit} title={preview ? 'Leave the shopper preview' : 'Open this map in the editor'}>
-            {preview ? '◀ Back to editor' : '✎ Edit map'}
+          <button
+            className={'edit-btn' + (preview ? '' : ' icon-only')}
+            onClick={goEdit}
+            title={preview ? 'Leave the shopper preview' : 'Open this map in the editor'}
+            aria-label={preview ? undefined : 'Edit map'}
+          >
+            {preview ? '◀ Back to editor' : (
+              <>
+                ✎<span className="edit-btn-word"> Edit map</span>
+              </>
+            )}
           </button>
           <SearchBox
             value={q}
@@ -1217,7 +1238,10 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
             open={searchOpen}
             setOpen={setSearchOpen}
             onScan={() => setScanning(true)}
-            placeholder={`Search for ${withArticle(tv(data?.store, 'item'))}… e.g. ${tv(data?.store, 'example')}`}
+            // a phone's field is narrow (A15): the example is the first thing to go
+            placeholder={narrow
+              ? `Search for ${withArticle(tv(data?.store, 'item'))}…`
+              : `Search for ${withArticle(tv(data?.store, 'item'))}… e.g. ${tv(data?.store, 'example')}`}
             focusedId={focusPinLocationId}
             // under the list of a store too big for its map: the next of its items, a page at a time
             footer={
@@ -1309,7 +1333,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
 
           {/* a tapped shelf or group: its name, and the one way in */}
           {groupSheet && (
-            <div className="product-sheet group-sheet card" role="dialog" aria-label={groupDisplayName(groupSheet) ?? tv(data?.store, 'shelf')}>
+            <div className={`product-sheet group-sheet card${groupOpen ? ' open' : ''}`} role="dialog" aria-label={groupDisplayName(groupSheet) ?? tv(data?.store, 'shelf')}>
               <span className="dot" style={{ background: groupSheet.color || '#2f6f3e' }} />
               <div className="sheet-info">
                 <b>{groupDisplayName(groupSheet) ?? tv(data?.store, 'shelf')}</b>
@@ -1327,13 +1351,23 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
           {/* a section picked in the search: its name, and the shelf groups inside it (a group's card
               takes its place while that is open, and gives it back when closed) */}
           {section && !groupSheet && !sheetProduct && (
-            <div className="product-sheet group-sheet section-sheet card" role="dialog" aria-label={section.name}>
+            <div className={`product-sheet group-sheet section-sheet card${groupOpen ? ' open' : ''}`} role="dialog" aria-label={section.name}>
               <span className="dot" style={{ background: section.color }} />
               <div className="sheet-info">
                 <b>{section.name}</b>
                 {sectionNote && <span>{sectionNote}</span>}
               </div>
               <button className="route-badge-x" onClick={clearRoute} aria-label="Close">✕</button>
+              {sectionGroups.length > 0 && (
+                <button
+                  className="sheet-toggle"
+                  onClick={() => setGroupOpen((v) => !v)}
+                  aria-expanded={groupOpen}
+                  aria-label={groupOpen ? 'Fewer' : `The ${sectionGroups.length === 1 ? 'shelf' : 'shelves'} in this section`}
+                >
+                  <span aria-hidden>{groupOpen ? '⌃' : '⌄'}</span>
+                </button>
+              )}
               {sectionGroups.length > 0 && (
                 <div className="sheet-groups" aria-label="Shelves in this section">
                   {sectionGroups.map((g) => (
@@ -1347,18 +1381,19 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
             </div>
           )}
 
-          {/* A4: selected-item sheet — photo · name · where to look · close, then the actions */}
+          {/* A4: selected-item sheet — photo · name · where to look · close, then the actions.
+              A15: on a phone it opens as one row — the name, ＋ onto the list, and the rest behind a turn */}
           {sheetProduct && (
-            <div className="product-sheet card">
+            <div className={`product-sheet card${sheetOpen ? ' open' : ''}`}>
               {sheetProduct.image_url || sheetProduct.image_crop_url
                 ? <img src={sheetProduct.image_crop_url || sheetProduct.image_url} alt="" width={40} height={40} style={{ borderRadius: 8, objectFit: 'contain', background: 'var(--chip)' }} />
                 : <span className="dot" style={{ background: sheetProduct.category_color || '#2f6f3e' }} />}
               <div className="sheet-info">
                 <b>{sheetProduct.name}</b>
-                <span>
-                  {[sheetProduct.brand, sheetProduct.price != null ? `$${sheetProduct.price.toFixed(2)}` : '', sheetProduct.category_name]
+                <span className="sheet-fine">
+                  {[sheetProduct.brand, priceText(sheetProduct.price), sheetProduct.category_name]
                     .filter(Boolean)
-                    .join(' · ')}
+                    .join(' · ') || ' '}
                 </span>
                   {sheetPlace && (
                     <span className="sheet-where">
@@ -1368,6 +1403,17 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
                   )}
               </div>
               <button className="route-badge-x" onClick={() => setSheetProduct(null)} aria-label="Close">✕</button>
+              <button
+                className="sheet-toggle"
+                onClick={() => setSheetOpen((v) => !v)}
+                aria-expanded={sheetOpen}
+                aria-label={sheetOpen ? 'Less about this item' : 'More about this item'}
+              >
+                <span aria-hidden>{sheetOpen ? '⌃' : '⌄'}</span>
+              </button>
+              <button className="btn sm primary sheet-quick" onClick={() => addToTrip(sheetProduct)} disabled={!canList} aria-label="Add to list" title="Add to list">
+                ＋
+              </button>
               <div className="sheet-actions">
                 <button className="btn sm" onClick={() => addToTrip(sheetProduct)} disabled={!canList}>
                   ＋ Add to list
@@ -1402,12 +1448,16 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
               panel's height, so the two never overlap. */}
           <div className="trip-stack">
           {trip.stops.length > 0 && (
-            <div className="trip-panel card">
+            <div className={`trip-panel card${tripOpen ? ' open' : ''}`}>
+              {/* A15: on a phone the list is one row until it is asked to unfold */}
               <div className="row-between" style={{ marginBottom: 4 }}>
-                <b>
-                  Trip · {trip.stops.length} stop{trip.stops.length === 1 ? '' : 's'}
-                  {trip.result ? ` · ${Math.round(trip.result.tour.totalM)} m · ≈${Math.max(1, Math.round(trip.result.tour.totalM / WALK_M_PER_MIN))} min` : ''}
-                </b>
+                <button type="button" className="trip-toggle" onClick={() => setTripOpen((v) => !v)} aria-expanded={tripOpen}>
+                  <b>
+                    Trip · {trip.stops.length} stop{trip.stops.length === 1 ? '' : 's'}
+                    {trip.result ? ` · ${Math.round(trip.result.tour.totalM)} m · ≈${Math.max(1, Math.round(trip.result.tour.totalM / WALK_M_PER_MIN))} min` : ''}
+                  </b>
+                  <span className="trip-chev" aria-hidden>{tripOpen ? '⌃' : '⌄'}</span>
+                </button>
                 <button className="route-badge-x" onClick={trip.clear} aria-label="Clear trip">✕</button>
               </div>
               {trip.result ? (
@@ -1481,7 +1531,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
               </span>
               <span className="hint-coarse">
                 {view3d
-                  ? "Tap a shelf or group to see what's on it · search an item to see the route"
+                  ? `Search for ${withArticle(tv(data?.store, 'item'))} to see the route`
                   : `Tap ${withArticle(tv(data?.store, 'shelf'))} to see what's on it · pinch to zoom`}
               </span>
             </div>

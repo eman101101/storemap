@@ -6,6 +6,7 @@
  * facing — more facings are stocked one by one from the shelf's planogram
  * editor (＋ Add item / ＋ Add copy), never auto-multiplied.
  */
+import { FEATURES, priceText } from '../lib/features';
 import { useMemo, useState } from 'react';
 import { Field, Modal } from './ui';
 import type { Category, Product } from '../types';
@@ -117,17 +118,20 @@ export default function GroupCreatorModal({
                   <option key={c.id} value={c.id}>{c.name}</option>
                 ))}
               </select>
-              <input
-                className="input group-item-price"
-                type="number"
-                min="0"
-                step="0.01"
-                placeholder={it.productId ? 'stored $' : 'auto $'}
-                value={it.price}
-                disabled={!!it.productId}
-                onChange={(e) => setItem(i, { price: e.target.value })}
-                aria-label={`Item ${i + 1} price`}
-              />
+              {/* A14: no price to give an item while prices are off for now */}
+              {FEATURES.price && (
+                <input
+                  className="input group-item-price"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  placeholder={it.productId ? 'stored $' : 'auto $'}
+                  value={it.price}
+                  disabled={!!it.productId}
+                  onChange={(e) => setItem(i, { price: e.target.value })}
+                  aria-label={`Item ${i + 1} price`}
+                />
+              )}
               <button
                 type="button"
                 className="route-badge-x"
@@ -170,7 +174,7 @@ export default function GroupCreatorModal({
                 <span className="shelf-picker-name">
                   <b>{p.name}</b>
                   <span className="muted">
-                    {[p.brand, p.price != null ? `$${p.price.toFixed(2)}` : '', p.category_name].filter(Boolean).join(' · ')}
+                    {[p.brand, priceText(p.price), p.category_name].filter(Boolean).join(' · ')}
                   </span>
                 </span>
                 <span className="shelf-picker-go" aria-hidden>＋</span>

@@ -98,7 +98,9 @@ describe('PricingModal — what is on offer', () => {
     const free = screen.getByText('Free', { selector: 'h3' }).closest('.plan-card') as HTMLElement;
     expect(within(free).getByText('Yours for good')).toBeInTheDocument();
     expect(within(free).getByText('Every store and every product you like')).toBeInTheDocument();
-    expect(within(free).getByText(/Automatic planograms, low-stock alerts and QR printouts/)).toBeInTheDocument();
+    // A14: what is stock or price is not promised while either is off for now
+    expect(within(free).getByText('Automatic planograms and QR printouts')).toBeInTheDocument();
+    expect(within(free).queryByText(/low-stock|Shopify|stock API|Purchase orders/)).toBeNull();
     const member = memberCard();
     expect(member.querySelector('.plan-price')!.textContent?.replace(/\s+/g, ' ').trim()).toBe('$20 a year');
     expect(within(member).getByText('Everything in Free')).toBeInTheDocument();

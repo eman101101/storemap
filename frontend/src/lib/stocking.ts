@@ -12,6 +12,8 @@
  *
  * `fullStocking` lifts that: the experimental switch on the 3D map that stocks
  * every shelf of every store, to see what the whole thing costs.
+ *
+ * All of it is off for now — `SHELF_STOCKING`, below.
  */
 import type { MapElement } from '../types';
 import { metaOf } from '../types';
@@ -26,6 +28,13 @@ export const HEAVY_PINS = 500;
 /** Radius (m) of the "local area" a heavy floor stocks around a searched item
  *  — about its gondola pair and the neighbouring shelves. */
 export const FOCUS_AREA_M = 10;
+
+/** A12: whether a 3D map stands products on its shelves at all. Off for now —
+ *  from a shopper's distance a store's worth of photos along its shelves reads
+ *  as noise, and the shelves read better bare — and on again from here alone:
+ *  every 3D map takes its default from it, and a big store's Photos switch
+ *  comes back with it. */
+export const SHELF_STOCKING = false;
 
 /** A product pin as the 3D map takes it: where it stands, and enough of its product to draw it. */
 export interface Pin {

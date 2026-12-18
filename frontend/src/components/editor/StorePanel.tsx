@@ -1,6 +1,7 @@
 /**
  * The store panel.
  */
+import { FEATURES } from '../../lib/features';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import QRCode from 'qrcode';
@@ -153,9 +154,11 @@ export function StorePanel({
 
       {!tryMode && <DirectorySection store={store} onUpdated={onUpdated} />}
 
-      {!tryMode && <ShopifyPanel storeId={store.id} />}
+      {/* A14: Shopify keeps stock and price in step, and Google's feeds carry
+          both — with those off for now, so are their panels */}
+      {!tryMode && FEATURES.stock && FEATURES.price && <ShopifyPanel storeId={store.id} />}
 
-      {!tryMode && <GooglePanel storeId={store.id} />}
+      {!tryMode && FEATURES.stock && FEATURES.price && <GooglePanel storeId={store.id} />}
 
       {/* what shoppers searched for and what they flagged — sections of this
           tab rather than tabs of their own */}

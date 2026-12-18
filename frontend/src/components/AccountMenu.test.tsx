@@ -89,7 +89,8 @@ describe('Account menu', () => {
     fireEvent.click(menuItem('FAQ'));
     const faq = screen.getByRole('dialog', { name: 'FAQ' });
     expect(faq).toHaveTextContent('How do I find a product?');
-    expect(faq).toHaveTextContent("What does 'out of stock' mean in the results?");
+    // A14: nothing is said about stock while the stock features are off for now
+    expect(faq).not.toHaveTextContent('out of stock');
     // the menu gave way to the dialog
     expect(screen.queryByRole('menu')).toBeNull();
   });

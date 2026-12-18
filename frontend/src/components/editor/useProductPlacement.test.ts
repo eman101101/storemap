@@ -1,7 +1,7 @@
 /** Placing products in the editor: the Add-item-group tool, creating a group
  *  on a shelf, and dropping an existing product onto one. */
 import { act, renderHook } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, beforeAll, afterAll } from 'vitest';
 import type { EditorApi, LocalSession } from '../../localStore';
 import type { ElementBase } from '../../types';
 import { GROUP_FACING_W } from '../../lib/itemGroups';
@@ -10,6 +10,19 @@ import type { GroupItemDraft } from '../GroupCreatorModal';
 import type { ChangeElements } from './shared';
 import { usePinStore } from './usePinStore';
 import { useProductPlacement } from './useProductPlacement';
+
+// A14: prices and stock are off for now (lib/features.ts). This file is a test of
+// them, so they are turned on for this file by name — the off state has its own tests.
+import { FEATURES } from '../../lib/features';
+
+beforeAll(() => {
+  FEATURES.price = true;
+  FEATURES.stock = true;
+});
+afterAll(() => {
+  FEATURES.price = false;
+  FEATURES.stock = false;
+});
 
 const floor: Floor = { id: 'f1', store_id: 's1', name: 'Ground', level: 0, width_m: 20, height_m: 10, background_url: '' };
 /** A rect shelf `x` metres along, 4 m long and 1 m deep, on y 2–3. */

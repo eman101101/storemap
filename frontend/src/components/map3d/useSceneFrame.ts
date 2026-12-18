@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import { drawOverlay, type AisleHit, type Camera3D, type MapTheme, type Pin3D, type PinHit } from '../../lib/render3d';
+import type { AisleSign } from '../../lib/aisleInfo';
 import type { GlScene } from '../../lib/threeScene';
 import type { MapElement } from '../../types';
 import type { WorldPt } from '../../lib/geometry';
@@ -13,7 +14,7 @@ import type { MapSize } from './useGlScene';
 
 export function useSceneFrame({
   sceneRef, size, overlayContext, camRef, hitsRef, drawRef, requestDraw,
-  cam, images, elements, route, pins, tripStops, theme, edit, selectedId, hoverPick, ready, failed,
+  cam, images, elements, route, pins, tripStops, theme, edit, selectedId, hoverPick, ready, failed, aisleSigns,
 }: {
   sceneRef: RefObject<GlScene | null>;
   size: MapSize;
@@ -34,6 +35,8 @@ export function useSceneFrame({
   theme: MapTheme;
   edit: boolean;
   selectedId?: string | null;
+  /** A13: what each aisle's sign says, by element id. */
+  aisleSigns?: Map<string, AisleSign>;
   /** edit mode: the element id a click would select — the overlay strokes its preview outline. */
   hoverPick: string | null;
   ready: boolean;
@@ -41,8 +44,8 @@ export function useSceneFrame({
 }) {
   // what a frame shows, read as it is drawn: the drawing keeps one identity,
   // so the effects and listeners that ask for frames need not be bound to a render
-  const latest = useRef({ size, elements, route, pins, tripStops, theme, edit, selectedId, hoverPick });
-  latest.current = { size, elements, route, pins, tripStops, theme, edit, selectedId, hoverPick };
+  const latest = useRef({ size, elements, route, pins, tripStops, theme, edit, selectedId, hoverPick, aisleSigns });
+  latest.current = { size, elements, route, pins, tripStops, theme, edit, selectedId, hoverPick, aisleSigns };
 
   /** One frame: the raster, then the overlay over it — labels, markers, hit
    *  positions — on the transparent canvas above. */
@@ -50,7 +53,7 @@ export function useSceneFrame({
     const overlay = overlayContext(latest.current.size);
     if (!overlay) return;
     const { ctx, dpr } = overlay;
-    const { size, elements, route, pins, tripStops, theme, edit, selectedId, hoverPick } = latest.current;
+    const { size, elements, route, pins, tripStops, theme, edit, selectedId, hoverPick, aisleSigns } = latest.current;
     const c = camRef.current;
     const scene = sceneRef.current;
     if (scene) scene.render(c, size.w, size.h, dpr);
@@ -64,6 +67,7 @@ export function useSceneFrame({
       theme,
       selectedId: edit ? selectedId : null,
       hoverId: edit ? hoverPick : null,
+      aisleSigns,
     }, theme);
     // photos that arrived are drawn a frame's worth at a time: each frame draws more
     if (scene && scene.setPhotos(images, requestDraw)) requestDraw();
@@ -73,5 +77,5 @@ export function useSceneFrame({
   // a frame for every change the camera or the overlay shows
   useEffect(() => {
     requestDraw();
-  }, [cam, size, elements, route, theme, edit, selectedId, hoverPick, ready, failed, pins, tripStops, requestDraw]);
+  }, [cam, size, elements, route, theme, edit, selectedId, hoverPick, ready, failed, pins, tripStops, aisleSigns, requestDraw]);
 }

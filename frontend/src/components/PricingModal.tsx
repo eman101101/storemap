@@ -9,6 +9,7 @@
  * "Plan" in the account menu, and wherever the server refused something for
  * lack of a plan (see usePlanModal in App.tsx).
  */
+import { FEATURES } from '../lib/features';
 import { useRef, useState } from 'react';
 import { Modal } from './ui';
 import { api } from '../api';
@@ -160,9 +161,10 @@ export default function PricingModal({
             <li>Every store and every product you like</li>
             <li>{photoSize(FREE_PHOTO_BYTES)} of photos — about 1,000</li>
             <li>The map, the planograms, and tracing a floor plan photo</li>
-            <li>Automatic planograms, low-stock alerts and QR printouts</li>
-            <li>Your whole team, Shopify, the stock API and Google&rsquo;s product feeds</li>
-            <li>Purchase orders and suppliers; CSV in and out, the history, and the export of it all</li>
+            {/* A14: what is stock or price is not promised while either is off for now */}
+            <li>{FEATURES.stock ? 'Automatic planograms, low-stock alerts and QR printouts' : 'Automatic planograms and QR printouts'}</li>
+            <li>{FEATURES.stock && FEATURES.price ? 'Your whole team, Shopify, the stock API and Google&rsquo;s product feeds' : 'Your whole team'}</li>
+            <li>{FEATURES.stock ? 'Purchase orders and suppliers; CSV in and out, the history, and the export of it all' : 'CSV in and out, the history, and the export of it all'}</li>
           </ul>
         </div>
 

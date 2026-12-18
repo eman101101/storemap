@@ -3,16 +3,16 @@
  * paints it on a transparent canvas above the WebGL one): markers, aisle
  * discs, trip stops, labels and the selection outline.
  */
-import { type Camera3D, project } from './camera3d';
+import { type Camera3D, DEFAULT_FOV, project } from './camera3d';
 import { elementHeight } from './sceneBuild';
 import { ROUTE } from './faces';
 import { elementFootprint } from './pickFixture';
-import { type LabelSpot, aisleNumber, drawLabel, floorLine, labelSpan, labelWidth, spotClears, spotOf } from './labels';
+import { type LabelSpot, drawLabel, drawSign, floorLine, labelSpan, labelWidth, spotClears, spotOf } from './labels';
 import { type MapTheme, TYPE_COLOR } from './mapColors';
 import { type WorldPt, polyMidpoint, polyPoints } from './geometry';
 import { placeGlyph, placeMarker } from './placeSymbols';
 import { MARKER_SIZE, strokeIcon } from './markerIcons';
-import { aisleIcon } from './aisleInfo';
+import { aisleIcon, SIGN_MIN_PPM, type AisleSign } from './aisleInfo';
 import { isTextLabel, type MapElement, labelHidden, labelScaleOf } from '../types';
 
 export interface Pin3D {
@@ -62,6 +62,9 @@ export interface SceneInput {
   tripStops?: { productId: string; name: string; point: WorldPt }[];
   /** Visual theme — LIGHT (default) or DARK, following the app appearance. */
   theme?: MapTheme;
+  /** A13: what each aisle's sign says, by element id — its number and what it
+   *  holds (aisleSign). Without one an aisle keeps its name. */
+  aisleSigns?: Map<string, AisleSign>;
   /** Stroke a selection outline around this element's cap (3D selection). */
   selectedId?: string | null;
   /** Stroke a subtler preview outline around this element (hover picking). */
@@ -82,10 +85,19 @@ const AISLE_NAME_MIN_PX = 10;
  *  big store's overview the aisle strips are some 13 px apart. */
 const CAP_HEIGHT = 0.78;
 
-/** Where an aisle's name could not be laid on the floor, the label above its
- *  disc stands in, but only this close: farther off a floor of aisles would
- *  write them all over one another. */
+/** An aisle's disc and its label stand in for its name on the floor only this
+ *  close: farther off a floor of aisles would write them all over one another. */
 const AISLE_LABEL_MIN_PX = 4.5;
+
+/** An aisle's text hung over the middle of its run, where it would not lie
+ *  along its strip: this size, and the rows a crowded one steps through. */
+const HUNG_LABEL_PX = 11.5;
+const HUNG_ROWS_PX = 19;
+
+/** Pixels to a metre of the floor this far from the eye. */
+function pxPerMetre(h: number, cam: Camera3D, depth: number): number {
+  return h / 2 / Math.tan((cam.fov ?? DEFAULT_FOV) / 2) / depth;
+}
 
 /**
  * Everything that sits in screen space over the raster: place markers and
@@ -188,11 +200,11 @@ export function drawOverlay(
 
   // aisle symbols: floating disc above the aisle's midpoint; hovering it (see
   // AisleHit) shows what's stocked along the aisle. The aisle's NAME is
-  // written on the floor in the label pass below (namedAisles); the label
-  // that used to float above the disc is kept in reserve for an aisle whose
-  // name did not fit on the floor
-  const floatingAisles: { el: MapElement; x: number; y: number; depth: number }[] = [];
+  // written on the floor in the label pass below (namedAisles)
   const namedAisles = new Set<string>();
+  // A13: every labelled aisle has an anchor — the top of its pole, disc or no
+  // disc: where its text hangs when it would not lie on the floor
+  const aisleAnchors: { el: MapElement; x: number; y: number; depth: number; disc: boolean }[] = [];
   for (const el of elements) {
     if (el.type !== 'aisle') continue;
     let mid: { x: number; y: number } | null = null;
@@ -205,32 +217,35 @@ export function drawOverlay(
     const base = project(cam, w, h, { x: mid.x, y: mid.y, z: 0.1 });
     const top = project(cam, w, h, { x: mid.x, y: mid.y, z: 2.3 });
     if (!base || !top) continue;
+    const labelled = !!el.label && !labelHidden(el);
     // a floor of numbered aisles drew a chain of plain discs across itself at
     // every zoom — an aisle with no icon only shows its disc once its name
     // would too; iconned aisles keep theirs as wayfinding at any distance
-    const aisleHasIcon = !!aisleIcon(el);
-    if (!aisleHasIcon && 260 / base.depth < AISLE_LABEL_MIN_PX * 1.4) continue;
-    ctx.strokeStyle = 'rgba(93, 110, 100, 0.7)';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(base.x, base.y);
-    ctx.lineTo(top.x, top.y);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(top.x, top.y, 11, 0, Math.PI * 2);
-    ctx.fillStyle = theme.dark ? '#1c1f23' : '#f4f6f1';
-    ctx.fill();
-    ctx.strokeStyle = theme.dark ? '#9ba3ad' : '#5d6e64';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.fillStyle = theme.dark ? '#e8eaed' : '#33413a';
-    ctx.font = '800 12px ui-sans-serif, system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(aisleIcon(el) ?? '≡', top.x, top.y + 0.5);
-    occupied.push(spotOf(top.x, top.y, 22, 22));
-    hits.aisles.push({ elementId: el.id, sx: top.x, sy: top.y });
-    if (el.label && !labelHidden(el)) floatingAisles.push({ el, x: top.x, y: top.y, depth: base.depth });
+    const disc = !!aisleIcon(el) || 260 / base.depth >= AISLE_LABEL_MIN_PX * 1.4;
+    if (!disc && !labelled) continue;
+    if (disc) {
+      ctx.strokeStyle = 'rgba(93, 110, 100, 0.7)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(base.x, base.y);
+      ctx.lineTo(top.x, top.y);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(top.x, top.y, 11, 0, Math.PI * 2);
+      ctx.fillStyle = theme.dark ? '#1c1f23' : '#f4f6f1';
+      ctx.fill();
+      ctx.strokeStyle = theme.dark ? '#9ba3ad' : '#5d6e64';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = theme.dark ? '#e8eaed' : '#33413a';
+      ctx.font = '800 12px ui-sans-serif, system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(aisleIcon(el) ?? '≡', top.x, top.y + 0.5);
+      occupied.push(spotOf(top.x, top.y, 22, 22));
+      hits.aisles.push({ elementId: el.id, sx: top.x, sy: top.y });
+    }
+    if (labelled) aisleAnchors.push({ el, x: top.x, y: top.y, depth: base.depth, disc });
   }
 
   // numbered trip stop markers (A1) — drawn above the route discs, each with
@@ -251,8 +266,21 @@ export function drawOverlay(
     ctx.textBaseline = 'middle';
     ctx.fillText(String(i + 1), pr.x, pr.y + 0.5);
     const name = stop.name.length > 24 ? `${stop.name.slice(0, 23)}…` : stop.name;
-    drawLabel(ctx, pr.x + 17, pr.y, `${name}`, 11, false, theme.dark);
-    occupied.push(spotOf(pr.x, pr.y, 20, 20), spotOf(pr.x + 17, pr.y, labelWidth(ctx, name, 11, false), 11));
+    // A15: the name goes beside its number where that is clear — to the right,
+    // over it, or to the left — and whole on the screen; stops that crowd each
+    // other (a phone's map of a big store) keep their numbers, and the list below has the names
+    const nameW = labelWidth(ctx, name, 11, false);
+    const room = [
+      spotOf(pr.x + 17 + nameW / 2, pr.y, nameW, 11),
+      spotOf(pr.x, pr.y - 18, nameW, 11),
+      spotOf(pr.x - 17 - nameW / 2, pr.y, nameW, 11),
+    ];
+    occupied.push(spotOf(pr.x, pr.y, 20, 20));
+    const place = room.find((r) => r.x - r.hw >= 2 && r.x + r.hw <= w - 2 && occupied.every((b) => spotClears(r, b)));
+    if (place) {
+      drawLabel(ctx, place.x, place.y, name, 11, false, theme.dark);
+      occupied.push(place);
+    }
   }
 
   // route endpoint markers
@@ -267,13 +295,16 @@ export function drawOverlay(
   // searched item's floating label — it draws AFTER the element labels below,
   // so the one you searched for sits in front of every other label.
   const focusLabels: { x: number; y: number; text: string }[] = [];
+  // A15: a stop of a trip already writes its item's name beside its number —
+  // the same item, searched for as well, does not write it a second time over it
+  const stopIds = new Set((input.tripStops ?? []).map((stop) => stop.productId));
   for (const pin of input.pins ?? []) {
     const ax = pin.ax ?? pin.x;
     const ay = pin.ay ?? pin.y;
     const at = project(cam, w, h, { x: ax, y: ay, z: pin.az ?? 1.5 });
     if (!at) continue;
     hits.pins.push({ productId: pin.productId, locId: pin.locId, sx: at.x, sy: at.y });
-    if (pin.focused && pin.label) focusLabels.push({ x: at.x, y: at.y - 10, text: pin.label });
+    if (pin.focused && pin.label && !stopIds.has(pin.productId)) focusLabels.push({ x: at.x, y: at.y - 10, text: pin.label });
   }
 
   // element labels (zones / aisles / shelves) — readable wayfinding. Three
@@ -281,6 +312,15 @@ export function drawOverlay(
   // rest, in the order the elements list them), then the aisles' names on the
   // floor, then shelf titles — a title that would write over an aisle's name
   // comes in on zooming, as it does on the 2D map
+  /** An aisle's text in the two parts it is written in: the number, bold,
+   *  and what follows it. At the zoom that signs an aisle (SIGN_MIN_PPM) and
+   *  with a sign to show, that is the sign; anywhere else, its name. */
+  const aisleText = (el: MapElement, ppm: number): [string, string] => {
+    const name = el.label.toUpperCase();
+    const sign = ppm >= SIGN_MIN_PPM ? input.aisleSigns?.get(el.id) : undefined;
+    return sign && sign.categories.length ? [sign.head, ` · ${sign.categories.join(' · ')}`] : [name, ''];
+  };
+
   if (input.labels !== false) {
     const drawnAt = new Map<string, { x: number; y: number }>();
     const drawn: LabelSpot[] = occupied; // the markers' ground — every name written adds to it
@@ -356,38 +396,56 @@ export function drawOverlay(
         const isAisle = el.type === 'aisle';
         if (isAisle) size = Math.max(AISLE_NAME_MIN_PX, size);
         size = Math.min(30, size * labelScaleOf(el));
-        // an aisle is named in capitals, as the 2D map writes it — and when its
-        // strip is too short on screen for the whole name, its number alone
-        // stands in, hung the way the store itself hangs it
-        const texts = isAisle ? [el.label.toUpperCase(), aisleNumber(el.label) ?? ''] : [el.label];
+        // an aisle is named in capitals, as the 2D map writes it. A13: one
+        // text at one zoom — its sign where the map is close enough to read
+        // what the aisle holds, its name anywhere else — and never a shorter
+        // one for a turn of the camera: a strip too short on screen for it is
+        // left to hang over the middle of the aisle (after the rounds)
+        const parts = isAisle ? aisleText(el, pxPerMetre(h, cam, pr.depth)) : null;
         const inkH = isAisle ? size * CAP_HEIGHT : size;
+        const textPx = parts
+          ? labelWidth(ctx, parts[0], size, true) + (parts[1] ? labelWidth(ctx, parts[1], size, false) : 0)
+          : labelWidth(ctx, el.label, size, false);
         // …and only where it fits: a floor name has to lie along its shelf or
         // strip and clear what is already written (areas come first, so a zone
         // keeps its name; one that would write over it comes in on zooming)
-        for (const text of texts) {
-          if (!text) continue;
-          const textPx = labelWidth(ctx, text, size, isAisle);
-          if (onFloor && textPx > runPx) continue;
-          const spot = spotOf(pr.x, pr.y, textPx, inkH, rot);
-          if (drawn.some((b) => !spotClears(spot, b))) continue;
-          drawn.push(spot);
-          drawLabel(ctx, pr.x, pr.y, text, size, isAisle, theme.dark, rot);
-          if (isAisle) namedAisles.add(el.id);
-          break;
-        }
+        if (onFloor && textPx > runPx) continue;
+        const spot = spotOf(pr.x, pr.y, textPx, inkH, rot);
+        if (drawn.some((b) => !spotClears(spot, b))) continue;
+        drawn.push(spot);
+        if (parts) drawSign(ctx, pr.x, pr.y, parts[0], parts[1], size, theme.dark, rot);
+        else drawLabel(ctx, pr.x, pr.y, el.label, size, false, theme.dark, rot);
+        if (isAisle) namedAisles.add(el.id);
       }
     }
-    // an aisle whose name would not lie on the floor keeps the label above its
-    // disc, close up (the discs themselves are the hover targets at any zoom)
-    for (const f of floatingAisles) {
-      if (!namedAisles.has(f.el.id) && 260 / f.depth >= AISLE_LABEL_MIN_PX) {
-        drawLabel(ctx, f.x, f.y - 17, f.el.label.toUpperCase(), 11.5, true, theme.dark);
+    // A13: an aisle whose text would not lie along its strip keeps all of it,
+    // hung over the middle of its run — above its disc where the disc is up
+    // (the discs are the hover targets at any zoom; a hung text is one too).
+    // The nearest aisles hang first; a crowded one steps a row up, then down,
+    // before it goes without — and goes without rather than written shorter.
+    const waiting = aisleAnchors.filter((a) => !namedAisles.has(a.el.id)).sort((a, b) => a.depth - b.depth);
+    for (const a of waiting) {
+      if (a.x < -40 || a.x > w + 40 || a.y < -20 || a.y > h + 20) continue;
+      const parts = aisleText(a.el, pxPerMetre(h, cam, a.depth));
+      const textPx = labelWidth(ctx, parts[0], HUNG_LABEL_PX, true) + (parts[1] ? labelWidth(ctx, parts[1], HUNG_LABEL_PX, false) : 0);
+      for (const row of [0, -1, 1, -2, 2]) {
+        const y = a.y - (a.disc ? 17 : 0) + row * HUNG_ROWS_PX;
+        const spot = spotOf(a.x, y, textPx, HUNG_LABEL_PX);
+        if (drawn.some((b) => !spotClears(spot, b))) continue;
+        drawn.push(spot);
+        drawSign(ctx, a.x, y, parts[0], parts[1], HUNG_LABEL_PX, theme.dark);
+        if (!a.disc) hits.aisles.push({ elementId: a.el.id, sx: a.x, sy: y });
+        break;
       }
     }
   }
 
-  // the searched item's name draws after every other label — always on top
-  for (const l of focusLabels) drawLabel(ctx, l.x, l.y, l.text, 13, true, theme.dark);
+  // the searched item's name draws after every other label — always on top,
+  // and never off the edge of a narrow screen: it slides in from the side
+  for (const l of focusLabels) {
+    const half = labelWidth(ctx, l.text, 13, true) / 2;
+    drawLabel(ctx, Math.max(half + 6, Math.min(w - half - 6, l.x)), l.y, l.text, 13, true, theme.dark);
+  }
 
   // 3D selection / hover preview: outline the element's cap so what is (or
   // would be) selected is readable from any angle

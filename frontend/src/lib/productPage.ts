@@ -4,6 +4,7 @@
  * What the viewer does with the items it has — merge a page in, list them —
  * is pure, so it lives here, shared by the viewer and the tests.
  */
+import { priceText } from './features';
 import type { ProductLocation, ProductsPage, ProductsPageInfo, PublicStorePayload } from '../types';
 import type { GroupPins } from './itemGroups';
 import type { SearchHit } from '../types';
@@ -77,7 +78,7 @@ export function browseHits(data: PublicStorePayload, groupPins: GroupPins, count
       focusId: first ? groupPins.of(first).id : null,
       sub: [
         product.brand,
-        product.price != null ? `$${product.price.toFixed(2)}` : '',
+        priceText(product.price),
         group ? `in ${group}` : first ? floorName(first.floor_id) : '',
       ].filter(Boolean),
     };

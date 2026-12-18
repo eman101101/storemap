@@ -1,11 +1,24 @@
 /** The shopper search shared by the store view and the homepage hero. */
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import SearchBox, { searchHits } from './SearchBox';
 import { buildGroupPins } from '../lib/itemGroups';
 import { parseElement } from '../types';
 import type { PublicStorePayload, ProductLocation, SearchHit } from '../types';
 import type { Section } from '../lib/sections';
+
+// A14: prices and stock are off for now (lib/features.ts). This file is a test of
+// them, so they are turned on for this file by name — the off state has its own tests.
+import { FEATURES } from '../lib/features';
+
+beforeAll(() => {
+  FEATURES.price = true;
+  FEATURES.stock = true;
+});
+afterAll(() => {
+  FEATURES.price = false;
+  FEATURES.stock = false;
+});
 
 /* one shelf group: a titled map pin + two planogram-only items, plus an item
    that is not on the map at all */

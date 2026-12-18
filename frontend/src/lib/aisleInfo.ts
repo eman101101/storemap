@@ -4,7 +4,7 @@
  * products pinned within arm's reach. Pure functions, trivially testable.
  */
 import type { MapElement, RectGeom } from '../types';
-import { distToPolyline, polyPoints, type WorldPt } from './geometry';
+import { distToPolyline, elementContains, polyPoints, type WorldPt } from './geometry';
 import { worldToShelfLocal } from './shelfLayout';
 import { placeGlyph } from './placeSymbols';
 import { metaOf } from '../types';
@@ -16,6 +16,91 @@ export function aisleIcon(aisle: MapElement): string | null {
   const icon = metaOf(aisle).icon;
   if (typeof icon === 'string' && icon.trim()) return icon.trim();
   return placeGlyph('aisle', aisle.label);
+}
+
+/** An aisle's number, when its name is one ("Aisle 34" → "34"): the head of
+ *  its sign. A name that is not a number has none. */
+export function aisleNumber(label: string): string | null {
+  const m = /^\s*(?:aisle|row)?\s*(-?\d+[a-z]?)\s*$/i.exec(label);
+  return m ? m[1]! : null;
+}
+
+/** How far from an aisle's line a shelf still lines it — half a shopper's aisle. */
+export const AISLE_LINING_M = 2.0;
+
+/** The shelves that line an aisle: within reach of its line, or inside it
+ *  where it is drawn as a strip. One rule for the search's aisle rows and for
+ *  the aisle's sign. */
+export function aisleLining(aisle: MapElement, shelves: MapElement[]): MapElement[] {
+  const centre = (s: MapElement): WorldPt => {
+    const r = s.geom as RectGeom;
+    return { x: r.x + r.w / 2, y: r.y + r.h / 2 };
+  };
+  if (aisle.shape === 'polyline') {
+    const line = polyPoints(aisle);
+    return shelves.filter((s) => {
+      if (s.shape !== 'rect') return false;
+      const r = s.geom as RectGeom;
+      return distToPolyline(centre(s), line) <= AISLE_LINING_M + Math.min(r.w, r.h) / 2;
+    });
+  }
+  return aisle.shape === 'rect' ? shelves.filter((s) => s.shape === 'rect' && elementContains(aisle, centre(s), 0)) : [];
+}
+
+/** What an aisle's sign says. */
+export interface AisleSign {
+  /** the aisle's number where its name is one, else its name as it is written */
+  head: string;
+  /** what the aisle holds: the departments of the shelves that line it, the
+   *  one with the most shelves first */
+  categories: string[];
+}
+
+/** A sign is read from the far end of the aisle: this many characters, and
+ *  never more than three departments. */
+export const SIGN_CHARS = 26;
+
+/** A13: from this many pixels to a metre of floor an aisle is signed with what
+ *  it holds, as a store hangs it; farther off, its name alone. The zoom alone
+ *  decides — never how the map is turned. */
+export const SIGN_MIN_PPM = 4;
+const SIGN_DEPARTMENTS = 3;
+
+/** A department as a sign writes it: the first of the names it goes by
+ *  together — "Breakfast & Coffee" is "Breakfast". */
+export function signWord(department: string): string {
+  return department.split(/\s*&\s*/)[0]!.trim() || department.trim();
+}
+
+/**
+ * An aisle's sign (A13): its number, and what it holds — the departments of
+ * the shelves that line it, those with the most shelves first, as many as a
+ * sign has room for. `deptOf` is each shelf's department (departments.ts).
+ * Null for an aisle with nothing to its name.
+ */
+export function aisleSign(aisle: MapElement, shelves: MapElement[], deptOf: Map<string, string>): AisleSign | null {
+  const label = aisle.label.trim();
+  const head = aisleNumber(label) ?? label;
+  if (!head) return null;
+  const tally = new Map<string, { shelves: number; first: number }>();
+  aisleLining(aisle, shelves).forEach((s, i) => {
+    const dept = deptOf.get(s.id);
+    if (!dept) return;
+    const t = tally.get(dept) ?? { shelves: 0, first: i };
+    t.shelves++;
+    tally.set(dept, t);
+  });
+  const held = [...tally]
+    .sort((a, b) => b[1].shelves - a[1].shelves || a[1].first - b[1].first)
+    .map(([dept]) => signWord(dept));
+  const categories: string[] = [];
+  for (const word of new Set(held)) {
+    if (categories.length >= SIGN_DEPARTMENTS) break;
+    // the first department is always named, however long; the rest while the sign has room
+    if (categories.length && `${head} · ${[...categories, word].join(' · ')}`.length > SIGN_CHARS) break;
+    categories.push(word);
+  }
+  return { head, categories };
 }
 
 /** What the aisle tools need to know about a pin: where it stands, and what it is. */

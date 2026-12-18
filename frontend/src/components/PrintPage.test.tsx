@@ -1,11 +1,24 @@
 /** The print page: the door sign, the category labels and the item labels — what each says, and where each code opens. */
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeAll, afterAll } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import PrintPage from './PrintPage';
 import { api } from '../api';
 import { MAX_ITEM_LABELS, perSheet } from '../lib/prints';
 import type { Category, Product, StoreFull } from '../types';
+
+// A14: prices and stock are off for now (lib/features.ts). This file is a test of
+// them, so they are turned on for this file by name — the off state has its own tests.
+import { FEATURES } from '../lib/features';
+
+beforeAll(() => {
+  FEATURES.price = true;
+  FEATURES.stock = true;
+});
+afterAll(() => {
+  FEATURES.price = false;
+  FEATURES.stock = false;
+});
 
 // jsdom has no canvas for the QR encoder to draw on: each code becomes an image that says its own address
 vi.mock('qrcode', () => ({

@@ -1,6 +1,7 @@
 /**
  * The products panel and the product modal.
  */
+import { FEATURES, priceText } from '../../lib/features';
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../api';
 import CropModal from '../CropModal';
@@ -238,7 +239,7 @@ export function ProductsPanel({
                   <span>
                     {[
                       p.brand,
-                      p.price != null ? `$${p.price.toFixed(2)}` : '',
+                      priceText(p.price),
                       groupOfProduct?.(p.id) ? `🗂 ${groupOfProduct(p.id)}` : '',
                     ].filter(Boolean).join(' · ')}
                   </span>
@@ -500,9 +501,12 @@ export function ProductModal({
           </Field>
         </div>
         <div className="field-row">
-          <Field label="Price">
-            <input className="input" type="number" step="0.01" min="0" value={price} onChange={(e) => setPrice(e.target.value)} />
-          </Field>
+          {/* A14: no price to set while prices are off for now — one an item already has is kept, not cleared */}
+          {FEATURES.price && (
+            <Field label="Price">
+              <input className="input" type="number" step="0.01" min="0" value={price} onChange={(e) => setPrice(e.target.value)} />
+            </Field>
+          )}
           <Field label="Category">
             <select
               className="select"

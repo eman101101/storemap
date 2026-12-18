@@ -5,6 +5,7 @@
  * at the map, a category's label with its name already searched, an item's
  * with the item found and the way drawn. (E5)
  */
+import { FEATURES, priceText } from './features';
 
 /** The three things a shop prints. */
 export type PrintKind = 'sign' | 'categories' | 'items';
@@ -44,6 +45,7 @@ export function labelName(name: string, max = 44): string {
   return s.length <= max ? s : `${s.slice(0, max - 1).replace(/\s+\S*$/, '')}…`;
 }
 
-/** A price as a shelf edge shows it: "$3.50", or nothing. */
+/** A price as a shelf edge shows it: "$3.50", or nothing — and nothing at all
+ *  while prices are off for now (A14, features.ts). */
 export const labelPrice = (price: number | null | undefined): string =>
-  price == null || !Number.isFinite(price) ? '' : `$${price.toFixed(2)}`;
+  FEATURES.price && price != null && Number.isFinite(price) ? priceText(price) : '';

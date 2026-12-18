@@ -1,6 +1,19 @@
 /** What a shop prints, and how it lies on a sheet (PrintPage.tsx). */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { categoryLink, chunk, itemLink, labelName, labelPrice, LABELS, MAX_ITEM_LABELS, perSheet } from './prints';
+
+// A14: prices and stock are off for now (lib/features.ts). This file is a test of
+// them, so they are turned on for this file by name — the off state has its own tests.
+import { FEATURES } from './features';
+
+beforeAll(() => {
+  FEATURES.price = true;
+  FEATURES.stock = true;
+});
+afterAll(() => {
+  FEATURES.price = false;
+  FEATURES.stock = false;
+});
 
 describe('the sheets', () => {
   it('say how many of each thing fit on one, with the room each has', () => {

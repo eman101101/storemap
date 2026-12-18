@@ -11,7 +11,7 @@ import { layoutDeptBadges } from '../lib/deptBadges';
 import { HANDLE_HALF_PX, handleReach, zoomAbout } from '../lib/mapGestures';
 import { TYPE_COLOR, TYPE_STROKE, shade, inkOn } from '../lib/mapColors';
 import { productPhoto } from '../lib/productPhoto';
-import { aisleContents, aisleIcon, shelfContents } from '../lib/aisleInfo';
+import { aisleContents, aisleIcon, aisleSign, shelfContents, SIGN_MIN_PPM, type AisleSign } from '../lib/aisleInfo';
 import { placeGlyph, placeMarker } from '../lib/placeSymbols';
 import { MARKER_SIZE } from '../lib/markerIcons';
 import { TEXT_LABEL_PX } from '../lib/mapPicking';
@@ -394,6 +394,20 @@ export default function MapCanvas(props: Props) {
     [showDepartments, floorEls, stockPins, floorPins, ownerOfPin]
   );
   const shelfById = useMemo(() => new Map(floorEls.map((el) => [el.id, el])), [floorEls]);
+  // A13: what each aisle's sign says — its number and the departments of the
+  // shelves along it — as the 3D map hangs it; written along the strip where
+  // the strip has room for it (ElementNode)
+  const aisleSigns = useMemo(() => {
+    const shelves = floorEls.filter(isShelfRect);
+    const deptOf = shelfDepartments(floorEls, stockPins.length ? stockPins : floorPins, ownerOfPin);
+    const byId = new Map<string, AisleSign>();
+    for (const el of floorEls) {
+      if (el.type !== 'aisle' || !el.label.trim()) continue;
+      const sign = aisleSign(el, shelves, deptOf);
+      if (sign) byId.set(el.id, sign);
+    }
+    return byId;
+  }, [floorEls, stockPins, floorPins, ownerOfPin]);
   // the editor's owner lookup is a fresh closure on each of its renders, so it
   // is read through a ref: the title helpers below keep one identity until the
   // pins, the shelves or the zoom really change, and `crowded` is not worked
@@ -571,6 +585,7 @@ export default function MapCanvas(props: Props) {
             selected={el.id === selectedId}
             highlighted={highlightElementIds?.has(el.id) || el.id === hoverGroupShelfId}
             showLabels={showLabels}
+            sign={aisleSigns.get(el.id)}
           />
         ))}
 
@@ -829,8 +844,8 @@ export default function MapCanvas(props: Props) {
 /* ---------------- rendering helpers ---------------- */
 
 function ElementNode({
-  el, scale, selected, highlighted, showLabels = true,
-}: { el: MapElement; scale: number; selected: boolean; highlighted?: boolean; showLabels?: boolean }) {
+  el, scale, selected, highlighted, showLabels = true, sign = null,
+}: { el: MapElement; scale: number; selected: boolean; highlighted?: boolean; showLabels?: boolean; sign?: AisleSign | null }) {
   const fill =
     el.color || (el.type === 'wall' ? 'var(--el-wall-fill)' : TYPE_COLOR[el.type]);
   const stroke =
@@ -957,22 +972,40 @@ function ElementNode({
         strokeLinecap="round"
         vectorEffect="non-scaling-stroke"
       />
-      {label && showLabels && !hidden && (
-        <text
-          x={labelAt.x}
-          y={labelAt.y}
-          textAnchor="middle"
-          dominantBaseline="central"
-          fontSize={mid ? Math.max(fs, 11 / scale) : fs}
-          className={mid ? 'el-label isle' : 'el-label'}
-          strokeWidth={mid ? 0.14 / scale : undefined}
-          paintOrder={mid ? 'stroke' : undefined}
-          fontWeight={mid ? 700 : undefined}
-          transform={labelRot ? `rotate(${labelRot} ${labelAt.x} ${labelAt.y})` : undefined}
-        >
-          {mid ? (aisleGlyph ? `${aisleGlyph} ${label.toUpperCase()}` : label.toUpperCase()) : label}
-        </text>
-      )}
+      {/* A13: an aisle is signed with what it holds where its strip has room
+          for it at this zoom — "7 · Baby · Pet Care", the number in bold — and
+          named anywhere else. The zoom alone decides, as it does in 3D. */}
+      {label && showLabels && !hidden && (() => {
+        const px = Math.max(fs, 11 / scale) * scale;
+        const parts = mid && sign && sign.categories.length ? [sign.head, ` · ${sign.categories.join(' · ')}`] : null;
+        const runPx = pts.reduce((n, p, i) => n + (i ? Math.hypot(p.x - pts[i - 1]!.x, p.y - pts[i - 1]!.y) : 0), 0) * scale;
+        const signed = parts && scale >= SIGN_MIN_PPM && (parts[0].length + parts[1].length) * 0.62 * px <= runPx * 0.92;
+        return (
+          <text
+            x={labelAt.x}
+            y={labelAt.y}
+            textAnchor="middle"
+            dominantBaseline="central"
+            fontSize={mid ? Math.max(fs, 11 / scale) : fs}
+            className={mid ? 'el-label isle' : 'el-label'}
+            strokeWidth={mid ? 0.14 / scale : undefined}
+            paintOrder={mid ? 'stroke' : undefined}
+            fontWeight={mid && !signed ? 700 : undefined}
+            transform={labelRot ? `rotate(${labelRot} ${labelAt.x} ${labelAt.y})` : undefined}
+          >
+            {signed ? (
+              <>
+                <tspan fontWeight={700}>{parts![0]}</tspan>
+                <tspan>{parts![1]}</tspan>
+              </>
+            ) : mid ? (
+              aisleGlyph ? `${aisleGlyph} ${label.toUpperCase()}` : label.toUpperCase()
+            ) : (
+              label
+            )}
+          </text>
+        );
+      })()}
     </g>
   );
 }

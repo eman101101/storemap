@@ -1,3 +1,4 @@
+import { FEATURES } from '../lib/features';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import Map3D from './Map3D';
@@ -13,20 +14,22 @@ import type { Camera3D } from '../lib/render3d';
 import { fitCamera, MODERN_THEME, DARK_THEME } from '../lib/render3d';
 import { buildNavGrid, computeRoute } from '../lib/navgrid';
 import PricingModal from './PricingModal';
+import { DiagramFresh, DiagramRoute, DiagramSteps, WHY_STEPS } from './WhyMap';
 import { useExamplePayloads, type ExampleLoad } from './useExamplePayloads';
 import { useTheme } from '../theme';
 
-/** The example the hero shows — the first of them, and the largest. One
- *  store, not a rotation: it has the one way in, its own store view. */
-const HERO = { slug: 'walmart-example', name: 'Walmart Example', kind: 'Supercenter' };
+/** The example the hero shows — the convenience store: small enough to read
+ *  at a glance inside the demo's frame. One store, not a rotation: it has the
+ *  one way in, its own store view. */
+const HERO = { slug: 'convenience-store-example', name: 'Convenience Store Example', kind: 'Store' };
 
 /** The homepage examples — the three example stores on item.place. The hero
  *  shows one; all three are searched for the planogram band's shelves. A
  *  database without them (a fresh local one) shows the page without them. */
 const EXAMPLES = [
   HERO,
+  { slug: 'walmart-example', name: 'Walmart Example', kind: 'Supercenter' },
   { slug: 'home-depot-example', name: 'Home Depot Example', kind: 'Hardware Store' },
-  { slug: 'convenience-store-example', name: 'Convenience Store Example', kind: 'Convenience Store' },
 ];
 /** Stable identity for the effect that loads them (EXAMPLES is module-level). */
 const EXAMPLE_SLUGS = EXAMPLES.map((ex) => ex.slug);
@@ -433,6 +436,58 @@ function HeroExample({ load, onRetry }: { load: ExampleLoad; onRetry: () => void
   );
 }
 
+/** The homepage's short version of "Why map a Store?": the four reasons, a
+ *  picture each — the page's own drawings — and the plan last, with the plans
+ *  a tap away. Each reason leads to the page. */
+function HomeWhy({ onPlans }: { onPlans: () => void }) {
+  const pictures = [DiagramRoute, DiagramFresh, DiagramSteps];
+  return (
+    <section className="home-why" aria-labelledby="home-why-title">
+      <div className="home-why-head">
+        <h2 id="home-why-title">Why map a Store?</h2>
+        <Link className="btn sm" to="/why" title="Four short reasons, each with its picture and its paragraph">
+          The four reasons in full
+        </Link>
+      </div>
+      <div className="home-why-grid">
+        {WHY_STEPS.slice(0, 3).map((step, i) => {
+          const Picture = pictures[i];
+          return (
+            <Link key={step.title} to="/why" className="card home-why-tile" aria-label={step.title}>
+              <div className="home-why-picture">
+                <Picture />
+              </div>
+              <h3>{step.title}</h3>
+              <p>{step.line}</p>
+            </Link>
+          );
+        })}
+        <div className="card home-why-tile home-why-last">
+          <div className="home-why-picture home-plan">
+            <div className="home-plan-row">
+              <b>Free</b>
+              <span>every store, every product</span>
+            </div>
+            <div className="home-plan-row">
+              <b>Member</b>
+              <span>10 GB of photos, analytics insights</span>
+              <span className="badge">$20 a year</span>
+            </div>
+            <span className="badge home-plan-trial">30 days free, no card</span>
+          </div>
+          <h3>{WHY_STEPS[3].title}</h3>
+          <p>
+            {WHY_STEPS[3].line}{' '}
+            <button type="button" className="btn sm" onClick={onPlans}>
+              See the plans
+            </button>
+          </p>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export default function Landing() {
   const { user } = useAuth();
   const [pricingOpen, setPricingOpen] = useState(false);
@@ -450,8 +505,9 @@ export default function Landing() {
   );
   const picks = usePlanogramPicks(payloads);
 
-  // how much of the first screen sits above the hero — the hero is sized to
-  // what is left, so its button ends inside the first screen
+  // how much of the first screen sits above the hero — the demo is sized to
+  // what is left, so the actions beside (or, on a phone, under) it end inside
+  // the first screen
   const heroRef = useRef<HTMLElement>(null);
   useEffect(() => {
     const hero = heroRef.current;
@@ -471,42 +527,46 @@ export default function Landing() {
   return (
     <main className="container">
       <GridHero />
-      <p className="hero-tagline">Customer facing maps and planograms.</p>
 
+      {/* the first screen: what the product is for, the live demo, and the
+          actions — the pitch and the actions beside the demo on a desk, and
+          the demo between them on a phone (the stylesheet places them) */}
       <section className="hero" ref={heroRef}>
-        <HeroExample load={loads[HERO.slug]} onRetry={retry} />
-        <div className="hero-cta">
-          <Link to={user ? '/dashboard' : '/try/blank'} className="btn primary">
-            Create a Map
-          </Link>
-          <Link className="btn" to="/why" title="Four short reasons — with pictures">
-            Why map a Store?
-          </Link>
-          <button
-            className="btn"
-            title="The free plan is yours for good: every store, every product, planograms, low-stock alerts and QR printouts · the membership adds 10 GB of photos and store analytics insights for $20 a year after a 30-day free trial"
-            onClick={() => setPricingOpen(true)}
-          >
-            See plans — there’s a free one
-          </button>
-        </div>
-      </section>
-
-      {/* the public directory: every store here has proved it owns its site */}
-      <section className="directory-band">
-        <div>
-          <h2 style={{ margin: '0 0 4px', fontSize: 22 }}>Looking for a store near you?</h2>
-          <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
-            Verified store maps in your area — open one and find what you need without walking the aisles.
+        <div className="hero-pitch">
+          <p className="hero-tagline">Customer facing maps and planograms.</p>
+          <h1>Put your store on a map your customers can search.</h1>
+          <p className="hero-lede">
+            Draw it yourself in an afternoon — from a photo of your floor plan. Shoppers type what they need and see
+            the shelf it&rsquo;s on and the way there. Every shelf has its planogram.
           </p>
         </div>
-        <Link to="/stores" className="btn primary">Find a store near me</Link>
+        <HeroExample load={loads[HERO.slug]} onRetry={retry} />
+        <div className="hero-side">
+          <div className="hero-cta">
+            <Link to={user ? '/dashboard' : '/try/blank'} className="btn primary">
+              Create a Map
+            </Link>
+            <Link className="btn" to="/why" title="Four short reasons — with pictures">
+              Why map a Store?
+            </Link>
+            <button
+              className="btn"
+              title={`The free plan is yours for good: every store, every product, planograms, ${FEATURES.stock ? 'low-stock alerts and ' : ''}QR printouts · the membership adds 10 GB of photos and store analytics insights for $20 a year after a 30-day free trial`}
+              onClick={() => setPricingOpen(true)}
+            >
+              See plans<span className="cta-aside"> — there’s a free one</span>
+            </button>
+          </div>
+          <p className="hero-note">Free for good: every store, every product. No account needed to try.</p>
+        </div>
       </section>
+
+      <HomeWhy onPlans={() => setPricingOpen(true)} />
 
       {picks.length > 0 && (
         <section className="planogram-band">
-          <h2>Planograms</h2>
-          <p className="muted">Every shelf of every example map has a planogram — tap a shelf in the store view to open its own.</p>
+          <h2>Every shelf has a planogram</h2>
+          <p className="muted">Two from the example stores — rearrange one here, or tap a shelf in a store&rsquo;s map to open its own.</p>
           <div className="planogram-grid">
             {picks.map((p) => (
               <ShelfCard key={p.layout.shelfId} pick={p} />
@@ -514,6 +574,17 @@ export default function Landing() {
           </div>
         </section>
       )}
+
+      {/* the public directory, for shoppers: every store here has proved it owns its site */}
+      <section className="directory-band">
+        <div>
+          <h2 style={{ margin: '0 0 4px', fontSize: 22 }}>Looking for a store near you?</h2>
+          <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
+            Verified store maps in your area — open one and find what you need without walking the aisles.
+          </p>
+        </div>
+        <Link to="/stores" className="btn">Find a store near me</Link>
+      </section>
 
       {pricingOpen && <PricingModal onClose={() => setPricingOpen(false)} />}
       <footer className="footer">

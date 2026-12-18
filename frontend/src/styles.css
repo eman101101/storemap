@@ -213,27 +213,51 @@ label.field > span { display: block; font-size: 13px; font-weight: 600; color: v
 .muted { color: var(--ink-soft); font-size: 14px; }
 
 /* ---------- Landing ---------- */
+/* The first screen, in three parts: the pitch, the live demo, the actions.
+   A phone stacks them in that order — the pitch, the demo, the actions — and
+   a desk puts the demo on the right across both rows, the pitch above the
+   actions on the left: "Create a Map" is on the first screen either way.
+   minmax(0, 1fr): a child's minimum width must not stretch the track — a CTA
+   row too wide to wrap once pushed the whole hero 167px past the edge of a phone */
 .hero {
   display: grid;
-  /* the example map, then the row of calls to action. minmax(0, 1fr): a child's
-     minimum width must not stretch the track — a CTA row too wide to wrap
-     once pushed the whole hero 167px past the edge of a phone */
   grid-template-columns: minmax(0, 1fr);
-  gap: 18px;
-  padding: 26px 6px 26px;
+  grid-template-areas: "pitch" "demo" "side";
+  gap: 14px;
+  padding: 6px 6px 26px;
 }
-.hero-cta { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
-.hero-cta .btn { padding: 12px 30px; font-size: 16px; }
+@media (min-width: 900px) {
+  .hero {
+    grid-template-columns: minmax(0, 10fr) minmax(0, 13fr);
+    grid-template-areas: "pitch demo" "side demo";
+    column-gap: 36px; row-gap: 22px;
+    align-content: center;
+    padding-top: 18px;
+  }
+}
+/* a short phone has no room for the demo before the actions: they come first */
+@media (max-width: 899px) and (max-height: 720px) {
+  .hero { grid-template-areas: "pitch" "side" "demo"; }
+}
+.hero-pitch { grid-area: pitch; min-width: 0; }
+.hero-pitch .hero-tagline { margin: 0 0 8px; }
+.hero h1 { margin: 0; font-size: clamp(27px, 3.4vw, 42px); line-height: 1.05; letter-spacing: -0.025em; }
+.hero-lede { margin: 12px 0 0; max-width: 46ch; font-size: 16px; line-height: 1.55; color: var(--ink-soft); }
+.hero-side { grid-area: side; min-width: 0; }
+.hero-cta { display: flex; flex-wrap: wrap; gap: 10px; }
+.hero-cta .btn { padding: 11px 20px; font-size: 15px; }
+.hero-note { margin: 12px 0 0; font-size: 13px; color: var(--ink-soft); }
 .hero-visual {
+  grid-area: demo;
   position: relative;
   border-radius: 18px;
   overflow: hidden;
-  /* as tall as the first screen has room for below the wordmark: the hero
-     ends — its button included — inside the first screen. A fixed share
-     of the viewport left that bar below the fold on nearly every screen.
+  /* as tall as the first screen has room for below the wordmark, less what the
+     actions under it need: the hero ends inside the first screen. A fixed share
+     of the viewport left the actions below the fold on nearly every screen.
      --hero-above is this section's measured offset from the top of the page
-     (Landing sets it); the 36px is the section's own top padding plus air. */
-  height: clamp(300px, calc(var(--app-h) - var(--hero-above, 434px) - 36px), 660px);
+     (Landing sets it). */
+  height: clamp(220px, calc(var(--app-h) - var(--hero-above, 214px) - 352px), 460px);
   box-shadow: 0 18px 50px rgba(25, 35, 25, 0.14);
   /* same base colour as the page, with a cool wash: blue in light mode,
      dark purple in dark mode */
@@ -245,13 +269,12 @@ label.field > span { display: block; font-size: 13px; font-weight: 600; color: v
     rgba(0, 0, 0, 0) 72%
   );
 }
+@media (min-width: 900px) {
+  /* on a desk the actions are beside the demo: only the section's own padding is left below it */
+  .hero-visual { height: clamp(320px, calc(var(--app-h) - var(--hero-above, 372px) - 74px), 600px); }
+}
 /* the hero map is a live, interactive preview: drag orbits the camera */
 .hero-map { position: absolute; inset: 0; }
-@media (max-width: 860px) {
-  .hero { padding-top: 20px; gap: 14px; }
-  /* the same, leaving the CTA row (~110px) on the first screen too */
-  .hero-visual { height: clamp(260px, calc(var(--app-h) - var(--hero-above, 236px) - 130px), 460px); }
-}
 /* an example still loading, or one that failed — never a silent blank */
 .hero-wait {
   position: absolute; inset: 0; z-index: 1;
@@ -259,6 +282,55 @@ label.field > span { display: block; font-size: 13px; font-weight: 600; color: v
   text-align: center; color: var(--ink-soft); font-size: 14px;
 }
 .hero-wait p { margin: 0; }
+
+/* ---------- Landing: the case, in four tiles ---------- */
+/* "Why map a Store?" in short: the page's own drawings and titles, two to a
+   row, each tile leading to the page — and the plan last, with the plans a
+   tap away. One to a row on a phone. */
+.home-why { margin-top: 30px; }
+.home-why-head {
+  display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 6px 16px;
+  margin-bottom: 14px;
+}
+.home-why-head h2 { margin: 0; font-size: 25px; letter-spacing: -0.02em; }
+.home-why-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.home-why-tile {
+  display: flex; flex-direction: column; gap: 10px; min-width: 0;
+  padding: 14px 16px 16px;
+  color: inherit; text-decoration: none;
+}
+a.home-why-tile { transition: border-color 0.15s ease, box-shadow 0.15s ease; }
+a.home-why-tile:hover { border-color: var(--green); box-shadow: 0 10px 28px rgba(25, 35, 25, 0.12); }
+a.home-why-tile:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+/* each picture sits whole in a band of its own height, so the four tiles' words
+   start level however tall their drawings are */
+.home-why-picture {
+  display: flex; align-items: center; justify-content: center;
+  height: 214px; padding: 8px; border-radius: 12px;
+  background: var(--bg);
+}
+.home-why-picture > svg { display: block; height: 100%; width: auto; max-width: 100%; }
+.home-why-picture .why-strip { width: 100%; }
+.home-why-tile h3 { margin: 0; font-size: 17.5px; line-height: 1.2; letter-spacing: -0.012em; }
+.home-why-tile p { margin: 0; font-size: 14px; line-height: 1.55; color: var(--ink-soft); }
+.home-why-last p .btn { margin-left: 6px; color: var(--green); border-color: var(--green); }
+.home-plan {
+  display: grid; align-content: center; gap: 8px; padding: 14px;
+  border: 1px solid var(--line); background: var(--surface);
+}
+.home-plan-row {
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px;
+  padding: 8px 12px; border-radius: 10px; font-size: 14px;
+  background: var(--green-soft);
+}
+.home-plan-row b { font-size: 17px; letter-spacing: -0.01em; color: var(--green-dark); }
+.home-plan-row span { color: var(--ink-soft); }
+.home-plan-row .badge { margin-left: auto; background: var(--surface); }
+.home-plan-trial { justify-self: center; margin-top: 2px; border-color: var(--green); color: var(--green); background: var(--surface); }
+@media (max-width: 760px) {
+  .home-why-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .home-why-picture { height: 228px; }
+}
 
 /* keyboard focus + search dropdown polish */
 :focus-visible { outline: 2px solid var(--green); outline-offset: 2px; border-radius: 6px; }
@@ -763,6 +835,9 @@ html[data-mode='dark'] .tool-rail .tool-btn.danger:not(:disabled):hover { backgr
   overflow: hidden; font-size: 14px; line-height: 1.3;
 }
 .sheet-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
+/* A15: the turns that unfold a sheet, and the item's quick way onto the list,
+   are a phone's (see "Phone: the shopper viewer") — nowhere else is a sheet folded */
+.sheet-toggle, .sheet-quick { display: none; }
 /* a section picked in the search: its shelf groups wrap under its name — two
    rows show at once, the rest scroll */
 .section-sheet { max-width: min(540px, calc(var(--app-w) - 24px)); }
@@ -787,6 +862,14 @@ html[data-mode='dark'] .tool-rail .tool-btn.danger:not(:disabled):hover { backgr
 .trip-steps .step-text { flex: 1; min-width: 0; }
 .trip-steps .step-text b { display: block; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .trip-steps .step-text span { font-size: 11.5px; color: var(--ink-soft); }
+/* the list's own head: plain words on a desk, where the list is always open —
+   a turn on a phone (A15), where it folds to one row */
+.trip-toggle {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding: 0; margin: 0;
+  border: none; background: none; color: inherit; font: inherit; text-align: left; cursor: default;
+}
+.trip-toggle:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; border-radius: 6px; }
+.trip-chev { display: none; }
 /* list tools under the steps: share the trip as a link, or bring a list in */
 .trip-tools { display: flex; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
 .trip-tools .btn { flex: 1; }
@@ -1222,7 +1305,14 @@ label.plan-width > .plan-width-input { display: flex; align-items: center; gap: 
 
 /* ---------- Landing: grid wordmark hero ---------- */
 .grid-hero { padding-top: 22px; }
-.hero-tagline { text-align: center; color: var(--ink); font-size: 19px; font-weight: 800; margin: 12px 0 0; letter-spacing: -0.01em; }
+/* a short screen — a laptop on its own lid — has no room for the wordmark at
+   its full width and the whole first screen under it: the board gives way a
+   little, and "Create a Map" stays above the fold */
+@media (min-width: 900px) and (max-height: 820px) {
+  .grid-hero-board { max-width: 760px; margin: 0 auto; }
+}
+/* the one line under the wordmark: what the product is, in green, above the headline */
+.hero-tagline { color: var(--green); font-size: 15px; font-weight: 700; letter-spacing: 0; }
 
 /* homepage planogram example: a real demo shelf, sides clickable */
 .planogram-band { margin-top: 44px; text-align: center; }
@@ -1371,6 +1461,14 @@ html[data-mode='dark'] .gh-walker circle { stroke: #131518; }
   .hero-store-pill { font-size: 13px; gap: 6px; }
   .hero-store-pill .muted { display: none; }
   .hero-view .btn { padding: 6px 14px; font-size: 12.5px; }
+  /* the actions: the one that starts a map across the whole width, then the
+     other two — each as wide as its words, side by side where they fit, and
+     each on a line of its own where they do not */
+  .hero-cta { display: flex; flex-wrap: wrap; gap: 8px; }
+  .hero-cta .btn { flex: 1 1 auto; padding: 10px 12px; font-size: 13px; white-space: nowrap; }
+  .hero-cta .primary { flex: 1 0 100%; font-size: 15px; }
+  /* the line under the actions already says the plan is free: the button keeps to two words here */
+  .hero-cta .cta-aside { display: none; }
 }
 
 /* ---------- Phone & tablet: keep every surface un-overlapped ---------- */
@@ -1384,7 +1482,6 @@ html[data-mode='dark'] .gh-walker circle { stroke: #131518; }
   .topnav .brand { flex: 0 10 auto; min-width: 64px; }
   .topnav .brand svg { max-width: 100%; height: auto; }
   .topnav-link { flex-shrink: 0; margin-right: 2px; font-size: 13px; white-space: nowrap; }
-  .hero-tagline { font-size: 15px; }
   .planogram-card { padding: 12px; }
   .planogram-card-head { flex-direction: column; align-items: flex-start; }
 
@@ -1806,6 +1903,10 @@ kbd {
   .search-float { order: 5; flex: 1 1 0; margin: 0; }
   .search-float .input { height: 44px; }
   .edit-btn { order: 6; height: 44px; }
+  /* A15: on a phone the way into the editor is its glyph alone — the search
+     field has the room, and its placeholder is read whole */
+  .edit-btn.icon-only { width: 44px; padding: 0; font-size: 15px; }
+  .edit-btn.icon-only .edit-btn-word { display: none; }
 
   /* the control column: the pan pad (3D, once opened) above the zoom buttons */
   .viewer-side {
@@ -1835,17 +1936,54 @@ kbd {
   .viewer-stack:has(.modal-backdrop) { z-index: 20; }
   .offline-banner { order: 1; align-self: center; }
   .floor-float { order: 2; max-width: 100%; overflow-x: auto; }
-  .route-badge { order: 3; }
-  .trip-panel { order: 5; width: auto; max-width: 100%; max-height: calc(var(--app-h) * 0.34); overflow-y: auto; }
+  /* the route's pill: a dot and its ✕, no taller than the row it sits in (the
+     44px touch target elsewhere made an empty box of it) */
+  .route-badge { order: 3; padding: 3px 4px 3px 10px; gap: 2px; }
+  .viewer-stack .route-badge .route-badge-x { min-width: 36px; min-height: 36px; font-size: 14px; }
+  .trip-panel { order: 5; align-self: stretch; width: auto; max-width: 100%; max-height: calc(var(--app-h) * 0.34); overflow-y: auto; padding: 4px 6px 4px 12px; }
+  /* A15: the list of stops is one row — "Trip · 3 stops · 87 m · ≈1 min" — until
+     its turn is pressed; then the steps and the list's tools unfold under it */
+  .trip-panel:not(.open) .trip-steps, .trip-panel:not(.open) .trip-tools, .trip-panel:not(.open) .trip-paste { display: none; }
+  .trip-toggle { min-height: 44px; cursor: pointer; flex: 1; }
+  .trip-toggle b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .trip-chev { display: inline; flex-shrink: 0; color: var(--ink-soft); font-size: 15px; }
   .map-hint { order: 6; max-width: 100%; text-align: center; }
   /* an opened pan pad is 138px wide: the stack steps aside for it */
   .viewer-map.pad-open .viewer-stack { padding-right: 154px; }
 
-  /* under the bar, across the width: the selected item */
+  /* under the bar, across the width: the selected item. A15: it opens as one
+     row — the item's name, ＋ onto the list, a turn for where it is and the
+     rest — and is the whole card again once turned */
   .product-sheet {
     top: calc(var(--viewer-top, 66px) + 8px); left: 8px; right: 8px; transform: none;
     width: auto; max-width: none;
+    padding: 4px 6px 4px 10px; gap: 4px 8px; align-items: center;
+    grid-template-columns: auto minmax(0, 1fr) auto auto auto;
   }
+  .product-sheet > .route-badge-x { order: 4; min-width: 44px; }
+  .product-sheet .sheet-toggle {
+    display: inline-grid; place-items: center; order: 3; width: 44px; height: 44px;
+    border: none; background: transparent; color: var(--ink-soft); font-size: 17px; cursor: pointer;
+  }
+  .product-sheet .sheet-quick {
+    display: inline-flex; order: 2; width: 44px; height: 44px; padding: 0; border-radius: 10px; font-size: 19px;
+  }
+  .product-sheet:not(.open) .sheet-fine,
+  .product-sheet:not(.open) .sheet-where,
+  .product-sheet:not(.open) .sheet-actions,
+  .product-sheet:not(.open) .sheet-groups { display: none; }
+  .product-sheet.open .sheet-quick { display: none; }
+  .product-sheet .sheet-actions, .product-sheet .sheet-groups { order: 5; }
+  /* its name is one line while the sheet is folded, ending in an ellipsis */
+  .product-sheet:not(.open) .sheet-info b, .group-sheet .sheet-info b {
+    display: block; -webkit-line-clamp: unset; line-clamp: unset; white-space: nowrap; text-overflow: ellipsis;
+  }
+  /* a tapped shelf, or a place picked in the search: its name and the one way
+     in, on the row; what is inside the place waits behind the turn */
+  .group-sheet { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+  .group-sheet .sheet-info span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .group-sheet .sheet-actions { grid-column: auto; order: 3; flex-wrap: nowrap; }
+  .group-sheet > .route-badge-x { order: 4; }
   .powered-by { right: 8px; bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
 }
 

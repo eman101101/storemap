@@ -5,14 +5,21 @@
  * otherwise the dominant category among the items pinned to it — so every
  * store gets area labels without any seeding contract.
  */
-import type { MapPin } from '../types';
 import type { MapElement } from '../types';
 import { metaOf } from '../types';
+
+/** What a department needs of a pin: where it stands, and its category. The
+ *  map's own pins have all of this and more; so has the sparer pin the 3D
+ *  map is stocked from. */
+export interface DepartmentPin {
+  location: { id: string; x: number; y: number };
+  product: { category_name?: string | null };
+}
 
 /** Which shelf a pin belongs to: the pin's stamped owner when available,
  *  else point-in-rect containment (rotation aware, same tolerance as the
  *  shelf editor's 0.35 m). */
-export function shelfDepartments(elements: MapElement[], pins: MapPin[], ownerOfPin?: (locationId: string) => string | null): Map<string, string> {
+export function shelfDepartments(elements: MapElement[], pins: DepartmentPin[], ownerOfPin?: (locationId: string) => string | null): Map<string, string> {
   // fast path: every shelf already carries a seeded department — no need to
   // walk pins at all (Grand Mart scale: 3000 pins × 400 shelves of point-in-
   // rect tests would be pure waste)

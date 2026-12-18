@@ -3,11 +3,39 @@
  * with a picture each, ending on the free plan. Reached from the site's top
  * bar and from a button on the homepage. Kept to one screen's reading on
  * purpose: the pitch is the product, one tap away.
+ *
+ * The homepage makes the same case in four tiles — the same pictures, the same
+ * titles — so the words live here once (`WHY_STEPS`, and the drawings, exported).
  */
+import { FEATURES } from '../lib/features';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import PricingModal from './PricingModal';
 import { useAuth } from '../contexts';
+
+/** The case, as the homepage says it in short: each reason's title, as it
+ *  stands over its paragraph here, and the one line the homepage keeps. */
+export const WHY_STEPS = [
+  {
+    title: '“Where is it?” is the question a shop answers all day.',
+    line: 'They open your map, type what they want, and see the shelf it’s on and the way there.',
+  },
+  {
+    title: 'A printed sheet is wrong the first time you move a shelf.',
+    line: 'Your map is the one your staff edit; every phone shows it the next time it opens.',
+  },
+  {
+    title: 'You draw it yourself, in an afternoon — from a photo.',
+    // A14: Shopify waits with the stock and price features it keeps in step — off for now
+  line: FEATURES.stock && FEATURES.price
+    ? 'Shelves are rectangles. Your products come in from a spreadsheet, or from Shopify.'
+    : 'Shelves are rectangles. Your products come in from a spreadsheet.',
+  },
+  {
+    title: 'The free plan is a whole map, not a taster.',
+    line: 'Every store, every product, free for good. The membership adds 10 GB of photos and the store’s analytics insights.',
+  },
+] as const;
 
 /** The lines of a small floor plan: its grid, its walls and a gap for the door. */
 function Plan({ door = true }: { door?: boolean }) {
@@ -39,7 +67,7 @@ const Shelf = ({ x, y, hot }: { x: number; y: number; hot?: boolean }) => (
 );
 
 /** 1 — a shopper's phone: the search, the shelf, and the way there from the door. */
-function DiagramRoute() {
+export function DiagramRoute() {
   return (
     <svg viewBox="0 0 360 250" aria-hidden>
       <Plan />
@@ -75,7 +103,7 @@ function DiagramRoute() {
 }
 
 /** 2 — the printed sheet goes stale; the map is the one the shop edits. */
-function DiagramFresh() {
+export function DiagramFresh() {
   const row = (y: number) => <rect x="46" y={y} width="88" height="14" rx="2" fill="var(--chip)" />;
   return (
     <svg viewBox="0 0 360 250" aria-hidden>
@@ -108,7 +136,7 @@ function DiagramFresh() {
 }
 
 /** 3 — three small pictures: the photo, the plan, the shop standing up. */
-function DiagramSteps() {
+export function DiagramSteps() {
   return (
     <div className="why-strip">
       <figure>
@@ -197,7 +225,7 @@ export default function WhyMap() {
 
       <section className="why-step">
         <div className="why-copy">
-          <h2>&ldquo;Where is it?&rdquo; is the question a shop answers all day.</h2>
+          <h2>{WHY_STEPS[0].title}</h2>
           <p>
             A customer with a phone and a minute doesn&rsquo;t need to find a member of staff. They open your map
             &mdash; from the code by your door, or a link on your website &mdash; type what they want, and see the
@@ -212,7 +240,7 @@ export default function WhyMap() {
 
       <section className="why-step">
         <div className="why-copy">
-          <h2>A printed sheet is wrong the first time you move a shelf.</h2>
+          <h2>{WHY_STEPS[1].title}</h2>
           <p>
             Your map is the one your staff edit. Move a shelf, or bring in a new product list, and every phone shows
             it the next time it opens. The same map shows new staff where things are on their first day, and takes a
@@ -227,11 +255,11 @@ export default function WhyMap() {
 
       <section className="why-step">
         <div className="why-copy">
-          <h2>You draw it yourself, in an afternoon &mdash; from a photo.</h2>
+          <h2>{WHY_STEPS[2].title}</h2>
           <p>
             Photograph the fire-exit plan on your wall, or a sketch on paper. Put the four corners on it and your
             shop&rsquo;s shape appears under the grid. Shelves are rectangles. Your products come in from a spreadsheet
-            or from Shopify, and each shelf&rsquo;s planogram is arranged for you from the items on it.
+            {FEATURES.stock && FEATURES.price && 'or from Shopify, '}and each shelf&rsquo;s planogram is arranged for you from the items on it.
           </p>
         </div>
         <DiagramSteps />
@@ -239,9 +267,9 @@ export default function WhyMap() {
 
       <section className="why-step">
         <div className="why-copy">
-          <h2>The free plan is a whole map, not a taster.</h2>
+          <h2>{WHY_STEPS[3].title}</h2>
           <p>
-            Every store, every product, planograms, low-stock alerts and QR codes to print by the door: free, for
+            Every store, every product, planograms, {FEATURES.stock ? 'low-stock alerts and ' : ''}QR codes to print by the door: free, for
             good, whether or not you ever pay. The membership adds two things &mdash; 10 GB of photos, and the
             store&rsquo;s analytics insights &mdash; for $20 a year, and its first 30 days are free with no card.
             Either way, your customers never lose the map.
@@ -254,7 +282,8 @@ export default function WhyMap() {
               <ul>
                 <li>Every store, every product</li>
                 <li>Planograms, arranged for you</li>
-                <li>Low-stock alerts</li>
+                {/* A14: waits with the stock features, off for now */}
+                {FEATURES.stock && <li>Low-stock alerts</li>}
                 <li>QR codes to print</li>
               </ul>
             </div>

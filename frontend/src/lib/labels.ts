@@ -86,15 +86,6 @@ export function labelSpan(pts: WorldPt[]): { from: WorldPt; to: WorldPt; at: Wor
   return { from: at, to: at, at };
 }
 
-/**
- * An aisle's number, when its name is one ("Aisle 34" → "34"): what a strip
- * too short on screen for the whole name still shows.
- */
-export function aisleNumber(label: string): string | null {
-  const m = /^\s*(?:aisle|row)?\s*(-?\d+[a-z]?)\s*$/i.exec(label);
-  return m ? m[1]! : null;
-}
-
 /** A label's canvas font. */
 
 function labelFont(size: number, bold: boolean): string {
@@ -143,4 +134,29 @@ export function drawLabel(
   ctx.fillStyle = dark ? '#e8eaed' : '#333a33';
   ctx.fillText(text, x, y);
   ctx.restore();
+}
+
+/**
+ * A sign in two parts on one baseline — its number in bold, what follows it
+ * in ordinary weight — centred on (x, y) and turned like a name on the floor.
+ * Returns how wide the whole sign is.
+ */
+export function drawSign(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  head: string,
+  tail: string,
+  size: number,
+  dark = false,
+  rot = 0
+): number {
+  const headW = labelWidth(ctx, head, size, true);
+  const tailW = tail ? labelWidth(ctx, tail, size, false) : 0;
+  const cos = Math.cos(rot);
+  const sin = Math.sin(rot);
+  // each part's centre: half the other part's width away from the sign's own
+  drawLabel(ctx, x - (cos * tailW) / 2, y - (sin * tailW) / 2, head, size, true, dark, rot);
+  if (tail) drawLabel(ctx, x + (cos * headW) / 2, y + (sin * headW) / 2, tail, size, false, dark, rot);
+  return headW + tailW;
 }

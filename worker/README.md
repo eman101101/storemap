@@ -98,9 +98,10 @@ deploy button for other people's own copies is a separate project's business,
 and is not wired in this repository.
 
 After the deploy you get a `https://storemap.<your-subdomain>.workers.dev`
-URL — open it. On item.place the homepage hero shows one of the three example
-stores (**View live** opens the shopper viewer; **Edit map** on a store's own
-page opens the no-account sandbox editor); they are not seeded into a new
+URL — open it. On item.place the homepage hero shows one example store, the
+Convenience Store Example (**View live** opens the shopper viewer; **Edit map**
+on a store's own page opens the no-account sandbox editor); the three examples
+are not seeded into a new
 deployment. To
 sign in and publish your own maps, use the sign-in modal (Hanko,
 once `HANKO_API_URL` is set). There is no built-in local login.

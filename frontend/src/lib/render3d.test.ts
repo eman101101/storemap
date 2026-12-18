@@ -15,7 +15,8 @@ import {
 } from './faces';
 import { pickFixture } from './pickFixture';
 import { drawOverlay } from './overlay';
-import { type LabelSpot, floorLine, labelSpan, aisleNumber, spotOf, spotClears } from './labels';
+import { type LabelSpot, floorLine, labelSpan, spotOf, spotClears } from './labels';
+import { aisleNumber, type AisleSign } from './aisleInfo';
 import { scaleColor, MODERN_THEME, DARK_THEME } from './mapColors';
 import { makeElement } from '../types';
 
@@ -674,15 +675,18 @@ describe('aisle names on the 3D floor', () => {
     const drawn = () => texts.filter((t) => t.op === 'fill');
     return { ctx: ctx as unknown as CanvasRenderingContext2D, texts, drawn };
   }
-  /** The overlay over `elements`: every text it wrote (`written`) and where. */
-  const overlay = (elements: MapElement[], camera: Camera3D) => {
+  /** The overlay over `elements`: every text it wrote (`written`) and where.
+   *  `signs` is what the aisles' signs say (A13). */
+  const overlay = (elements: MapElement[], camera: Camera3D, signs?: Map<string, AisleSign>) => {
     const c = recordingCanvas();
-    drawOverlay(c.ctx, W, H, camera, elements, {}, MODERN_THEME);
+    drawOverlay(c.ctx, W, H, camera, elements, { aisleSigns: signs }, MODERN_THEME);
     // names written on the floor: not a marker's or a disc's glyph (weight 800),
-    // not the label above an aisle's disc (11.5 px, bold)
-    const onFloor = c.drawn().filter((t) => t.weight !== '800' && !(t.size === 11.5 && t.bold)).map((t) => t.text);
+    // not an aisle's text hung over its middle (11.5 px)
+    const onFloor = c.drawn().filter((t) => t.weight !== '800' && t.size !== 11.5).map((t) => t.text);
     return { ...c, written: c.drawn().map((t) => t.text), onFloor };
   };
+  /** One aisle's sign: its head and what it holds. */
+  const signOf = (id: string, head: string, ...categories: string[]) => new Map<string, AisleSign>([[id, { head, categories }]]);
 
   it('a name is the aisle\'s number when its name is one — and nothing when it is not', () => {
     expect(aisleNumber('Aisle 34')).toBe('34');
@@ -752,19 +756,74 @@ describe('aisle names on the 3D floor', () => {
     expect(overlay([far], camera).written).toContain('AISLE 34');
   });
 
-  it('a strip too short on screen for the whole name carries the aisle\'s number alone', () => {
-    // 0.8 m of strip is 17 px at this distance: "AISLE 12" is 48 px, "12" is 12
+  it('A13: a strip too short on screen for the whole name is not written shorter — the name hangs whole over the aisle', () => {
+    // 0.8 m of strip is 17 px at this distance: "AISLE 12" is 48 px. It used to
+    // give its number alone, so a turn of the camera rewrote every label
     const { written, drawn } = overlay([along('Aisle 12', [[9.6, 7], [10.4, 7]])], cam(30));
-    expect(written).toContain('12');
-    expect(written).not.toContain('AISLE 12');
-    expect(drawn().find((t) => t.text === '12')!.bold).toBe(true);
+    expect(written).not.toContain('12');
+    const hung = drawn().find((t) => t.text === 'AISLE 12')!;
+    expect(hung.size).toBe(11.5);
+    expect(hung.y).toBeLessThan(project(cam(30), W, H, { x: 10, y: 7, z: 0.1 })!.y); // over the aisle, not on its floor
   });
 
-  it('an aisle with no number to fall back on keeps its name above its disc, close up', () => {
+  it('a name that is no number hangs the same way', () => {
     const { drawn } = overlay([along('Main Street', [[9.6, 7], [10.4, 7]])], cam(30));
     const floating = drawn().find((t) => t.text === 'MAIN STREET')!;
     expect(floating.size).toBe(11.5);
     expect(floating.y).toBeLessThan(project(cam(30), W, H, { x: 10, y: 7, z: 0.1 })!.y); // above the disc
+  });
+
+  it('A13: close enough to read what an aisle holds, it is signed with it — the number in bold, what it holds after it', () => {
+    const strip = along('Aisle 3', [[4, 7], [16, 7]]);
+    const { written, drawn, onFloor } = overlay([strip], cam(30), signOf(strip.id, '3', 'Dairy', 'Cheese'));
+    expect(onFloor).toEqual(['3', ' · Dairy · Cheese']);
+    expect(written).not.toContain('AISLE 3');
+    const head = drawn().find((t) => t.text === '3')!;
+    const tail = drawn().find((t) => t.text === ' · Dairy · Cheese')!;
+    expect(head).toMatchObject({ bold: true, size: 10 });
+    expect(tail).toMatchObject({ bold: false, size: 10 });
+    // the two are one line, centred where the name would have stood: the
+    // number's right end meets the rest's left end (1 and 17 characters, 6 px each)
+    const at = project(cam(30), W, H, { x: 10, y: 7, z: 0.05 })!;
+    expect(head.x + 3).toBeCloseTo(tail.x - 51, 5);
+    expect((head.x - 3 + tail.x + 51) / 2).toBeCloseTo(at.x, 5);
+    expect(head.y).toBeCloseTo(at.y, 0);
+    expect(tail.y).toBeCloseTo(at.y, 0);
+  });
+
+  it('A13: the text is the same however the map is turned — across the view the sign lies along the strip, end-on it hangs over the aisle, whole', () => {
+    const strip = along('Aisle 3', [[10, 4], [10, 10]]);
+    const signs = signOf(strip.id, '3', 'Dairy', 'Cheese');
+    // turned across the view: 6 m of strip is 128 px, and the sign 102 — it lies on the floor
+    const across = overlay([strip], cam(30, Math.PI / 2), signs);
+    expect(across.onFloor).toEqual(['3', ' · Dairy · Cheese']);
+    // the strip running away from the eye: 75 px — not a number alone (it used to be), and not gone
+    const endOn = overlay([strip], cam(30), signs);
+    expect(endOn.onFloor).toEqual([]);
+    expect(endOn.written).toEqual(expect.arrayContaining(['3', ' · Dairy · Cheese']));
+    expect(endOn.written).not.toContain('AISLE 3');
+    const head = endOn.drawn().find((t) => t.text === '3')!;
+    expect(head.size).toBe(11.5);
+    expect(head.y).toBeLessThan(project(cam(30), W, H, { x: 10, y: 7, z: 0.1 })!.y);
+  });
+
+  it('A13: farther off than a sign can be read, the name alone — and never the number by itself', () => {
+    // 280 m of aisle, 260 m from the eye: under four pixels to a metre of floor
+    const far = along('Aisle 34', [[60, 150], [340, 150]]);
+    const camera: Camera3D = { yaw: 0, pitch: 0.95, dist: 260, tx: 200, ty: 150, tz: 0 };
+    expect(overlay([far], camera, signOf(far.id, '34', 'Frozen', 'Ice Cream')).written).toEqual(['AISLE 34']);
+    // too short on screen for even the name: it hangs whole, as at any distance
+    const stub = along('Aisle 34', [[200, 140], [200, 160]]);
+    const { written } = overlay([stub], { ...camera, yaw: Math.PI / 2 }, signOf(stub.id, '34', 'Frozen'));
+    expect(written).toContain('AISLE 34');
+    expect(written).not.toContain('34');
+  });
+
+  it('A13: an aisle nothing lines keeps its name — a number alone is no sign', () => {
+    const strip = along('Aisle 3', [[4, 7], [16, 7]]);
+    const { written } = overlay([strip], cam(30), signOf(strip.id, '3'));
+    expect(written).toContain('AISLE 3');
+    expect(written).not.toContain('3');
   });
 
   it('a name is measured in its own font — not in the one the last label left on the canvas', () => {
@@ -797,9 +856,13 @@ describe('aisle names on the 3D floor', () => {
     const strip = along('Aisle 7', [[60, 150], [340, 150]]);
     const camera: Camera3D = { yaw: 0, pitch: 0.95, dist: 240, tx: 200, ty: 150, tz: 0 };
     expect(overlay([strip], camera).written).toContain('AISLE 7');
-    const { written } = overlay([place('Photo Center', 200, 150), strip], camera);
+    const { written, drawn } = overlay([place('Photo Center', 200, 150), strip], camera);
     expect(written).toContain('Photo Center');
-    expect(written).not.toContain('AISLE 7');
+    // the name gives up the floor, and where it would hang over the marker it
+    // steps a row above it — clear of the head and of its label
+    const name = drawn().find((t) => t.text === 'AISLE 7')!;
+    expect(name.size).toBe(11.5);
+    expect(name.y).toBeLessThan(project(camera, W, H, { x: 200, y: 150, z: 2.0 })!.y - 11);
     expect(written).not.toContain('7');
   });
 
@@ -814,6 +877,30 @@ describe('aisle names on the 3D floor', () => {
     const { written, onFloor } = overlay([shelf, deli, strip], cam(20));
     expect(onFloor).toEqual(['Deli']);
     expect(written).toContain('AISLE 2');
+  });
+
+  it('A15: a stop’s item is named once — searched for as well, it does not write its name a second time over its number’s', () => {
+    const camera: Camera3D = { yaw: 0, pitch: 0.95, dist: 30, tx: 10, ty: 7, tz: 0 };
+    const pin = { productId: 'cola', x: 16, y: 7, color: '#c0392b', label: 'Cola', focused: true };
+    const stop = { productId: 'cola', name: 'Cola', point: { x: 16, y: 7 } };
+    const c1 = recordingCanvas();
+    drawOverlay(c1.ctx, W, H, camera, [along('Aisle 1', [[0, 2], [20, 2]])], { pins: [pin] }, MODERN_THEME);
+    expect(c1.drawn().filter((t) => t.text === 'Cola')).toHaveLength(1); // the searched item's own label, 13 px
+    const c2 = recordingCanvas();
+    drawOverlay(c2.ctx, W, H, camera, [along('Aisle 1', [[0, 2], [20, 2]])], { pins: [pin], tripStops: [stop] }, MODERN_THEME);
+    expect(c2.drawn().filter((t) => t.text === 'Cola')).toHaveLength(1);
+    expect(c2.drawn().find((t) => t.text === 'Cola')!).toMatchObject({ size: 11, bold: false }); // the stop's, beside its number
+  });
+
+  it('A15: a stop’s name that would run off the edge of a narrow screen is placed where it is whole', () => {
+    const c = recordingCanvas();
+    // a canvas 300 px wide: the stop stands 21 px from its right edge
+    drawOverlay(c.ctx, 300, H, cam(30), [], { tripStops: [{ productId: 'cola', name: 'Cola', point: { x: 16, y: 7 } }] }, MODERN_THEME);
+    const name = c.drawn().find((t) => t.text === 'Cola')!;
+    const at = project(cam(30), 300, H, { x: 16, y: 7, z: 0.1 })!;
+    // beside its number there is no room (279 + 17 + 13): it goes over the number instead, whole
+    expect(name.x + (4 * 11 * 0.6) / 2).toBeLessThanOrEqual(298);
+    expect(name.y).toBeLessThan(at.y - 10);
   });
 });
 
