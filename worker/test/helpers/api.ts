@@ -35,6 +35,8 @@ export interface Api {
   sql: string[];
   /** A request with no cookie. */
   anon: Caller;
+  /** A caller from an address (`cf-connecting-ip`: its own rate-limit counters), carrying `headers` on every request. */
+  from(headers: Record<string, string>): Caller;
   /** A signed-in account — `${id}@example.com` unless told otherwise. */
   signIn(id: string, email?: string): Promise<Caller>;
   close(): void;
@@ -107,6 +109,7 @@ export async function startApi(vars: Record<string, string | undefined> = {}): P
     env,
     sql,
     anon: callerFor(env, {}),
+    from: (headers: Record<string, string>) => callerFor(env, headers),
     signIn: async (id: string, email?: string) => {
       await insertUser(env, id, email ?? `${id}@example.com`);
       const token = await issueSessionToken(env, SESSION_SECRET, id);

@@ -98,13 +98,15 @@ deploy button for other people's own copies is a separate project's business,
 and is not wired in this repository.
 
 After the deploy you get a `https://storemap.<your-subdomain>.workers.dev`
-URL — open it. On item.place the homepage hero shows one example store, the
-Convenience Store Example (**View live** opens the shopper viewer; **Edit map**
-on a store's own page opens the no-account sandbox editor); the three examples
-are not seeded into a new
+URL — open it. On item.place the homepage hero shows the three example stores
+one after another (**See the examples** opens the page where one is picked, and
+its map opens as shoppers see it; **Edit map** on a store's own page opens the
+no-account sandbox editor); the three examples are not seeded into a new
 deployment. To
 sign in and publish your own maps, use the sign-in modal (Hanko,
-once `HANKO_API_URL` is set). There is no built-in local login.
+once `HANKO_API_URL` is set — or the app's own email-and-password sign-in,
+once `SIGNIN_PROVIDER` names it; see *Configuration*). There is no local
+login that is not switched on.
 
 ## The example stores and their photos
 
@@ -129,7 +131,10 @@ Everything has a working default; no setup is required to try it:
 |---|---|---|
 | `PUBLIC_BASE_URL` | *(unset → request origin)* | canonical origin for share links + printed QR codes; set it to your custom domain when you attach one (a plain var in `wrangler.jsonc`) |
 | `SESSION_SECRET` | *(unset → generated + stored in D1)* | used only for a database that has no stored secret yet: one is generated on first boot so sessions survive across isolates; override with `npx wrangler secret put SESSION_SECRET` for strict control |
-| `HANKO_API_URL` | *(unset)* | Hanko sign-in (passkeys, email passcodes, social) — the tenant URL from the Hanko console; the token audience is the App URL (= `PUBLIC_BASE_URL` or the request origin), override with `HANKO_APP_URL`. The only built-in way to sign in — there is no local login |
+| `HANKO_API_URL` | *(unset)* | Hanko sign-in (passkeys, email passcodes, social) — the tenant URL from the Hanko console; the token audience is the App URL (= `PUBLIC_BASE_URL` or the request origin), override with `HANKO_APP_URL`. The way to sign in by default — left out when `SIGNIN_PROVIDER` does not name it |
+| `SIGNIN_PROVIDER` | *(unset → `hanko`)* | which sign-ins this instance offers, comma-separated: `hanko`, `email`, or both. `email` is the app's own email-and-password sign-in (`src/emailauth.ts`, `src/routes/email-auth.ts`) — not there at all until named: its routes answer 404 and `/api/auth/me` does not report it. Named without `RESEND_API_KEY`, its routes answer 503 and it is still not offered |
+| `RESEND_API_KEY` | *(unset)* | the key Resend (resend.com) gives for sending: the mail of the email sign-in — the link that confirms an address (good once, for 24 hours) and the one that sets a password (once, for 30 minutes) (`npx wrangler secret put RESEND_API_KEY`). It stays in the server's configuration and is in no answer, log line or page. A database backup carries the password hashes, not the key |
+| `EMAIL_FROM` | *(unset → `StoreMap <no-reply@<the site's host>>`)* | who that mail is from: an address on a domain verified in Resend |
 | `STRIPE_SECRET_KEY` | *(unset)* | the membership, sold through Stripe Checkout as a **Managed Payments** sale: Stripe is the merchant of record and sees to the sales tax, VAT and GST of it (`src/stripe.ts`). A secret key comes from the Stripe Dashboard's *Developers → API keys* page (`npx wrangler secret put STRIPE_SECRET_KEY`); it stays in the server's configuration and is in no answer, log line or page. With it set the membership is on sale — $20 a year, after a 30-day trial — and the first checkout makes the membership's product in Stripe, with a tax code, and remembers its Price. With it unset the membership is explained but not sold (`providers.membership.available` is false) **and nothing is withheld**: an instance that cannot take a payment cannot ask anyone to pay |
 | `STRIPE_YEAR_PRICE_ID` | *(unset)* | optional: a Price made by hand, to sell by instead of the one the app makes — an active $20.00 USD price billed yearly; `src/stripe.ts` checks it before selling by it |
 | `STRIPE_WEBHOOK_SECRET` | *(unset)* | signing secret of the endpoint at `/api/webhooks/stripe`, listening to `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `customer.subscription.created`, `.updated`, `.deleted`, `invoice.paid` and `invoice.payment_failed` (and `customer.subscription.trial_will_end`); without it webhook events are refused |
@@ -556,18 +561,21 @@ The local run in full — what a fresh checkout gives you, hot reload, the
 # from the repo root (the wrangler.jsonc lives there)
 npm install --prefix worker && npm install --prefix frontend
 npm run build --prefix frontend                                  # the Worker serves frontend/dist
-npm run typecheck --prefix worker && npm run lint --prefix worker && npm test --prefix worker   # 696 tests — see Tests
+npm run typecheck --prefix worker && npm run lint --prefix worker && npm test --prefix worker   # 720 tests — see Tests
 cd worker && npm run dev            # = wrangler dev --config ../wrangler.jsonc
 # first request migrates: open http://localhost:8787
 ```
 
 ## Tests
 
-`npm test` in this directory runs **696 tests in 57 files** (Vitest):
+`npm test` in this directory runs **720 tests in 59 files** (Vitest):
 
-- **627 unit tests in 47 files**, over a D1 double backed by a real in-memory
+- **648 unit tests in 48 files**, over a D1 double backed by a real in-memory
   SQLite (`test/helpers/d1.ts`) — the Worker's SQL runs exactly as written.
-  Crypto and sessions, Hanko and Access token verification, element
+  Crypto and sessions, Hanko and Access token verification, the email sign-in
+  against a stand-in for Resend's API (`test/helpers/resend.ts`: hashed
+  passwords, one-use links, who is not told to have an account, and that none
+  of it is there until `SIGNIN_PROVIDER` names it), element
   validation, CSV, the photo meter, the membership (the trial, the one gate and
   everything that is free) against a stand-in for Stripe's API — products and
   Prices, Checkout Sessions, subscriptions and the portal, honouring
@@ -588,15 +596,17 @@ cd worker && npm run dev            # = wrangler dev --config ../wrangler.jsonc
   deleting and duplicating a store, the public search and its limit, the
   public pager and its cursor, the CSV import's report, the cross-site check,
   the transfer bundle.
-- **69 integration tests in 10 files** (`test/integration/`) through the
+- **72 integration tests in 11 files** (`test/integration/`) through the
   **real Worker runtime**: `test/harness.ts` (`startServer()`) boots Wrangler's
   test harness with the deployed `wrangler.jsonc` — a local D1, a local R2,
   the built SPA, real HTTP and the declared rate-limit bindings — and a local
-  stand-in for Stripe's API, selected by `STRIPE_API_BASE`. They need
+  stand-in for Stripe's API, selected by `STRIPE_API_BASE` (and one for
+  Resend's, selected by `RESEND_API_BASE`, for the email sign-in). They need
   `frontend/dist` built first.
 
-The same harness drives the Playwright suite in `e2e/` (15 journeys — among
-them the membership's: a first checkout's 30 free days with no card, the trial
+The same harness drives the Playwright suite in `e2e/` (17 journeys — the email
+sign-in's among them, on an instance that names it; and the membership's: a
+first checkout's 30 free days with no card, the trial
 cancelled, an account that has had its trial paying a year at once, a checkout
 whose answer is lost on the way and asked for again under the same name, and the plans where
 Stripe is not configured).
@@ -614,7 +624,8 @@ config) reports no errors.
   `resulting_quantity` from the row inside the batch.
 - **WebCrypto.** Session HS256 and JWT verification against the Hanko JWKS
   (RS256) and Cloudflare Access (ES256) all run on `crypto.subtle`
-  (`src/crypto.ts`).
+  (`src/crypto.ts`); so do the email sign-in's passwords — PBKDF2-HMAC-SHA256
+  (`src/emailauth.ts`).
 - **R2 only for media.** `src/storage.ts` puts and gets objects through the
   `MEDIA` binding; magic-byte validation (`detectImage`) and immutable caching
   are preserved, and every operation passes the daily budget counter.

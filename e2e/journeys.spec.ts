@@ -10,6 +10,7 @@ import { test, expect } from '@playwright/test';
 import http from 'node:http';
 import { startServer, type SignedIn, type TestServer } from '../worker/test/harness.ts';
 import { stripeFake } from '../worker/test/helpers/stripe.ts';
+import { resendFake } from '../worker/test/helpers/resend.ts';
 
 const E2E_EMAIL = 'e2e@storemap.test';
 
@@ -126,9 +127,9 @@ test('sign-in: Hanko only — no local login, and no removed providers', async (
   await expect(dialog.getByLabel('Email')).toHaveCount(0);
   await expect(page.locator('hanko-auth')).toHaveCount(0);
   await expect(dialog.getByText(/Google|Facebook|email code|Email me a code/i)).toHaveCount(0);
-  // and the server has no such route either
-  for (const route of ['dev-login', 'demo-login']) {
-    const res = await page.request.post(at(`/api/auth/${route}`), { data: { email: 'anyone@example.com' } });
+  // and the server has no such route either — nor the email sign-in's, which is not there until the instance names it
+  for (const route of ['dev-login', 'demo-login', 'email/signup', 'email/signin', 'email/link']) {
+    const res = await page.request.post(at(`/api/auth/${route}`), { data: { email: 'anyone@example.com', password: 'a password of mine' } });
     expect(res.status(), `/api/auth/${route} must not exist`).toBe(404);
   }
 });
@@ -145,6 +146,118 @@ test("sign-in: signing out ends the session on the server, not just in this brow
   // the token itself is dead now — replaying it from anywhere gets nothing
   const replay = await page.request.get(at('/api/auth/me'), { headers: { cookie: other.cookie } });
   expect((await replay.json()).user).toBeNull();
+});
+
+/* ---- the email sign-in: the instance that named it, with Resend standing in for itself ---- */
+
+const WALKER = 'walker@storemap.test';
+const FIRST_PASSWORD = 'a first password';
+
+test.describe('the email sign-in', () => {
+  let own: TestServer;
+  let resend: ReturnType<typeof resendFake>;
+
+  test.beforeAll(async () => {
+    resend = resendFake();
+    const standIn = await resend.listen();
+    // SIGNIN_PROVIDER names it alone: Hanko is neither offered nor there
+    own = await startServer({
+      SIGNIN_PROVIDER: 'email', RESEND_API_KEY: 're_test_e2e', RESEND_API_BASE: standIn.origin, PASSWORD_ITERATIONS: '1000',
+    });
+  });
+  test.afterAll(async () => {
+    await own?.close();
+    await resend?.close();
+  });
+
+  /** The link in the last mail sent to `who`, as the mailbox would hand it on. */
+  const lastLink = (who: string) => resend.link(resend.to(who).at(-1)!);
+  const signOut = async (page: import('@playwright/test').Page) => {
+    // exact: signed out, this instance's sign-in window opens over the dashboard — and its form has a "Create an account" of its own
+    await page.getByRole('button', { name: 'Account', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Sign out' }).click();
+    await expect(page.getByRole('button', { name: 'Account', exact: true })).toHaveAttribute('title', 'Account', { timeout: 10_000 });
+  };
+
+  test('an account is made by a mailed link, opened by its password, and found again by a link when the password is lost', async ({ page }) => {
+    await page.goto(own.origin + '/login');
+    const dialog = page.getByRole('dialog', { name: 'Sign in' });
+    await expect(dialog).toBeVisible();
+    // the form is the way in — and no other is offered
+    await expect(dialog.getByLabel('Email')).toBeVisible();
+    await expect(page.locator('hanko-auth')).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: /Continue with a passkey/ })).toHaveCount(0);
+
+    // sign up: a link goes to the address, and nothing is signed in until it is opened
+    await dialog.getByRole('button', { name: 'Create an account' }).click();
+    await dialog.getByLabel('Email').fill(WALKER);
+    await dialog.getByLabel('Password').fill(FIRST_PASSWORD);
+    await dialog.getByRole('button', { name: 'Create account' }).click();
+    await expect(dialog.getByText(/We’ve sent a link to/)).toContainText(WALKER);
+    expect(resend.to(WALKER).map((m) => m.subject)).toEqual([expect.stringContaining('Confirm your email')]);
+    await page.goto(lastLink(WALKER));
+    await expect(page).toHaveURL(own.origin + '/dashboard');
+    await expect(page.getByRole('heading', { name: 'My stores' })).toBeVisible({ timeout: 10_000 });
+    await signOut(page);
+
+    // the password opens the account
+    await page.goto(own.origin + '/login');
+    await dialog.getByLabel('Email').fill(WALKER);
+    await dialog.getByLabel('Password').fill(FIRST_PASSWORD);
+    await dialog.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page.getByRole('heading', { name: 'My stores' })).toBeVisible({ timeout: 10_000 });
+    await signOut(page);
+
+    // a wrong password: refused, in the words an address with no account is
+    await page.goto(own.origin + '/login');
+    await dialog.getByLabel('Email').fill(WALKER);
+    await dialog.getByLabel('Password').fill('not-it-not-it');
+    await dialog.getByRole('button', { name: 'Sign in' }).click();
+    await expect(dialog.getByRole('alert')).toHaveText('Email or password is not right.');
+
+    // forgotten: a link sets a new password — and the old one is gone with it
+    await dialog.getByRole('button', { name: 'Forgot password?' }).click();
+    await expect(dialog.getByLabel('Password')).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Send me a link' }).click();
+    await expect(dialog.getByText(/has an account, a link is on its way/)).toContainText(WALKER);
+    expect(resend.to(WALKER).at(-1)!.subject).toContain('Set your password');
+    await page.goto(lastLink(WALKER));
+    await page.getByLabel('New password').fill('a second password');
+    await page.getByLabel('Again').fill('a second password');
+    await page.getByRole('button', { name: 'Set password' }).click();
+    await expect(page).toHaveURL(own.origin + '/dashboard');
+    await expect(page.getByRole('heading', { name: 'My stores' })).toBeVisible({ timeout: 10_000 });
+    await signOut(page);
+
+    await page.goto(own.origin + '/login');
+    await dialog.getByLabel('Email').fill(WALKER);
+    await dialog.getByLabel('Password').fill(FIRST_PASSWORD);
+    await dialog.getByRole('button', { name: 'Sign in' }).click();
+    await expect(dialog.getByRole('alert')).toHaveText('Email or password is not right.');
+    await dialog.getByLabel('Password').fill('a second password');
+    await dialog.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page.getByRole('heading', { name: 'My stores' })).toBeVisible({ timeout: 10_000 });
+  });
+
+  test('a link works once: opened again, it says so and points back to the sign-in window', async ({ page }) => {
+    const who = 'again@storemap.test';
+    await page.goto(own.origin + '/login');
+    const dialog = page.getByRole('dialog', { name: 'Sign in' });
+    await dialog.getByRole('button', { name: 'Create an account' }).click();
+    await dialog.getByLabel('Email').fill(who);
+    await dialog.getByLabel('Password').fill('a password of mine');
+    await dialog.getByRole('button', { name: 'Create account' }).click();
+    await expect(dialog.getByText(/We’ve sent a link to/)).toContainText(who);
+    const link = resend.link(resend.to(who).at(-1)!);
+    await page.goto(link);
+    await expect(page).toHaveURL(own.origin + '/dashboard');
+    await expect(page.getByRole('heading', { name: 'My stores' })).toBeVisible({ timeout: 10_000 });
+    // the same link, opened a second time
+    await page.goto(link);
+    await expect(page.getByRole('alert')).toHaveText('That link has expired or has been used. Ask for another one.');
+    await expect(page.getByRole('link', { name: 'Back to sign in' })).toHaveAttribute('href', '/login');
+    await expect(page.getByRole('status')).toHaveCount(0);
+  });
 });
 
 test('3D map: WebGL draws it, a search still routes on it, and a device without WebGL gets the 2D plan', async ({ page }) => {
@@ -343,15 +456,30 @@ test.describe('the membership', () => {
     await expect(dialog.getByRole('button', { name: /Start 30 days|Join ·/ })).toHaveCount(0);
   });
 
-  test('“Why map a Store?” is a header link away: four short paragraphs, each with a picture, ending on the free plan', async ({ page }) => {
+  test('the case for mapping a shop is one paragraph on the homepage — no page and no link of its own — and the hero’s button goes to the examples', async ({ page }) => {
     await page.goto(at('/'));
-    await page.getByRole('link', { name: 'Why map a Store?' }).first().click();
-    await expect(page).toHaveURL(/\/why$/);
-    await expect(page.getByRole('heading', { level: 1, name: 'Why map a Store?' })).toBeVisible();
-    await expect(page.locator('.why-step')).toHaveCount(4);
-    await expect(page.locator('.why-step svg').first()).toBeVisible();
-    await page.getByRole('button', { name: 'See the plans' }).click();
-    await expect(page.getByRole('dialog', { name: 'Plans' })).toBeVisible();
+    // no link to a Why page anywhere on the homepage, the top bar included; the case is the one paragraph
+    await expect(page.getByRole('link', { name: 'Why map a Store?' })).toHaveCount(0);
+    const why = page.locator('.home-why');
+    await expect(why.getByRole('heading', { level: 2, name: 'Why map a store?' })).toBeVisible();
+    await expect(why.locator('p')).toHaveCount(1);
+    await expect(why.locator('a, button')).toHaveCount(0);
+    // the hero's one way out of its demo: the examples — a card for each of the three
+    await page.locator('.hero-visual').getByRole('link', { name: 'See the examples' }).click();
+    await expect(page).toHaveURL(/\/examples$/);
+    await expect(page.getByRole('heading', { level: 1, name: 'See it on a real map' })).toBeVisible();
+    const cards = page.locator('.example-card');
+    await expect(cards).toHaveCount(3);
+    await expect(cards.nth(0)).toHaveAttribute('href', '/s/convenience-store-example');
+    await expect(cards.nth(1)).toHaveAttribute('href', '/s/walmart-example');
+    await expect(cards.nth(2)).toHaveAttribute('href', '/s/home-depot-example');
+    // named as the site names them outside their own maps — without "Example"
+    await expect(cards.nth(0).getByRole('heading', { level: 2 })).toHaveText('Convenience Store');
+    // an old link to the page the case used to have lands on the paragraph
+    await page.goto(at('/why'));
+    await expect(page).toHaveURL(/\/#why$/);
+    await expect(why.getByRole('heading', { level: 2, name: 'Why map a store?' })).toBeVisible();
+    await expect(page.locator('.why-step')).toHaveCount(0);
   });
 });
 

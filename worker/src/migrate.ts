@@ -715,6 +715,31 @@ const MIGRATIONS: { name: string; sql: string; batch?: boolean }[] = [
       );
     `,
   },
+  {
+    // Email-and-password sign-in (emailauth.ts), the alternative to Hanko that
+    // SIGNIN_PROVIDER names. An account made by it is a `provider = 'email'`
+    // row — already among the permitted — with its password hash (empty until
+    // one is set), when its address was proved by a link sent to it, and the
+    // failed attempts that lock the password for a while. A link sent by
+    // email is a row in email_tokens: kept as a hash, good once, for a while.
+    name: '033-email-signin',
+    sql: `
+      ALTER TABLE users ADD COLUMN password_hash TEXT;
+      ALTER TABLE users ADD COLUMN password_set_at TEXT;
+      ALTER TABLE users ADD COLUMN email_verified_at TEXT;
+      ALTER TABLE users ADD COLUMN signin_failed_count INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE users ADD COLUMN signin_failed_at INTEGER;
+
+      CREATE TABLE IF NOT EXISTS email_tokens (
+        hash TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        purpose TEXT NOT NULL CHECK (purpose IN ('verify','reset')),
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_email_tokens_user ON email_tokens(user_id, purpose);
+    `,
+  },
 ];
 
 /**

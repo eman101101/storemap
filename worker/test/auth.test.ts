@@ -7,6 +7,7 @@ import { makeConfig, type Env } from '../src/config';
  * Sign-in is Hanko only. The dev and demo logins earlier builds mounted behind
  * ENABLE_DEV_LOGIN are gone — not switched off — and no flag for them reaches
  * the browser. The integration suite covers the same promise over HTTP.
+ * (The email-and-password sign-in, kept behind SIGNIN_PROVIDER, has its own file: email-auth.test.ts.)
  */
 function authApp(env: Record<string, string> = {}) {
   const app = new Hono<any>();
@@ -39,7 +40,9 @@ describe('auth routes (Worker)', () => {
     const res = await request(authApp(), '/api/auth/me');
     expect(res.status).toBe(200);
     const body = (await res.json()) as { providers: Record<string, any>; user: unknown };
-    expect(Object.keys(body.providers).sort()).toEqual(['hanko', 'hankoApiUrl', 'membership']);
+    // the email-and-password sign-in is among them by name: false until SIGNIN_PROVIDER names it (email-auth.test.ts)
+    expect(Object.keys(body.providers).sort()).toEqual(['email', 'hanko', 'hankoApiUrl', 'membership']);
+    expect(body.providers.email).toBe(false);
     // where nothing is for sale every account has everything
     expect(body.providers.membership).toEqual({ available: false, trialDays: 30, gb: 10, priceCents: 2000 });
     expect(body.user).toBeNull();

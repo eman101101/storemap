@@ -79,15 +79,16 @@ describe('the service', () => {
 });
 
 describe('sign-in and sessions', () => {
-  it('is Hanko only: there is no local login to call', async () => {
-    for (const route of ['dev-login', 'demo-login']) {
-      const res = await server.fetch(`/api/auth/${route}`, { method: 'POST', headers: JSONH, body: JSON.stringify({ email: 'anyone@example.com' }) });
+  it('is Hanko only, and has no local login to call — the email sign-in is not there at all unless it is named', async () => {
+    for (const route of ['dev-login', 'demo-login', 'email/signup', 'email/signin', 'email/link', 'email/verify', 'email/reset', 'email/nothing']) {
+      const res = await server.fetch(`/api/auth/${route}`, { method: 'POST', headers: JSONH, body: JSON.stringify({ email: 'anyone@example.com', password: 'a password of mine' }) });
       expect(res.status, route).toBe(404);
+      expect(res.headers.get('set-cookie'), route).toBeNull();
     }
     const me = await server.json('/api/auth/me');
     expect(me.user).toBeNull();
     expect(me.providers).toEqual({
-      hanko: false, hankoApiUrl: '',
+      hanko: false, hankoApiUrl: '', email: false,
       membership: { available: false, trialDays: 30, gb: 10, priceCents: 2000 },
     });
   });

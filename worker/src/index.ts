@@ -12,6 +12,7 @@ import { reportError } from './errors';
 import { serveImage } from './storage';
 import { serveMedia } from './media';
 import authRoutes from './routes/auth';
+import emailAuthRoutes from './routes/email-auth';
 import storeRoutes from './routes/stores';
 import floorRoutes from './routes/floors';
 import catalogRoutes from './routes/catalog';
@@ -101,6 +102,7 @@ app.get('/api/health', async (c) => {
   });
 });
 
+app.route('/api/auth/email', emailAuthRoutes); // 404, all of it, unless SIGNIN_PROVIDER names it
 app.route('/api/auth', authRoutes);
 app.route('/api/stores', storeRoutes);
 app.route('/api/stores', stockRoutes);

@@ -116,6 +116,26 @@ export function project(cam: Camera3D, w: number, h: number, p: V3): { x: number
   return { x: s.x, y: s.y, depth: c.depth };
 }
 
+/**
+ * The same view, moved so that a point of the floor stands `above` shares of
+ * the half-height over the centre of the picture — for a frame whose lower
+ * part is taken by a panel, with the point to stay in view above it (the
+ * homepage's hero, over a shelf's planogram). Only the target moves, toward
+ * the eye over the floor; the angle, the tilt and the distance are as they
+ * were. `above` 0 is the centre.
+ */
+export function aimAbove(cam: Camera3D, point: WorldPt, above: number): Camera3D {
+  const sinP = Math.sin(cam.pitch);
+  const cosP = Math.cos(cam.pitch);
+  const halfTan = Math.tan((cam.fov ?? DEFAULT_FOV) / 2);
+  const q = Math.max(0, above);
+  // A point `k` eye-distances beyond the target stands k·sin(pitch) / (1 + k·cos(pitch))
+  // focal lengths above the centre, and a half-height is tan(fov/2) of those.
+  const k = (q * halfTan) / Math.max(1e-6, sinP - q * halfTan * cosP);
+  const toward = k * cam.dist;
+  return { ...cam, tx: point.x + Math.sin(cam.yaw) * toward, ty: point.y + Math.cos(cam.yaw) * toward };
+}
+
 /** Share of the canvas width a fitted floor may span — a little air at each edge. */
 
 const FIT_WIDTH = 0.92;

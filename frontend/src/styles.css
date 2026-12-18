@@ -283,54 +283,12 @@ label.field > span { display: block; font-size: 13px; font-weight: 600; color: v
 }
 .hero-wait p { margin: 0; }
 
-/* ---------- Landing: the case, in four tiles ---------- */
-/* "Why map a Store?" in short: the page's own drawings and titles, two to a
-   row, each tile leading to the page — and the plan last, with the plans a
-   tap away. One to a row on a phone. */
-.home-why { margin-top: 30px; }
-.home-why-head {
-  display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 6px 16px;
-  margin-bottom: 14px;
-}
-.home-why-head h2 { margin: 0; font-size: 25px; letter-spacing: -0.02em; }
-.home-why-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.home-why-tile {
-  display: flex; flex-direction: column; gap: 10px; min-width: 0;
-  padding: 14px 16px 16px;
-  color: inherit; text-decoration: none;
-}
-a.home-why-tile { transition: border-color 0.15s ease, box-shadow 0.15s ease; }
-a.home-why-tile:hover { border-color: var(--green); box-shadow: 0 10px 28px rgba(25, 35, 25, 0.12); }
-a.home-why-tile:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
-/* each picture sits whole in a band of its own height, so the four tiles' words
-   start level however tall their drawings are */
-.home-why-picture {
-  display: flex; align-items: center; justify-content: center;
-  height: 214px; padding: 8px; border-radius: 12px;
-  background: var(--bg);
-}
-.home-why-picture > svg { display: block; height: 100%; width: auto; max-width: 100%; }
-.home-why-picture .why-strip { width: 100%; }
-.home-why-tile h3 { margin: 0; font-size: 17.5px; line-height: 1.2; letter-spacing: -0.012em; }
-.home-why-tile p { margin: 0; font-size: 14px; line-height: 1.55; color: var(--ink-soft); }
-.home-why-last p .btn { margin-left: 6px; color: var(--green); border-color: var(--green); }
-.home-plan {
-  display: grid; align-content: center; gap: 8px; padding: 14px;
-  border: 1px solid var(--line); background: var(--surface);
-}
-.home-plan-row {
-  display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px;
-  padding: 8px 12px; border-radius: 10px; font-size: 14px;
-  background: var(--green-soft);
-}
-.home-plan-row b { font-size: 17px; letter-spacing: -0.01em; color: var(--green-dark); }
-.home-plan-row span { color: var(--ink-soft); }
-.home-plan-row .badge { margin-left: auto; background: var(--surface); }
-.home-plan-trial { justify-self: center; margin-top: 2px; border-color: var(--green); color: var(--green); background: var(--surface); }
-@media (max-width: 760px) {
-  .home-why-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
-  .home-why-picture { height: 228px; }
-}
+/* ---------- Landing: the case, in one paragraph ---------- */
+/* "Why map a store?" is one paragraph under the hero — nothing to click
+   through: read it, and the actions are a screen away either side. */
+.home-why { max-width: 68ch; margin: 40px auto 0; padding: 0 6px; scroll-margin-top: 16px; }
+.home-why h2 { margin: 0 0 8px; font-size: 25px; letter-spacing: -0.02em; }
+.home-why p { margin: 0; font-size: 16px; line-height: 1.65; color: var(--ink-soft); }
 
 /* keyboard focus + search dropdown polish */
 :focus-visible { outline: 2px solid var(--green); outline-offset: 2px; border-radius: 6px; }
@@ -352,6 +310,16 @@ a.home-why-tile:focus-visible { outline: 2px solid var(--green); outline-offset:
   background: #fdf3f2; color: var(--red); border: 1px solid #eccfcb;
   padding: 9px 12px; border-radius: 10px; font-size: 13.5px; margin-bottom: 14px;
 }
+/* the email-and-password sign-in (EmailAuth.tsx, EmailLinkPage.tsx): a few
+   words between its fields, and the ways between its screens — words, not buttons */
+.auth-note { margin: 0 0 14px; font-size: 13.5px; color: var(--ink-soft); line-height: 1.5; overflow-wrap: anywhere; }
+.auth-switch { margin: 14px 0 0; font-size: 13.5px; color: var(--ink-soft); text-align: center; }
+.auth-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 6px; }
+.auth-link { padding: 0; border: 0; background: none; color: var(--green); cursor: pointer; }
+.auth-link:hover { text-decoration: underline; }
+/* an instance with both sign-ins asks which to use before showing either */
+.login-ways { display: flex; flex-direction: column; gap: 8px; }
+.auth-card form { margin-top: 4px; }
 
 /* ---------- Dashboard ---------- */
 .public-link-row { display: flex; gap: 6px; align-items: center; min-width: 0; }
@@ -1411,59 +1379,108 @@ html[data-mode='dark'] .gh-walker circle { stroke: #131518; }
   vertical-align: 1px;
 }
 
-/* ---------- Homepage: the example's own bar and button inside the 3D hero ---------- */
-.hero-map { animation: fadeIn 0.45s ease; }
-/* the hero's own top bar: the store pill on the left, the route chip on the
-   right (searching lives in the store view, not here) */
+/* ---------- Homepage: the showcase over the 3D hero (HeroShowcase.tsx) ---------- */
+/* One example store after another, each shown the way a shopper uses it: the
+   search as it is typed, the walk to the item, and the shelf it is on. The
+   map is live under all of it; the words come and go, and are not read out. */
+.hero-map { animation: fadeIn 0.45s ease; transition: opacity 0.35s ease; }
+.hero-visual { --sheet-h: 58%; }
 .hero-top {
   position: absolute; top: 12px; left: 12px; right: 12px; z-index: 4;
-  display: grid; grid-template-columns: auto minmax(0, 1fr); justify-content: space-between;
-  align-items: start; gap: 8px 10px; pointer-events: none;
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  pointer-events: none; transition: opacity 0.35s ease;
 }
-.hero-top > * { pointer-events: auto; }
-.hero-store-pill {
-  grid-column: 1;
-  display: inline-flex; align-items: center; gap: 8px;
+/* the search, as the store view's: the words as they are typed, then the one
+   answer under them */
+.hero-search {
+  display: flex; flex-direction: column; align-items: stretch; gap: 6px;
+  width: min(78%, 360px); min-width: 0;
+  animation: fadeIn 0.3s ease;
+}
+.hero-search-pill {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
   background: var(--surface-glass); border: 1px solid var(--line); border-radius: 12px;
-  padding: 7px 12px; box-shadow: 0 2px 12px rgba(0,0,0,0.08); font-size: 14px;
+  padding: 8px 12px; box-shadow: 0 4px 18px rgba(0,0,0,0.12); font-size: 14px;
 }
-.hero-store-pill b { font-size: 14.5px; }
-.hero-store-pill .muted { font-size: 12.5px; }
+.hero-search-text { min-width: 0; white-space: nowrap; overflow: hidden; }
+.hero-caret {
+  display: inline-block; width: 1.5px; height: 1.05em; margin-left: 1px; vertical-align: -0.15em;
+  background: var(--green); animation: hero-caret 1s steps(1) infinite;
+}
+@keyframes hero-caret { 50% { opacity: 0; } }
+.hero-result {
+  display: flex; align-items: center; gap: 10px; min-width: 0;
+  background: var(--surface-glass); border: 1px solid var(--line); border-radius: 12px;
+  padding: 7px 12px; box-shadow: 0 4px 18px rgba(0,0,0,0.12); font-size: 13px;
+  animation: fadeIn 0.25s ease;
+}
+.hero-result .dot { width: 10px; height: 10px; border-radius: 50%; background: #e4572e; flex: none; }
+.hero-result-text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hero-result b { font-weight: 600; }
+.hero-result .muted { margin-left: 6px; font-size: 12.5px; }
+/* the walk, as the store view's badge says it */
 .hero-demo-chip {
-  grid-column: 2; justify-self: end;
-  display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0;
   background: var(--surface-glass); border: 1px solid var(--line); border-radius: 12px;
-  padding: 7px 12px; box-shadow: 0 2px 12px rgba(0,0,0,0.08);
+  padding: 7px 12px; box-shadow: 0 4px 18px rgba(0,0,0,0.12);
   font-size: 13px; color: var(--ink-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   animation: fadeIn 0.35s ease;
 }
 .hero-demo-chip b { color: var(--ink); font-size: 13px; }
-.hero-demo-chip .route-badge-x { flex-shrink: 0; }
-/* the hero's one button: into the example's store view. The strip it sits
-   on takes no touches of its own — the map stays draggable all round it.
-   The name is the hero's own on purpose: `hero-actions` is the plain row of
-   buttons on the start, not-found and error screens, and carries no rule */
-.hero-view {
-  position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 2;
-  display: flex; justify-content: center; pointer-events: none;
+/* the shelf the item is on: its planogram rises over the lower part of the frame,
+   the item lit on it — and the shelf itself still in view above */
+.hero-shelf {
+  position: absolute; left: 8px; right: 8px; bottom: 8px; height: var(--sheet-h); z-index: 3;
+  display: flex; flex-direction: column; gap: 4px; min-height: 0;
+  padding: 10px 12px 8px;
+  background: var(--surface-solid); border: 1px solid var(--line); border-radius: 14px;
+  box-shadow: 0 12px 30px rgba(0,0,0,0.18);
+  pointer-events: none; transition: opacity 0.35s ease;
+  animation: hero-sheet-in 0.5s cubic-bezier(0.2, 0.7, 0.2, 1);
 }
-.hero-view .btn {
-  pointer-events: auto;
+@keyframes hero-sheet-in { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+/* the header: the walk's line (the chip's own look, a size smaller), where on the
+   shelf under it, and the hero's button at the right of both */
+.hero-shelf-head {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto;
+  column-gap: 10px; row-gap: 1px; align-items: start; min-width: 0;
+}
+.hero-shelf-title { grid-column: 1; grid-row: 1; }
+.hero-shelf-where { grid-column: 1; grid-row: 2; }
+.hero-shelf-head .btn { grid-column: 2; grid-row: 1 / span 2; pointer-events: auto; }
+.hero-shelf-title, .hero-shelf-where { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hero-shelf-title { font-size: 13px; color: var(--ink-soft); }
+.hero-shelf-title b { color: var(--ink); font-size: 13.5px; }
+.hero-shelf-where { font-size: 12px; }
+/* the drawing takes the room the sheet has left, whole — never scrolled, never squashed */
+.hero-shelf .planogram-scroll { flex: 1; min-height: 0; overflow: hidden; display: flex; }
+.hero-shelf .planogram-svg { width: 100%; height: 100%; min-width: 0; max-height: none; margin: auto; }
+/* between two examples the frame empties, then fills again */
+.hero-visual.is-leaving .hero-map,
+.hero-visual.is-leaving .hero-top,
+.hero-visual.is-leaving .hero-shelf { opacity: 0; }
+/* the hero's one button, when no shelf is up: in the frame's corner, clear of
+   the walk — which ends at the middle. The strip it sits on takes no touches
+   of its own — the map stays draggable all round it. The name is the hero's
+   own on purpose: `hero-actions` is the plain row of buttons on the start,
+   not-found and error screens, and carries no rule */
+.hero-view {
+  position: absolute; right: 12px; bottom: 12px; z-index: 5;
+  display: flex; justify-content: flex-end; pointer-events: none;
+}
+.hero-view .btn, .hero-shelf-head .btn {
   padding: 7px 18px; font-size: 13.5px;
   box-shadow: 0 4px 18px rgba(0,0,0,0.18);
 }
-@media (max-width: 760px) {
-  /* one column: store pill, then the search across the full width */
-  .hero-top { grid-template-columns: minmax(0, 1fr); }
-  .hero-store-pill, .hero-demo-chip { grid-column: 1; }
-}
+.hero-view .btn { pointer-events: auto; }
 @media (max-width: 640px) {
-  .hero-store-pill { font-size: 13px; gap: 6px; }
-  .hero-store-pill .muted { display: none; }
-  .hero-view .btn { padding: 6px 14px; font-size: 12.5px; }
+  /* the frame is short here: the shelf takes most of it, and where on the shelf
+     the item is gets the whole width, under the button */
+  .hero-visual { --sheet-h: 60%; }
+  .hero-shelf-where { grid-column: 1 / -1; white-space: normal; }
+  .hero-view .btn, .hero-shelf-head .btn { padding: 6px 14px; font-size: 12.5px; }
   /* the actions: the one that starts a map across the whole width, then the
-     other two — each as wide as its words, side by side where they fit, and
-     each on a line of its own where they do not */
+     other — as wide as the first */
   .hero-cta { display: flex; flex-wrap: wrap; gap: 8px; }
   .hero-cta .btn { flex: 1 1 auto; padding: 10px 12px; font-size: 13px; white-space: nowrap; }
   .hero-cta .primary { flex: 1 0 100%; font-size: 15px; }
@@ -2016,34 +2033,35 @@ html[data-mode='dark'] .el-label.isle { stroke: rgba(8, 10, 9, 0.85); stroke-wid
 .plan-banner > .muted { margin: 0; font-size: 13px; }
 .plan-banner .btn { margin-left: auto; }
 
-/* ---------- Why map a Store? (WhyMap.tsx): four paragraphs, a picture each ---------- */
-.why { max-width: 1020px; margin: 0 auto; padding-bottom: 30px; }
-.why-head { text-align: center; padding: 44px 6px 14px; }
-.why-head h1 { margin: 0 0 12px; font-size: clamp(34px, 6.4vw, 62px); line-height: 1.02; letter-spacing: -0.03em; }
-.why-head > p { max-width: 540px; margin: 0 auto 22px; color: var(--ink-soft); font-size: 16px; }
-.why-step {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px 36px; align-items: center;
-  padding: 34px 6px; border-top: 1px solid var(--line);
+/* ---------- The examples (ExamplesPage.tsx): a card a store, its plan drawn from its map ---------- */
+.examples { max-width: 1020px; margin: 0 auto; padding-bottom: 30px; }
+.examples-head { text-align: center; padding: 40px 6px 22px; }
+.examples-head h1 { margin: 0 0 10px; font-size: clamp(28px, 5vw, 44px); line-height: 1.05; letter-spacing: -0.03em; }
+.examples-head > p { max-width: 540px; margin: 0 auto; color: var(--ink-soft); font-size: 16px; }
+.examples-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.example-card {
+  display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 14px 14px 12px;
+  color: inherit; text-decoration: none;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
 }
-.why-step:nth-of-type(even) .why-copy { order: 2; } /* the picture changes sides, paragraph by paragraph */
-.why-step h2 { margin: 0 0 10px; font-size: clamp(22px, 3.2vw, 30px); line-height: 1.12; letter-spacing: -0.02em; }
-.why-step p { margin: 0; font-size: 15.5px; line-height: 1.62; }
-.why-figure { margin: 0; min-width: 0; }
-.why-figure svg { display: block; width: 100%; height: auto; border-radius: 16px; box-shadow: var(--shadow); }
-.why-figure figcaption { margin-top: 8px; font-size: 12.5px; color: var(--ink-soft); text-align: center; }
-.why-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; min-width: 0; }
-.why-strip figure { margin: 0; min-width: 0; }
-.why-strip figcaption { margin-top: 6px; font-size: 11.5px; line-height: 1.4; color: var(--ink-soft); text-align: center; }
-.why-plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
-.why-plan { margin: 0; padding: 14px; font-size: 13px; display: flex; flex-direction: column; }
-.why-plan b { display: block; margin-bottom: 6px; font-size: 16px; letter-spacing: -0.01em; }
-.why-plan ul { margin: 0; padding-left: 16px; display: grid; gap: 3px; color: var(--ink); }
-.why-plan-free { border-color: var(--green); }
-@media (max-width: 760px) {
-  /* one column: the paragraph, then its picture */
-  .why-step { grid-template-columns: minmax(0, 1fr); padding: 26px 4px; gap: 16px; }
-  .why-step:nth-of-type(even) .why-copy { order: 0; }
-  .why-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.example-card:hover { transform: translateY(-2px); border-color: var(--green); box-shadow: 0 10px 28px rgba(25, 35, 25, 0.12); }
+.example-card:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.example-plan {
+  height: 170px; margin-bottom: 4px; border-radius: 12px; overflow: hidden;
+  display: grid; place-items: center; font-size: 13px;
+  background: var(--bg); border: 1px solid var(--line);
+}
+.mini-plan { display: block; width: 100%; height: 100%; padding: 8px; }
+.example-card h2 { margin: 0; font-size: 19px; letter-spacing: -0.015em; }
+.example-card p { margin: 0; font-size: 14px; line-height: 1.5; color: var(--ink-soft); flex: 1; }
+.example-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; }
+.example-foot .muted { font-size: 12.5px; }
+.examples-retry { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 18px; }
+.examples-retry p { margin: 0; }
+.examples-back { text-align: center; margin: 30px 0 0; font-size: 13.5px; }
+@media (max-width: 860px) {
+  .examples-grid { grid-template-columns: minmax(0, 1fr); }
+  .example-plan { height: 150px; }
 }
 
 /* The planogram's item picker: a whole category at once (ShelfItemPicker) */

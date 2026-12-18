@@ -1,11 +1,10 @@
-/** The homepage's first screen and its case: what the product is for, one example
- *  store with the one way into it, the three actions, the four reasons as tiles
- *  — and "Create a Map" in ordinary letters. */
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+/** The homepage's first screen and its case: what the product is for, the demo
+ *  of it, the two actions — and the case in one paragraph under them, with
+ *  nothing to click. The demo itself has its own file (HeroShowcase.test.tsx). */
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import Landing from './Landing';
-import { WHY_STEPS } from './WhyMap';
+import Landing, { WHY_PARAGRAPH } from './Landing';
 import { AuthContext } from '../contexts';
 import type { ExampleLoad } from './useExamplePayloads';
 import type { PublicStorePayload, User } from '../types';
@@ -17,7 +16,7 @@ vi.mock('./useExamplePayloads', () => ({ useExamplePayloads: () => fetched }));
 vi.mock('./Map3D', () => ({ default: () => null }));
 
 /** The hero's example, loaded: a store with one empty floor — enough for the
- *  hero to name it, with no map to draw and no shelf to show below. */
+ *  hero to have something to show, with no map to draw. */
 const loaded: ExampleLoad = {
   status: 'ready',
   data: {
@@ -31,10 +30,10 @@ const loaded: ExampleLoad = {
 const loading: ExampleLoad = { status: 'loading' };
 const failed: ExampleLoad = { status: 'failed' };
 
-function renderPage(user: User | null = null) {
-  render(
+function renderPage(user: User | null = null, at = '/') {
+  return render(
     <AuthContext.Provider value={{ user, providers: { hanko: false }, loading: false, refresh: async () => {} }}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[at]}>
         <Landing />
       </MemoryRouter>
     </AuthContext.Provider>
@@ -45,7 +44,7 @@ function renderPage(user: User | null = null) {
 const heroLinks = () =>
   [...document.querySelectorAll('.hero-visual a')].map((a) => [a.textContent, a.getAttribute('href')]);
 
-// jsdom has no ResizeObserver — the hero measures its box with one
+// jsdom has no ResizeObserver — the hero measures its frame with one
 beforeAll(() => {
   globalThis.ResizeObserver = class {
     observe() {}
@@ -54,66 +53,85 @@ beforeAll(() => {
   } as unknown as typeof ResizeObserver;
 });
 
-beforeEach(() => {
-  fetched.loads = { 'convenience-store-example': loading };
-  fetched.retry.mockReset();
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
 });
-afterEach(() => cleanup());
 
 describe('the homepage hero', () => {
-  it('is the convenience store — one example, and the one way into it, its store view: no tabs, no arrows, no second button', () => {
-    fetched.loads = { 'convenience-store-example': loaded, 'walmart-example': loading, 'home-depot-example': loading };
-    renderPage();
-    expect(screen.getByText('Convenience Store Example')).toBeInTheDocument();
-    expect(heroLinks()).toEqual([['▶ View live', '/s/convenience-store-example']]);
-    // the other examples are not offered here, as tabs or as names
-    expect(screen.queryByRole('tablist')).toBeNull();
-    expect(screen.queryByRole('tab')).toBeNull();
-    expect(screen.queryByRole('button', { name: /example/i })).toBeNull();
-    expect(screen.queryByText('Walmart Example')).toBeNull();
-  });
-
-  it('says what the product is for before it asks for anything: a headline, and the three actions', () => {
+  it('says what the product is for before it asks for anything: a headline, and the two actions', () => {
+    fetched.loads = { 'convenience-store-example': loading };
     renderPage();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Put your store on a map your customers can search.');
     expect(document.querySelector('.hero-pitch .hero-tagline')).toHaveTextContent('Customer facing maps and planograms.');
     expect([...document.querySelectorAll('.hero-cta > *')].map((el) => (el.textContent || '').trim())).toEqual([
       'Create a Map',
-      'Why map a Store?',
       'See plans — there’s a free one',
     ]);
+    // the case is made just under it now: no button leads anywhere for it
+    expect(screen.queryByRole('link', { name: /Why map/ })).toBeNull();
   });
 
-  it('makes the case in four tiles — the Why page’s own titles, each leading to the page — and the last one opens the plans', () => {
+  it('names no example, and has the one way out of the demo: to the examples', () => {
+    fetched.loads = {
+      'convenience-store-example': loaded,
+      'walmart-example': loading,
+      'home-depot-example': loading,
+    };
     renderPage();
-    const tiles = [...document.querySelectorAll<HTMLElement>('.home-why-tile')];
-    expect(tiles).toHaveLength(4);
-    expect(tiles.map((tile) => tile.querySelector('h3')?.textContent)).toEqual([...WHY_STEPS.map((step) => step.title)]);
-    // the three reasons lead to the page; the plan stays here and shows the plans
-    expect(tiles.slice(0, 3).map((tile) => tile.tagName)).toEqual(['A', 'A', 'A']);
-    expect(tiles.slice(0, 3).every((tile) => tile.getAttribute('href') === '/why')).toBe(true);
-    expect(screen.queryByRole('dialog')).toBeNull();
-    fireEvent.click(within(tiles[3]!).getByRole('button', { name: 'See the plans' }));
-    expect(screen.getByRole('dialog', { name: 'Plans' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'The four reasons in full' })).toHaveAttribute('href', '/why');
+    expect(document.querySelector('.hero-visual')).not.toHaveTextContent('Convenience Store Example');
+    expect(heroLinks()).toEqual([['See the examples', '/examples']]);
   });
 
-  it('has nothing to press while the example loads; if it fails, it says so and offers another go', () => {
+  it('has the way out while the examples load; if they all fail, it says so and offers another go', () => {
+    fetched.loads = { 'convenience-store-example': loading };
     renderPage();
-    expect(document.querySelector('.hero-visual [role=status]')).toHaveTextContent('Loading Convenience Store Example…');
-    expect(heroLinks()).toEqual([]);
+    expect(document.querySelector('.hero-visual [role=status]')).toHaveTextContent('Loading an example…');
+    expect(heroLinks()).toEqual([['See the examples', '/examples']]);
     cleanup();
     fetched.loads = { 'convenience-store-example': failed };
+    fetched.retry.mockReset();
     renderPage();
-    expect(document.querySelector('.hero-visual [role=status]')).toHaveTextContent("This example didn't load.");
-    expect(heroLinks()).toEqual([]);
+    expect(document.querySelector('.hero-visual [role=status]')).toHaveTextContent('The examples didn’t load.');
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(fetched.retry).toHaveBeenCalledOnce();
   });
 });
 
+describe('the homepage’s case for mapping a shop', () => {
+  it('is one paragraph under the hero — a heading and the paragraph, and nothing in it to click', () => {
+    fetched.loads = { 'convenience-store-example': loading };
+    renderPage();
+    const section = document.querySelector<HTMLElement>('.home-why')!;
+    expect(section.id).toBe('why');
+    expect(section.querySelector('h2')).toHaveTextContent('Why map a store?');
+    expect(section.querySelectorAll('p')).toHaveLength(1);
+    expect(section.querySelector('p')).toHaveTextContent(WHY_PARAGRAPH);
+    expect(section.querySelector('a, button')).toBeNull();
+    // and nothing on the page leads to a Why page any more
+    expect(screen.queryByRole('link', { name: /Why map/ })).toBeNull();
+    expect([...document.querySelectorAll('a[href="/why"]')]).toEqual([]);
+  });
+
+  it('is where an old link to the Why page lands', () => {
+    fetched.loads = { 'convenience-store-example': loading };
+    // jsdom has no scrollIntoView: a stand-in that remembers what was asked to scroll
+    const scroll = vi.fn();
+    Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scroll });
+    try {
+      renderPage(null, '/#why');
+      expect(screen.getByRole('heading', { level: 2, name: 'Why map a store?' })).toBeInTheDocument();
+      expect(scroll).toHaveBeenCalledTimes(1);
+      expect(scroll.mock.instances[0]).toBe(document.querySelector('.home-why'));
+    } finally {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+});
+
 describe('the homepage’s Create a Map button', () => {
   it('is its name in ordinary letters — none of the wordmark’s blocks — and starts a map without an account, or from the dashboard once signed in', () => {
+    fetched.loads = { 'convenience-store-example': loading };
     renderPage();
     const button = screen.getByRole('link', { name: 'Create a Map' });
     expect(button).toHaveAttribute('href', '/try/blank');

@@ -1,7 +1,7 @@
 /** The sign-in modal and the Hanko widget mount. The SDK is mocked — the
  *  real widget needs a Hanko tenant and a browser WebAuthn flow. */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, cleanup } from '@testing-library/react';
+import { render, screen, waitFor, cleanup, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import LoginModal from './Login';
 import { AuthContext, type AuthCtx } from '../contexts';
@@ -61,8 +61,41 @@ describe('sign-in modal', () => {
     expect(document.querySelector('hanko-auth')).toBeNull();
   });
 
+  it('shows the email form alone where the instance keeps its own sign-in — and no widget', async () => {
+    const signin = vi.spyOn(api, 'emailSignin').mockResolvedValue({ user: { id: 'u1', email: 'a@b.co', name: 'A' } });
+    const { onClose, refresh } = renderModal({ providers: { hanko: false, email: true }, next: '/dashboard/stores/s1' });
+    expect(screen.getByLabelText('Email')).toBeInTheDocument();
+    expect(screen.getByLabelText('Password')).toBeInTheDocument();
+    expect(document.querySelector('hanko-auth')).toBeNull();
+    // signed in by the form: the destination is parked, the account is heard, the window closes and goes there
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'a@b.co' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'a password of mine' } });
+    fireEvent.submit(document.querySelector('form.email-auth')!);
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(signin).toHaveBeenCalledWith('a@b.co', 'a password of mine');
+    expect(refresh).toHaveBeenCalled();
+    expect(JSON.parse(sessionStorage.getItem('storemap:oauth-next') || 'null')?.next).toBe('/dashboard/stores/s1');
+  });
+
+  it('asks which sign-in to use where the instance offers both, and shows the one chosen', async () => {
+    renderModal({ providers: { hanko: true, hankoApiUrl: TENANT, email: true } });
+    // neither, until one is chosen
+    expect(document.querySelector('hanko-auth')).toBeNull();
+    expect(screen.queryByLabelText('Email')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Continue with email and password' }));
+    expect(screen.getByLabelText('Email')).toBeInTheDocument();
+    expect(document.querySelector('hanko-auth')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Other ways to sign in' }));
+    expect(screen.queryByLabelText('Email')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Continue with a passkey or a one-time code' }));
+    await waitFor(() => expect(sessionListener).toHaveBeenCalled());
+    expect(document.querySelector('hanko-auth')).toBeTruthy();
+    expect(screen.queryByLabelText('Email')).toBeNull();
+  });
+
   it('offers no local login — Hanko is the only way in', () => {
-    // with or without a tenant, there is no form that signs in on an email alone
+    // with or without a tenant, there is no form that signs in on an email alone: the email-and-password
+    // sign-in is the instance's to switch on (providers.email), and is nothing here until it is
     renderModal({ providers: { hanko: false } });
     expect(screen.queryByRole('button', { name: /without a code/i })).toBeNull();
     expect(screen.queryByLabelText('Email')).toBeNull();

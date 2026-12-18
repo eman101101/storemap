@@ -51,6 +51,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 /** Fired on the window when a call met what is the membership's. */
 export const PLAN_LIMIT_MET = 'storemap:plan-limit';
 
+/** An account as a sign-in answers with it — enough to know who is signed in until `/me` says the rest. */
+type SignedInUser = { id: string; email: string; name: string };
+
 const json = (body: unknown) => JSON.stringify(body);
 
 /** A row of a CSV import the owner has to look at. `row` is numbered the way a
@@ -109,10 +112,25 @@ export const api = {
   /** Exchange the Hanko session (the widget's `hanko` cookie rides along
    *  with the request) for an app session. */
   hankoExchange: (token?: string) =>
-    request<{ user: { id: string; email: string; name: string } }>('/api/auth/hanko', {
+    request<{ user: SignedInUser }>('/api/auth/hanko', {
       method: 'POST',
       body: json(token ? { token } : {}),
     }),
+  /** The email-and-password sign-in (EmailAuth.tsx), on an instance that
+   *  offers it (`providers.email`). A sign-up is answered with whether its
+   *  mail — the link that confirms the address — went. */
+  emailSignup: (email: string, password: string) =>
+    request<{ ok: true; sent: boolean }>('/api/auth/email/signup', { method: 'POST', body: json({ email, password }) }),
+  emailSignin: (email: string, password: string) =>
+    request<{ user: SignedInUser }>('/api/auth/email/signin', { method: 'POST', body: json({ email, password }) }),
+  /** A link, asked for: because none arrived, or because the password is
+   *  forgotten. The answer is the same whether or not the address has an account. */
+  emailLink: (email: string) => request<{ ok: true }>('/api/auth/email/link', { method: 'POST', body: json({ email }) }),
+  /** Opened from a mail (EmailLinkPage.tsx): the link that confirms an address, and the one that sets a password. Each signs the browser in. */
+  emailVerify: (token: string) =>
+    request<{ user: SignedInUser }>('/api/auth/email/verify', { method: 'POST', body: json({ token }) }),
+  emailReset: (token: string, password: string) =>
+    request<{ user: SignedInUser }>('/api/auth/email/reset', { method: 'POST', body: json({ token, password }) }),
   /** Upload a product photo (raw bytes). It counts against the account's
    *  photo storage; a 402 means the quota is full. */
   productImage: async (productId: string, file: File) => {

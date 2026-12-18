@@ -6,7 +6,7 @@ import type { Floor, MapElement } from '../types';
  *  from, picking and the overlay. The raster itself (threeScene.ts) has its
  *  own tests and the browser journeys in e2e/. */
 import {
-  type Camera3D, project, fitCamera, cameraStep,
+  type Camera3D, project, fitCamera, aimAbove, cameraStep,
   screenToWorldFloor, DIST_MIN, DIST_MAX, distMaxFor,
 } from './camera3d';
 import { groundFaces, fixtureParts, elementHeight } from './sceneBuild';
@@ -377,6 +377,35 @@ describe('fitCamera', () => {
     expect(distMaxFor(big, 16 / 9)).toBe(DIST_MAX);
     expect(distMaxFor(big, 390 / 844)).toBeCloseTo(fitCamera(big, 390 / 844).dist);
     expect(distMaxFor(big, 390 / 844)).toBeGreaterThan(DIST_MAX);
+  });
+});
+
+describe('aimAbove', () => {
+  it('keeps the angle, the tilt and the distance, and stands the point the share asked for above the centre', () => {
+    const cam = fitCamera(floor, 800 / 600);
+    const point = { x: 6, y: 9 };
+    const moved = aimAbove(cam, point, 0.6);
+    expect(moved.yaw).toBe(cam.yaw);
+    expect(moved.pitch).toBe(cam.pitch);
+    expect(moved.dist).toBe(cam.dist);
+    const at = project(moved, 800, 600, { x: point.x, y: point.y, z: 0 })!;
+    expect(at.x).toBeCloseTo(400, 0);
+    // 0.6 of the half-height (300 px) over the centre
+    expect(at.y).toBeCloseTo(300 - 180, 0);
+  });
+
+  it('above 0 is the centre: the camera looks at the point itself', () => {
+    const moved = aimAbove(fitCamera(floor, 800 / 600), { x: 6, y: 9 }, 0);
+    expect(moved.tx).toBeCloseTo(6);
+    expect(moved.ty).toBeCloseTo(9);
+  });
+
+  it('slides the target toward the eye, so the point lies beyond it — as far, on screen, as was asked', () => {
+    const cam = fitCamera(floor, 800 / 600);
+    const point = { x: 6, y: 9 };
+    const far = project(aimAbove(cam, point, 1.2), 800, 600, { x: point.x, y: point.y, z: 0 })!;
+    expect(far.depth).toBeGreaterThan(cam.dist);
+    expect(far.y).toBeCloseTo(300 - 1.2 * 300, 0);
   });
 });
 

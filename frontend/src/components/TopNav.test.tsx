@@ -37,18 +37,19 @@ function bar(editing = false) {
 const link = (name: string) => screen.queryByRole('link', { name });
 
 describe('the site’s top bar', () => {
-  it('elsewhere it carries the brand, the site’s two ways on, and the Account menu', () => {
+  // the case for mapping a shop is one paragraph on the homepage now (Landing,
+  // "Why map a store?") — a link of its own had nothing left to lead to
+  it('elsewhere it carries the brand, the site’s one way on, and the Account menu — and no link to a “Why” page', () => {
     bar();
     expect(link('item.place — home')).toHaveAttribute('href', '/');
-    expect(link('Why map a Store?')).toHaveAttribute('href', '/why');
     expect(link('Find a store')).toHaveAttribute('href', '/stores');
+    expect(link('Why map a Store?')).toBeNull();
     expect(screen.getByRole('button', { name: 'Account' })).toBeInTheDocument();
   });
 
-  it('over an editor it is the brand and the Account menu alone — the two links are gone, not hidden', () => {
+  it('over an editor it is the brand and the Account menu alone — the link is gone, not hidden', () => {
     bar(true);
     expect(link('item.place — home')).toBeInTheDocument();
-    expect(link('Why map a Store?')).toBeNull();
     expect(link('Find a store')).toBeNull();
     expect(screen.getByRole('button', { name: 'Account' })).toBeInTheDocument();
   });

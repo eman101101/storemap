@@ -54,6 +54,9 @@ export interface AuthInfo {
   providers: {
     hanko: boolean;
     hankoApiUrl?: string;
+    /** Email-and-password sign-in, kept by the instance itself rather than by
+     *  Hanko — offered where the site has switched it on. */
+    email?: boolean;
     /** The membership, on the terms this instance sells it. */
     membership?: {
       available: boolean;

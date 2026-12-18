@@ -43,14 +43,15 @@ Open http://localhost:8787. The first request migrates the local database.
 
 A new local database is empty, and nothing seeds it:
 
-- `/api/public/stores` answers `{"stores":[]}`, and the homepage's example
-  map says "This example didn't load." The three example stores, their
+- `/api/public/stores` answers `{"stores":[]}`, and the homepage's hero says
+  "The examples didn't load." The three example stores, their
   photos and the loader that once wrote them are not in the repository
   (*The example stores and their photos* in `worker/README.md`).
 - Sign-in is off. The Account menu's sign-in dialog says "Sign-in isn't
   configured on this instance yet. The site operator needs to connect a Hanko
-  project." — so `/dashboard` and the account-backed editor are out of reach
-  until a Hanko tenant is connected (see *Settings*).
+  project, or switch on email sign-in." — so `/dashboard` and the
+  account-backed editor are out of reach until a Hanko tenant is connected,
+  or the email sign-in is named and given Resend's key (see *Settings*).
 - Nothing is for sale and nothing is withheld: without Stripe's key,
   `providers.membership.available` is false and every account is a member —
   the analytics insights are everyone's.
@@ -158,6 +159,9 @@ server is restarted.
 |---|---|
 | `HANKO_API_URL` | Turns sign-in on: `/api/auth/me` then reports `providers.hanko: true`, and the SPA loads Hanko's sign-in widget from this, the tenant's URL. |
 | `HANKO_APP_URL` | What the sign-in token has to be issued for. Defaults to `PUBLIC_BASE_URL`, else the origin of the request — locally `http://localhost:8787`; the token's `aud` may also be its bare host, `localhost`. |
+| `SIGNIN_PROVIDER` | Which sign-ins the instance offers, comma-separated: `hanko` (the default when unset), `email`, or `hanko,email`. `email` is the app's own email-and-password sign-in — not there at all until named (`/api/auth/email/*` answers 404, and `/api/auth/me` does not report it) — and it needs `RESEND_API_KEY` as well: named without it, its routes answer 503 and it is still not offered. |
+| `RESEND_API_KEY` | The key Resend (resend.com) gives for sending its mail — the link that confirms an address, the one that sets a password. With it, and `SIGNIN_PROVIDER` naming `email`, `/api/auth/me` reports `providers.email: true` and the sign-in dialog shows the email form. |
+| `EMAIL_FROM` | Who that mail is from, as `StoreMap <no-reply@item.place>` — an address on a domain verified in Resend. Unset: `StoreMap <no-reply@<the site's host>>`. |
 | `STRIPE_SECRET_KEY` | The membership is sold — and the analytics insights become the member's for every account — once it is set, as a Managed Payments checkout (Stripe is the merchant of record). The first checkout makes the membership's product in Stripe; `STRIPE_YEAR_PRICE_ID` names a Price made by hand to sell by instead. `STRIPE_WEBHOOK_SECRET` is needed for Stripe's webhooks; `STRIPE_API_VERSION` is the version every call names (the one Managed Payments was released in, by default); `STRIPE_MANAGED_PAYMENTS=off` sells without Managed Payments; `STRIPE_API_BASE` points the Worker at a stand-in instead of Stripe, as the tests do. |
 | `SENTRY_DSN` | Error reports from the Worker. The SPA's twin, `VITE_SENTRY_DSN`, is a build variable, not a `.dev.vars` one. |
 | `MAX_UPLOAD_BYTES` | The upload cap; 10 MB by default. |
@@ -167,6 +171,13 @@ The full table, with production notes, is *Configuration* in
 `worker/README.md`. Connecting a Hanko tenant is the one step here taken from
 the Worker's code (`worker/src/config.ts`, `worker/src/routes/auth.ts`) rather
 than from a local run: the tenant has to issue tokens for the audience above.
+
+Trying the email sign-in is a local run like any other, with one thing to
+know: it needs a real Resend key, and its mail goes to real addresses.
+`RESEND_API_BASE` (another address for Resend's API) and `PASSWORD_ITERATIONS`
+(less work per password hash than the 600,000 iterations asked of a live site)
+are the tests' way of running it against a stand-in
+(`worker/test/helpers/resend.ts`) — not a live site's settings.
 
 ## The local database and files
 
@@ -217,6 +228,6 @@ cd e2e && npm ci && npx playwright install chromium && npm test
 | `✘ [ERROR] The directory specified by the "assets.directory" field in your configuration file does not exist: …/frontend/dist` | The SPA has not been built: `npm run build --prefix frontend`. |
 | `✘ [ERROR] Address already in use (localhost:8787). Please check that you are not already running a server on this address or specify a different port with --port.` | Another server holds the port. Find it with `lsof -nP -iTCP:8787 -sTCP:LISTEN` and stop it. Another `--port` serves the Worker, but Vite forwards to 8787. |
 | `wrangler: command not found` | Run Wrangler from `worker/` — `npm run dev`, or `npx wrangler … --config ../wrangler.jsonc` — where the project's own copy is installed. |
-| "Sign-in isn't configured on this instance yet." | Put `HANKO_API_URL` in `.dev.vars` at the repository root and restart the dev server. |
+| "Sign-in isn't configured on this instance yet." | Put `HANKO_API_URL` in `.dev.vars` at the repository root and restart the dev server — or, for the app's own sign-in, `SIGNIN_PROVIDER="email"` and `RESEND_API_KEY`. |
 | A setting in `.dev.vars` has no effect | The file has to be at the repository root, and the dev server must have been started after it was written. |
-| "This example didn't load." on the homepage | An empty local database — expected on a fresh checkout. |
+| "The examples didn't load." on the homepage | An empty local database — expected on a fresh checkout. |

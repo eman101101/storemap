@@ -36,6 +36,20 @@ export interface Env {
   STRIPE_MANAGED_PAYMENTS?: string;
   /** Tests only: point Stripe API calls at a stub. */
   STRIPE_API_BASE?: string;
+  /**
+   * Which sign-ins this instance offers: SIGNIN_PROVIDER, a comma-separated
+   * list of `hanko` and `email` — Hanko alone when nothing is said. `email` is
+   * the sign-in kept here rather than with a service (emailauth.ts): its mail
+   * goes through Resend, so it is offered only once RESEND_API_KEY is set, and
+   * its routes are not there at all until it is named. EMAIL_FROM is who that
+   * mail is from, as `StoreMap <no-reply@item.place>`.
+   */
+  SIGNIN_PROVIDER?: string;
+  RESEND_API_KEY?: string;
+  EMAIL_FROM?: string;
+  /** Tests only: point Resend calls at a stub, and lower the password's work factor. */
+  RESEND_API_BASE?: string;
+  PASSWORD_ITERATIONS?: string;
   CREDENTIALS_KEY?: string;
   ACCESS_TEAM_DOMAIN?: string;
   ACCESS_AUD?: string;
@@ -59,6 +73,10 @@ export interface Config {
   // widget. apiUrl is the tenant URL from the Hanko console; appUrl is the
   // "App URL" registered there — it is the token's audience.
   hanko: { apiUrl: string; appUrl: string };
+  /** which sign-ins are offered by name (SIGNIN_PROVIDER); `hanko` false when it is left out */
+  signin: { hanko: boolean; email: boolean };
+  /** the sign-in kept here (emailauth.ts): on when it is named, ready once Resend's key is there */
+  emailAuth: { on: boolean; ready: boolean; iterations: number };
   // Stripe and the membership (secrets stay in env).
   stripe: { enabled: boolean; apiVersion: string; managedPayments: boolean };
 }
@@ -71,6 +89,14 @@ export interface Config {
  * integration is upgraded and tested against the new release.
  */
 export const STRIPE_API_VERSION = '2026-02-25.preview';
+
+/**
+ * The work a password's hash is given: PBKDF2-HMAC-SHA256 at the count OWASP
+ * asks for (600,000 — its Password Storage Cheat Sheet). A test's Env lowers
+ * it (PASSWORD_ITERATIONS); a hash made at a lower count is hashed again at
+ * this one the next time its password is given.
+ */
+export const PASSWORD_ITERATIONS = 600_000;
 
 /**
  * Shared Hono generics: every sub-app sees the same bindings, and the
@@ -97,6 +123,7 @@ export type StoreEnv = AuthedEnv & { Variables: { store: D1Row } };
 
 export function makeConfig(env: Env, origin: string): Config {
   const isProd = true; // Workers run production always — dev gates are explicit
+  const signin = signinProviders(env);
   return {
     isProd,
     sessionDays: 30,
@@ -106,6 +133,12 @@ export function makeConfig(env: Env, origin: string): Config {
     hanko: {
       apiUrl: (env.HANKO_API_URL || '').replace(/\/+$/, ''),
       appUrl: (env.HANKO_APP_URL || env.PUBLIC_BASE_URL || origin).replace(/\/+$/, ''),
+    },
+    signin,
+    emailAuth: {
+      on: signin.email,
+      ready: signin.email && Boolean(env.RESEND_API_KEY),
+      iterations: Math.max(1_000, Math.floor(Number(env.PASSWORD_ITERATIONS))) || PASSWORD_ITERATIONS,
     },
     stripe: {
       // billing is on once there is a key to call Stripe by: the Prices to
@@ -117,14 +150,23 @@ export function makeConfig(env: Env, origin: string): Config {
   };
 }
 
-/** What the browser needs to know about the instance: which sign-in to show,
+/** The sign-ins SIGNIN_PROVIDER names; Hanko alone when it says nothing. */
+export function signinProviders(env: Env): { hanko: boolean; email: boolean } {
+  const named = new Set(String(env.SIGNIN_PROVIDER || 'hanko').toLowerCase().split(/[,\s]+/).filter(Boolean));
+  return { hanko: named.has('hanko'), email: named.has('email') };
+}
+
+/** What the browser needs to know about the instance: which sign-ins to show,
  *  and whether the membership can be bought here (and on what terms). */
 export function providersConfigured(config: Config) {
   return {
-    // Hanko sign-in appears once its API URL is configured; the URL is public
-    // (the browser widget talks to it directly), so it travels to the client
-    hanko: Boolean(config.hanko.apiUrl),
+    // Hanko sign-in appears once its API URL is configured and it is not left
+    // out by name; the URL is public (the browser widget talks to it
+    // directly), so it travels to the client
+    hanko: Boolean(config.hanko.apiUrl) && config.signin.hanko,
     hankoApiUrl: config.hanko.apiUrl,
+    // email-and-password sign-in (emailauth.ts): where SIGNIN_PROVIDER names it and Resend's key is set
+    email: config.emailAuth.ready,
     membership: {
       available: config.stripe.enabled,
       trialDays: MEMBERSHIP.trialDays,

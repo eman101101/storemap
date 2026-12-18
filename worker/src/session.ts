@@ -155,10 +155,15 @@ export async function upsertUser(env: Env, { provider, sub, email, name, avatarU
   const byEmail = await first(env, 'SELECT * FROM users WHERE email = ?', email);
   if (byEmail) {
     // Same human, new provider — link the identity instead of creating a dupe.
+    // A password typed at a sign-up this address never confirmed (emailauth.ts)
+    // goes with it: the account is now the one this provider has just proved.
     await run(
       env,
       `UPDATE users SET provider = ?, provider_sub = ?, name = COALESCE(NULLIF(?, ''), name),
-       avatar_url = COALESCE(NULLIF(?, ''), avatar_url) WHERE id = ?`,
+       avatar_url = COALESCE(NULLIF(?, ''), avatar_url),
+       password_hash = CASE WHEN email_verified_at IS NULL THEN NULL ELSE password_hash END,
+       password_set_at = CASE WHEN email_verified_at IS NULL THEN NULL ELSE password_set_at END
+       WHERE id = ?`,
       provider, sub, name ?? '', avatarUrl ?? '', byEmail.id
     );
     return (await first(env, 'SELECT * FROM users WHERE id = ?', byEmail.id)) as UserRow;

@@ -2,7 +2,7 @@
 
 **An in-store product mapping web app.** Shoppers search a product and see exactly where
 it is. Store owners draw and edit their maps with a built-in browser editor and sign in
-with **Hanko**
+with **Hanko** (or, where the site has switched it on, with an email and password of the site's own)
 ```
 ┌────────────────────────────────────────────────────────────────┐
 │  Shopper (any device)            Store owner                   │
@@ -12,7 +12,7 @@ with **Hanko**
                 │        one origin        │
         ┌───────▼──────────────────────────▼───────┐
         │  Cloudflare Worker (Hono).               │
-        │  · Hanko sign-in (RS256 JWT, verified)   │
+        │  · Sign-in: Hanko, or an email of its own│
         │  · REST API  · Membership (Stripe)     │
         │  · D1 (SQLite)  · R2 media  · static SPA │
         └──────────────────────────────────────────┘
@@ -100,7 +100,7 @@ then open http://localhost:8787.
 - Touch-first: one-finger pan, pinch zoom, two-finger drag to pan the 3D
   camera sideways; fully responsive
 
-**For store owners & their teams** — Hanko sign-in
+**For store owners & their teams** — sign-in (Hanko; or an email and password, where the site offers it)
 - **Plans** — a **free plan for good**: every store, every product, the whole
   team, Shopify, API keys, Google's feeds, suppliers and orders, the
   connectors, planograms, low-stock alerts, QR printouts and counting stock —
@@ -111,14 +111,19 @@ then open http://localhost:8787.
   hides or deletes anything**: shoppers never see it, and what an account
   already has stays whole and editable when a membership ends. A membership
   can also be given by hand.
-- **“Why map a Store?”** — the case in four short paragraphs with a picture
-  each, a link in the header and a button on the homepage, ending on the free
-  plan (`/why`).
+- **Why map a store?** — the case in one paragraph on the homepage, under the
+  hero. (An old link to `/why` lands on it.)
 - **Homepage** — the animated wordmark; then a first screen that holds the
-  pitch, the live 3D demo of an example store and the actions — **Create a
-  Map** is above the fold on every screen — and below it the four reasons as
-  picture tiles (the same drawings and titles as the page), two example
+  pitch, the hero's **showcase** and the actions — **Create a Map** is above
+  the fold on every screen. The showcase takes the three example stores one
+  after another, each the way a shopper uses it: its map, a search typed out,
+  the walk to the item, and the shelf it is on — its planogram with the item
+  lit — then one of the other two. It rests while the hero is off the screen,
+  and while the visitor has the camera. Below: the paragraph, two example
   planograms, and the way to the store directory.
+- **The examples** — `/examples`, where the hero's **See the examples** goes: a
+  card for each of the three stores, its plan drawn from its own map, and the
+  way into the map as its shoppers see it.
 - **Automatic planograms** — **✨ Auto arrange** orders a shelf's facings by
   category, then brand, then name, from the bottom row up; adding a whole
   category to a shelf arranges it as it goes.
@@ -164,7 +169,7 @@ then open http://localhost:8787.
   image is verified before anything is written, and the photos it brings
   count against the importer's storage.
 
-**For store owners** — Hanko sign-in
+**For store owners** — sign-in (Hanko; or an email and password, where the site offers it)
 - Guided map editor with a **pick filter** — *Structures + Labels* selects shelves, walls,
   zones and text labels; *Products* selects and drags product pins without ever grabbing
   the floor or walls. The shelf of a selected item group stays outlined on the map
@@ -268,12 +273,14 @@ from its own folder once that package's dependencies are installed:
 cd worker
 npm run typecheck     # tsc --noEmit
 npm run lint          # ESLint (flat config)
-npm test              # 696 tests in 57 files
+npm test              # 720 tests in 59 files
 ```
 
-627 unit tests in 47 files run over a SQLite-backed D1 double
+648 unit tests in 48 files run over a SQLite-backed D1 double
 (`worker/test/helpers/d1.ts`), so the real SQL runs: crypto and sessions,
-Hanko and Access token verification, element validation, CSV, the photo meter,
+Hanko and Access token verification, the email sign-in against a stand-in for
+Resend (hashed passwords, one-use links, who is not told to have an account,
+and that none of it is there until named), element validation, CSV, the photo meter,
 the membership against a stand-in for Stripe, Shopify, Google's feeds, stock
 control, the connectors, low stock,
 backups, the audit log, error reports, the deploy chain, the search index and
@@ -283,7 +290,7 @@ routes themselves, called in process through the real Hono app
 (`worker/test/helpers/api.ts`): who may do what, what each field accepts,
 deleting and duplicating a store, the public search and its limit, the public
 pager, the cross-site check, the transfer bundle. The
-other 69, in 10 files under `worker/test/integration/`, run the **real Worker
+other 72, in 11 files under `worker/test/integration/`, run the **real Worker
 runtime** through Wrangler's test harness (`worker/test/harness.ts`) — a local
 D1, a local R2, the built SPA, real HTTP and the declared rate-limit
 bindings — so they need the SPA built first
@@ -294,7 +301,7 @@ bindings — so they need the SPA built first
 ```bash
 cd frontend
 npm run lint           # ESLint (flat config); react-hooks/exhaustive-deps is an error
-npm test               # 1181 tests in 91 files: coordinate transforms, hit-testing, resize/translate,
+npm test               # 1212 tests in 94 files: coordinate transforms, hit-testing, resize/translate,
                        # the pointer gestures of the 2D map and what it picks up, its place
                        # markers' icons and their reading for the 3D overlay, text labels,
                        # shelf planogram computation, element parse/serialise,
@@ -308,7 +315,8 @@ npm test               # 1181 tests in 91 files: coordinate transforms, hit-test
                        # the shopper's view on a phone, stock and price switched off,
                        # the paged viewer, the CSV import, the error reporter,
                        # the Account menu, the plans dialog and its banner,
-                       # the barcode scanner, the “Why map a Store?” page,
+                       # the email sign-in's form and the pages its links open,
+                       # the barcode scanner, the hero's showcase and the examples page,
                        # automatic planograms, QR printouts, low stock, the
                        # stock pages (count, orders, connections), Google's panel,
                        # the 3D map's hooks (scene, camera, layers, photos,
@@ -334,14 +342,16 @@ drawing, selection and tapping rely on.
 
 ```bash
 cd e2e && npm ci && npx playwright install chromium && npm test
-# 15 journeys: shopper search→route→2D/3D, multi-stop trips, OG meta,
+# 17 journeys: shopper search→route→2D/3D, multi-stop trips, OG meta,
 # Hanko-only sign-in, signing out ends the session on the server, the 3D
-# map on WebGL, the membership against a Stripe stand-in (a first checkout
+# map on WebGL, the email sign-in on an instance that names it (an account
+# made by a mailed link, opened by its password, set again by a link when
+# lost; a link works once), the membership against a Stripe stand-in (a first checkout
 # starts 30 free days with no card, and the trial can be cancelled; the trial
 # skipped to pay at once, then cancel and resume; a checkout whose answer is
 # lost on the way, asked for again under the same name; the plans without
 # Stripe),
-# “Why map a Store?”, editor draw→autosave→history snapshots, an upload
+# the homepage's one paragraph and its examples page, editor draw→autosave→history snapshots, an upload
 # (a logo traced to SVG and a photo as AVIF, served back), a floor plan
 # photographed on a desk traced onto a new floor, and the offline
 # service worker (a returning shopper gets the current map; with no signal,
@@ -362,6 +372,23 @@ first, then typecheck + tests) and `e2e`.
 - Hanko sign-in: the widget's session JWT is verified server-side against the tenant's
   JWKS — RS256 signature, issuer (the tenant URL), audience (the App URL) and expiry —
   and only then exchanged for an app session. Unverified-email tokens are refused
+- A sign-in of the app's own — email and password, its mail through Resend — is
+  built and tested behind `SIGNIN_PROVIDER`, and is nothing at all until the
+  instance names it: every `/api/auth/email/*` route answers 404, and
+  `/api/auth/me` does not report it. Named, an address is an account's only
+  once a link sent to it has been opened (a sign-up with an address that
+  already has an account stores no password — it sends that account the way
+  to set one); passwords are PBKDF2-HMAC-SHA256 with a salt of their own at
+  600,000 iterations, and a lower work factor is raised at the next sign-in;
+  a link is 32 random bytes, of which the database keeps only its hash, good
+  once for 24 hours (confirm) or 30 minutes (set a password); ten wrong
+  passwords in a quarter of an hour lock the password for the rest of that
+  while, and the answer is the wrong-password one, so that a lock is not
+  news; sign-up, a request for a link and a wrong password answer the same
+  whether or not the address is known, and a sign-in for an unknown address
+  does the work of a real one. Setting a password ends every session the
+  account had. The Resend key is read from the server's configuration — in no
+  answer, log line or page
 - Item reports need a signed-in account, are capped per reporter per day,
   one open report per item per reporter, and the route is rate-limited
 - Store-directory verification fetches an owner-supplied URL: http(s) only, the
@@ -397,7 +424,9 @@ first, then typecheck + tests) and `e2e`.
 - A failed request, a failed webhook and a failed cron are reported to Sentry
   or GlitchTip when `SENTRY_DSN` is set — no request body, and emails, IP
   addresses and query strings stripped out first
-- No built-in local login: the only ways in are Hanko and Cloudflare Access
+- No built-in local login by default: the ways in are Hanko and Cloudflare
+  Access — the email-and-password sign-in is not there at all until the
+  instance names it (`SIGNIN_PROVIDER`), and then Resend's key is needed too
 
 ## Project layout
 
@@ -408,21 +437,24 @@ worker/            the only engine — a Cloudflare Worker (Hono + D1 + R2)
   src/index.ts     entry point: middleware, route mounting, the hourly cron
   src/routes/      auth, stores, floors, catalog, public, uploads, stock,
                    data (CSV + StockTrack v1), features, members, webhooks,
-                   orders (suppliers, purchase orders, a count), feeds (Google's)
+                   orders (suppliers, purchase orders, a count), feeds (Google's),
+                   email-auth (the email sign-in — 404 unless SIGNIN_PROVIDER names it)
   src/photos.ts    the photo meter  ·  src/stripe.ts  the membership on Stripe
                    (Managed Payments: products, Checkout, webhooks, the records of each)
   src/membership.ts what is the member's  ·  src/feeds.ts  Google's two feeds
   src/orders.ts    suppliers, orders, a count  ·  src/connectors.ts  a stock
                    file read from an address; a webhook told of every change
   src/session.ts   one row per sign-in  ·  src/transfer.ts  store export/import
+  src/emailauth.ts  the email sign-in's passwords (PBKDF2), its one-use links, its mail by Resend
   src/ownership.ts a store's people and their roles  ·  src/members.ts  roles, invitations
   src/shopify.ts   the Shopify sync  ·  src/stock.ts  counts, movements, API keys
   src/cache.ts     the public map at the edge  ·  src/geocode.ts  an address to a position
   src/backup.ts    the hourly backup  ·  src/audit.ts  the activity log
   src/errors.ts    error reports to Sentry or GlitchTip
   src/migrate.ts   migrations + first-boot bootstrap
-  test/            627 unit tests + 69 integration tests over the real runtime
-                   (helpers/stripe.ts — the stand-in for Stripe's API, shared with e2e/)
+  test/            648 unit tests + 72 integration tests over the real runtime
+                   (helpers/stripe.ts, helpers/resend.ts — the stand-ins for
+                   Stripe's and Resend's APIs, shared with e2e/)
   scripts/         deploy.mjs — the deploy chain  ·  restore-drill.mjs — restore a backup
                    upload-sourcemaps.mjs — give a release its source maps
   credits/         the example stores' photo credits (ODbL, CC BY, CC BY-SA)
@@ -439,8 +471,10 @@ frontend/           React + TypeScript + Vite SPA
                     stock/ (its count, orders and connections pages),
                     BarcodeScanner (the camera on a pack), PrintPage (QR
                     sheets), GooglePanel (Merchant Center's two addresses),
-                    PricingModal and PlanBanner (the plans), WhyMap (the case
-                    for a map)…
+                    PricingModal and PlanBanner (the plans), HeroShowcase
+                    (the hero's tour of the examples), ExamplesPage, EmailAuth
+                    (the email sign-in's form) and EmailLinkPage (the pages
+                    its mailed links open)…
   src/components/editor/
                     the editor's panels (element, floor, history, pins,
                     products, store) and its hooks (pins, autosave, side panel,
@@ -483,6 +517,7 @@ are kept outside this repository.
 | Area | Endpoints |
 |---|---|
 | Auth | `POST /api/auth/hanko` (exchange the Hanko session) · `GET /api/auth/me` (the user with their photo meter and plan, plus `providers`) · `POST /api/auth/logout` (the body `{ "everywhere": true }` ends every session of the account) |
+| Email sign-in | `POST /api/auth/email/{signup,signin,link,verify,reset}` — **404, all of them, unless `SIGNIN_PROVIDER` names `email`**; then sign-up confirms the address by a mailed link, `link` sends one again (or the one that sets a forgotten password), and both links sign the browser in |
 | Membership | `POST /api/auth/plan/{checkout,confirm,cancel,resume,portal}` (the last opens Stripe's Customer Portal) · webhook `POST /api/webhooks/stripe` — HMAC-verified; each event's object is read back from Stripe, applied and marked processed in one transaction. Met, a free plan's limit answers 402 with `upgrade` |
 | Stock control (owner) | `GET/POST /api/stores/:id/suppliers` · `PATCH/DELETE /api/stores/:id/suppliers/:supplierId` · `GET/POST /api/stores/:id/orders` · `POST /api/stores/:id/orders/:orderId/{order,receive,cancel}` · `POST /api/stores/:id/stock/count` (a physical count) · `GET /api/stores/:id/stock/low` · `POST /api/stores/:id/stock/minimum` |
 | Connectors (owner) | `GET/POST/DELETE /api/stores/:id/integrations/stock-source` · `POST …/stock-source/sync` · `GET/POST/DELETE /api/stores/:id/integrations/webhook` · `POST …/webhook/send` |

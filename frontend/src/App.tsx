@@ -7,7 +7,6 @@ import { AuthContext, LoginModalContext, PlanModalContext, useLoginModal } from 
 import { ThemeProvider } from './theme';
 import { BlockText } from './components/GridHero';
 import Landing from './components/Landing';
-import WhyMap from './components/WhyMap';
 import LoginModal from './components/Login';
 import ViewerPage from './components/ViewerPage';
 import AccountMenu from './components/AccountMenu';
@@ -23,7 +22,11 @@ const Dashboard = lazy(() => import('./components/Dashboard'));
 const StockPage = lazy(() => import('./components/StockPage'));
 const PrintPage = lazy(() => import('./components/PrintPage'));
 const StoreDirectory = lazy(() => import('./components/StoreDirectory'));
+const ExamplesPage = lazy(() => import('./components/ExamplesPage'));
 const InviteAcceptPage = lazy(() => import('./components/Team'));
+// the two pages a mailed link opens, where the instance keeps its own email sign-in
+const ConfirmEmailPage = lazy(() => import('./components/EmailLinkPage').then((m) => ({ default: m.ConfirmEmailPage })));
+const SetPasswordPage = lazy(() => import('./components/EmailLinkPage').then((m) => ({ default: m.SetPasswordPage })));
 
 /** A14: the stock pages' address leads to the store's map while the stock
  *  features are off for now — an old bookmark lands somewhere useful. */
@@ -167,8 +170,13 @@ export default function App() {
                 <Route path="/" element={<Landing />} />
                 <Route path="/login" element={<LoginEntry />} />
                 <Route path="/invite/:token" element={<InviteAcceptPage />} />
-                <Route path="/why" element={<WhyMap />} />
+                <Route path="/verify" element={<ConfirmEmailPage />} />
+                <Route path="/reset" element={<SetPasswordPage />} />
+                <Route path="/examples" element={<ExamplesPage />} />
                 <Route path="/stores" element={<StoreDirectory />} />
+                {/* the case for mapping a shop is one paragraph on the homepage now: an old
+                    link to the page it used to have lands on it */}
+                <Route path="/why" element={<Navigate to="/#why" replace />} />
                 <Route path="/dashboard" element={<Dashboard />} />
                 <Route path="/try/:slug" element={<TryEditor />} />
                 <Route path="/dashboard/stores/:storeId" element={<EditorPage />} />
@@ -203,9 +211,9 @@ export default function App() {
 
 /** The site's top bar: the brand on the left, the Account menu on the right
  *  (theme, sign-in, FAQ and Settings all live inside it — see AccountMenu).
- *  Over an editor (`editing`) it is those two alone: the site's ways on — the
- *  case for mapping a shop, the store finder — are a visitor's, and above a
- *  map being drawn they took room from the map. */
+ *  Over an editor (`editing`) it is those two alone: the site's way on — the
+ *  store finder — is a visitor's, and above a map being drawn it took room
+ *  from the map. */
 export function TopNav({ editing = false }: { editing?: boolean }) {
   return (
     <nav className="topnav">
@@ -215,7 +223,6 @@ export function TopNav({ editing = false }: { editing?: boolean }) {
       <div className="spacer" />
       {!editing && (
         <>
-          <Link to="/why" className="topnav-link">Why map a Store?</Link>
           <Link to="/stores" className="topnav-link">Find a store</Link>
         </>
       )}

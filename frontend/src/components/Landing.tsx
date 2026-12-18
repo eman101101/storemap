@@ -1,215 +1,16 @@
 import { FEATURES } from '../lib/features';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
-import Map3D from './Map3D';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import HeroShowcase from './HeroShowcase';
 import GridHero from './GridHero';
 import { PlanogramSvg } from './ShelfDetail';
 import { compactFilledLayout, computeShelfLayout, photoTurn, stockedLayout, type ShelfLayout, type ShelfSlot } from '../lib/shelfLayout';
-import { buildGroupPins } from '../lib/itemGroups';
+import { EXAMPLES, EXAMPLE_SLUGS, exampleName } from '../lib/examples';
 import { useAuth } from '../contexts';
 import type { Product, ProductLocation, PublicStorePayload } from '../types';
-import { parseElement, groupDisplayName, locationFlags, isShelfRect } from '../types';
-import type { WorldPt } from '../lib/geometry';
-import type { Camera3D } from '../lib/render3d';
-import { fitCamera, MODERN_THEME, DARK_THEME } from '../lib/render3d';
-import { buildNavGrid, computeRoute } from '../lib/navgrid';
+import { parseElement, groupDisplayName } from '../types';
 import PricingModal from './PricingModal';
-import { DiagramFresh, DiagramRoute, DiagramSteps, WHY_STEPS } from './WhyMap';
-import { useExamplePayloads, type ExampleLoad } from './useExamplePayloads';
-import { useTheme } from '../theme';
-
-/** The example the hero shows — the convenience store: small enough to read
- *  at a glance inside the demo's frame. One store, not a rotation: it has the
- *  one way in, its own store view. */
-const HERO = { slug: 'convenience-store-example', name: 'Convenience Store Example', kind: 'Store' };
-
-/** The homepage examples — the three example stores on item.place. The hero
- *  shows one; all three are searched for the planogram band's shelves. A
- *  database without them (a fresh local one) shows the page without them. */
-const EXAMPLES = [
-  HERO,
-  { slug: 'walmart-example', name: 'Walmart Example', kind: 'Supercenter' },
-  { slug: 'home-depot-example', name: 'Home Depot Example', kind: 'Hardware Store' },
-];
-/** Stable identity for the effect that loads them (EXAMPLES is module-level). */
-const EXAMPLE_SLUGS = EXAMPLES.map((ex) => ex.slug);
-
-/** The hero's settle-in motion: a slow, decelerating swing (~29°) that glides
- *  to a stop — a hint of life, not the endless orbit it replaced. */
-const HERO_SPIN_RAD = 0.5;
-const HERO_SPIN_MS = 2600;
-const DEMO_EVERY_MS = 5000;
-
-/** What the hero is showing: an item, the group its pin stands for, and the
- *  route from the entrance. */
-interface Demo {
-  name: string;
-  where: string;
-  dist: number;
-  points: WorldPt[] | null;
-  loc: ProductLocation;
-  product: Product;
-}
-
-/** One example store in 3D with a live "directions to a random item" demo —
- *  the product IS the demo. (Searching belongs to the store view itself, one
- *  tap away on ▶ View live.) The camera eases through one slight swing and
- *  settles into a closer-than-fit framing. */
-function HeroMap({ data, kind }: { data: PublicStorePayload; kind: string }) {
-  const [cam, setCam] = useState<Camera3D | null>(null);
-  // WebGL could not be had on this device: the hero keeps its backdrop and drops the map
-  const [glFailed, setGlFailed] = useState(false);
-  const userDrove = useRef(false);
-  // the hero's box is wide on a desktop and tall on a phone — the camera is
-  // fitted to its shape, or a portrait phone crops the store at both edges
-  const boxRef = useRef<HTMLDivElement>(null);
-  const [box, setBox] = useState<{ w: number; h: number } | null>(null);
-  useEffect(() => {
-    const el = boxRef.current;
-    if (!el) return;
-    const measure = () => {
-      const r = el.getBoundingClientRect();
-      if (r.width && r.height) setBox((b) => (b && b.w === r.width && b.h === r.height ? b : { w: r.width, h: r.height }));
-    };
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    measure();
-    return () => ro.disconnect();
-  }, []);
-  // the preview is a live map: any visitor gesture takes over the camera and
-  // cancels the intro swing
-  const onCamera = useCallback((c: Camera3D) => {
-    userDrove.current = true;
-    setCam(c);
-  }, []);
-  const [demo, setDemo] = useState<Demo | null>(null);
-  const demoRef = useRef<Demo | null>(null);
-  demoRef.current = demo;
-
-  const floor = data.floors[0] ?? null;
-  const { resolved } = useTheme();
-  const sceneTheme = resolved === 'dark' ? DARK_THEME : MODERN_THEME;
-  const elements = useMemo(() => data.elements.map(parseElement), [data]);
-  const shelves = useMemo(() => elements.filter(isShelfRect), [elements]);
-  // every shelf group shows ONE pin; an item is planogram-only, so the demo
-  // routes to the pin of the group it sits in
-  const groupPins = useMemo(() => buildGroupPins(data.locations, shelves), [data, shelves]);
-  // the demo re-routes every few seconds, but the walkable grid changes only
-  // with the fixtures — built once (the store view does the same)
-  const floorEls = useMemo(() => elements.filter((e) => e.floor_id === floor?.id), [elements, floor?.id]);
-  const navGrid = useMemo(() => (floor ? buildNavGrid(floor, floorEls) : null), [floor, floorEls]);
-
-  /** Route from the entrance to an item's GROUP pin and show it. Returns the
-   *  pin, or null when the item has no pin to show. */
-  const routeTo = useCallback(
-    (facing: ProductLocation, product: Product): ProductLocation | null => {
-      const pin = groupPins.of(facing);
-      if (!floor || locationFlags(pin).groupOnly) return null;
-      const r = computeRoute(floor, floorEls, { x: pin.x, y: pin.y }, {}, navGrid ?? undefined);
-      setDemo({
-        name: product.name,
-        where: groupPins.nameOf(facing) ?? floor.name,
-        dist: r ? Math.round(r.distanceM) : 0,
-        points: r?.points ?? null,
-        loc: pin,
-        product,
-      });
-      return pin;
-    },
-    [floorEls, floor, groupPins, navGrid]
-  );
-
-  // every few seconds: route a shopper from the entrance to a random item
-  useEffect(() => {
-    if (!floor) return;
-    const locs = data.locations.filter((l) => l.floor_id === floor.id);
-    if (!locs.length) return; // map has no pins yet — nothing to route the demo to
-    const pick = () => {
-      // a different group each time — the same pin twice reads as a stall
-      for (let tries = 0; tries < 8; tries++) {
-        const facing = locs[Math.floor(Math.random() * locs.length)];
-        const product = data.products.find((p) => p.id === facing.product_id);
-        if (!product) continue;
-        if (tries < 7 && groupPins.of(facing).id === demoRef.current?.loc.id) continue;
-        if (routeTo(facing, product)) return;
-      }
-    };
-    pick();
-    const t = window.setInterval(pick, DEMO_EVERY_MS);
-    return () => window.clearInterval(t);
-  }, [data, floor, groupPins, routeTo]);
-
-  // start a bit closer than a full-floor fit, then swing slowly to a stop —
-  // still for visitors who prefer reduced motion; a user gesture ends it early.
-  // Keyed on whether there is a camera yet, not on the camera: the swing
-  // itself changes the camera every frame.
-  const camIsUnset = cam === null;
-  useEffect(() => {
-    if (!floor || !box) return;
-    // closer than a full fit — the bolder view the hero wants — yet never so
-    // close that the store's sides leave a tall, narrow box
-    const fit = fitCamera(floor, box.w / box.h, 0.7);
-    const start = { ...fit, dist: Math.max(10, fit.dist) };
-    if (camIsUnset) setCam(start);
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    let raf = 0;
-    const t0 = performance.now();
-    const tick = (now: number) => {
-      if (userDrove.current) return; // the visitor has the camera now
-      const t = Math.min(1, (now - t0) / HERO_SPIN_MS);
-      const e = 1 - Math.pow(1 - t, 3); // ease-out cubic — glides to a halt
-      setCam((c) => (c ? { ...c, yaw: start.yaw + HERO_SPIN_RAD * e } : c));
-      if (t < 1) raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [camIsUnset, floor, box]);
-
-  if (!floor) return null;
-  const demoPins = demo ? [{ location: demo.loc, product: demo.product }] : [];
-  return (
-    <>
-      {/* mounted before the camera exists: its measured shape is what the
-          camera is fitted to */}
-      <div className="hero-map" ref={boxRef}>
-        {/* live and interactive: drag orbits, ctrl/⌘+wheel zooms, vertical
-            swipes still scroll the page (touch-action: pan-y) */}
-        {cam && !glFailed && (
-          <Map3D
-            floor={floor}
-            elements={floorEls}
-            pins={demoPins}
-            stockPins={demoPins}
-            focusPinId={demo?.loc.id ?? null}
-            route={demo?.points ?? undefined}
-            camera={cam}
-            onCamera={onCamera}
-            theme={sceneTheme}
-            wheelZoom="ctrl"
-            touchAction="pan-y"
-            onUnavailable={() => setGlFailed(true)}
-          />
-        )}
-      </div>
-      <div className="hero-top">
-        <div className="hero-store-pill">
-          <b>{data.store.name}</b>
-          <span className="badge">{kind}</span>
-          <span className="muted">{(data.catalog?.products ?? data.products.length).toLocaleString('en-US')} products</span>
-        </div>
-        {demo && (
-          <div className="hero-demo-chip">
-            <span aria-hidden>🧭</span> <b>{demo.name}</b>
-            <span>
-              → {demo.where}
-              {demo.dist ? ` · ${demo.dist} m` : ''}
-            </span>
-          </div>
-        )}
-      </div>
-    </>
-  );
-}
+import { useExamplePayloads } from './useExamplePayloads';
 
 /** One shelf the homepage could show as a planogram. */
 export interface PlanogramPick {
@@ -262,7 +63,7 @@ function usePlanogramPicks(payloads: Record<string, PublicStorePayload | null>):
         all.push({
           layout, board, cols, coverage, score, slug,
           label: groupDisplayName(el) ?? el.label,
-          store: data.store.name.replace(/ Example$/, ''),
+          store: exampleName(data.store.name),
           total: slots.length,
         });
       }
@@ -403,87 +204,18 @@ export function ShelfCard({ pick }: { pick: PlanogramPick }) {
   );
 }
 
-/** The hero visual: one example store, live — and the one way into it, the
- *  store view. (It used to turn through all three; the other examples are on
- *  Find a store, and a store's own page still offers a copy to edit.) */
-function HeroExample({ load, onRetry }: { load: ExampleLoad; onRetry: () => void }) {
-  const data = load.status === 'ready' ? load.data : null;
-  return (
-    <div className="hero-visual">
-      {data ? (
-        <HeroMap data={data} kind={HERO.kind} />
-      ) : (
-        // never a silent blank: say so, and offer another go
-        <div className="hero-wait" role="status">
-          {load.status === 'failed' ? (
-            <>
-              <p>This example didn't load.</p>
-              <button className="btn sm" onClick={onRetry}>Try again</button>
-            </>
-          ) : (
-            <p>Loading {HERO.name}…</p>
-          )}
-        </div>
-      )}
-      {data && (
-        <div className="hero-view">
-          <Link className="btn primary sm" to={`/s/${HERO.slug}`} title="Opens this store as its shoppers see it: search, routes, shelf planograms">
-            ▶ View live
-          </Link>
-        </div>
-      )}
-    </div>
-  );
-}
+/** The case for mapping a shop, as the homepage makes it: one paragraph. It
+ *  used to be a page of four reasons, each with a picture — a button and a
+ *  header link away. The pitch is the product, shown beside it in the hero,
+ *  and one paragraph says why. An old link to the page lands here (`/#why`). */
+export const WHY_PARAGRAPH =
+  '“Where is it?” is the question a shop answers all day. A customer with a phone opens your map — from the code by your door, or a link on your website — types what they want, and sees the shelf it’s on, its planogram and the way there; no app to install, no account to make. It’s the map your own staff keep: move a shelf or bring in a new product list, and every phone shows it the next time it opens. And you draw it yourself in an afternoon: photograph the plan on your wall or a sketch on paper, put its four corners in place, and your shop appears under the grid — shelves are rectangles, products come in from a spreadsheet, and every shelf’s planogram is arranged for you. And the map is yours free for good — every store, every product — whether or not you ever pay.';
 
-/** The homepage's short version of "Why map a Store?": the four reasons, a
- *  picture each — the page's own drawings — and the plan last, with the plans
- *  a tap away. Each reason leads to the page. */
-function HomeWhy({ onPlans }: { onPlans: () => void }) {
-  const pictures = [DiagramRoute, DiagramFresh, DiagramSteps];
+function HomeWhy() {
   return (
-    <section className="home-why" aria-labelledby="home-why-title">
-      <div className="home-why-head">
-        <h2 id="home-why-title">Why map a Store?</h2>
-        <Link className="btn sm" to="/why" title="Four short reasons, each with its picture and its paragraph">
-          The four reasons in full
-        </Link>
-      </div>
-      <div className="home-why-grid">
-        {WHY_STEPS.slice(0, 3).map((step, i) => {
-          const Picture = pictures[i];
-          return (
-            <Link key={step.title} to="/why" className="card home-why-tile" aria-label={step.title}>
-              <div className="home-why-picture">
-                <Picture />
-              </div>
-              <h3>{step.title}</h3>
-              <p>{step.line}</p>
-            </Link>
-          );
-        })}
-        <div className="card home-why-tile home-why-last">
-          <div className="home-why-picture home-plan">
-            <div className="home-plan-row">
-              <b>Free</b>
-              <span>every store, every product</span>
-            </div>
-            <div className="home-plan-row">
-              <b>Member</b>
-              <span>10 GB of photos, analytics insights</span>
-              <span className="badge">$20 a year</span>
-            </div>
-            <span className="badge home-plan-trial">30 days free, no card</span>
-          </div>
-          <h3>{WHY_STEPS[3].title}</h3>
-          <p>
-            {WHY_STEPS[3].line}{' '}
-            <button type="button" className="btn sm" onClick={onPlans}>
-              See the plans
-            </button>
-          </p>
-        </div>
-      </div>
+    <section className="home-why" id="why" aria-labelledby="home-why-title">
+      <h2 id="home-why-title">Why map a store?</h2>
+      <p>{WHY_PARAGRAPH}</p>
     </section>
   );
 }
@@ -492,6 +224,11 @@ export default function Landing() {
   const { user } = useAuth();
   const [pricingOpen, setPricingOpen] = useState(false);
   const { loads, retry } = useExamplePayloads(EXAMPLE_SLUGS);
+  // an old link to the page the case used to have lands on its paragraph
+  const { hash } = useLocation();
+  useEffect(() => {
+    if (hash === '#why') document.getElementById('why')?.scrollIntoView({ block: 'start' });
+  }, [hash]);
   // what the planogram band scores: an example's map, or nothing (yet)
   const payloads = useMemo<Record<string, PublicStorePayload | null>>(
     () =>
@@ -540,14 +277,11 @@ export default function Landing() {
             the shelf it&rsquo;s on and the way there. Every shelf has its planogram.
           </p>
         </div>
-        <HeroExample load={loads[HERO.slug]} onRetry={retry} />
+        <HeroShowcase loads={loads} onRetry={retry} />
         <div className="hero-side">
           <div className="hero-cta">
             <Link to={user ? '/dashboard' : '/try/blank'} className="btn primary">
               Create a Map
-            </Link>
-            <Link className="btn" to="/why" title="Four short reasons — with pictures">
-              Why map a Store?
             </Link>
             <button
               className="btn"
@@ -561,7 +295,7 @@ export default function Landing() {
         </div>
       </section>
 
-      <HomeWhy onPlans={() => setPricingOpen(true)} />
+      <HomeWhy />
 
       {picks.length > 0 && (
         <section className="planogram-band">
