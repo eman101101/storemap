@@ -1475,9 +1475,11 @@ html[data-mode='dark'] .gh-walker circle { stroke: #131518; }
 .hero-view .btn { pointer-events: auto; }
 @media (max-width: 640px) {
   /* the frame is short here: the shelf takes most of it, and where on the shelf
-     the item is gets the whole width, under the button */
+     the item is gets the whole width, under the button — which keeps to the
+     first row alone for it (spanning both, as on a desk, it sat over the words) */
   .hero-visual { --sheet-h: 60%; }
   .hero-shelf-where { grid-column: 1 / -1; white-space: normal; }
+  .hero-shelf-head .btn { grid-row: 1; }
   .hero-view .btn, .hero-shelf-head .btn { padding: 6px 14px; font-size: 12.5px; }
   /* the actions: the one that starts a map across the whole width, then the
      other — as wide as the first */
