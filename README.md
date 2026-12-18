@@ -301,7 +301,7 @@ bindings — so they need the SPA built first
 ```bash
 cd frontend
 npm run lint           # ESLint (flat config); react-hooks/exhaustive-deps is an error
-npm test               # 1212 tests in 94 files: coordinate transforms, hit-testing, resize/translate,
+npm test               # 1213 tests in 94 files: coordinate transforms, hit-testing, resize/translate,
                        # the pointer gestures of the 2D map and what it picks up, its place
                        # markers' icons and their reading for the 3D overlay, text labels,
                        # shelf planogram computation, element parse/serialise,

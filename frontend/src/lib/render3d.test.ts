@@ -921,6 +921,26 @@ describe('aisle names on the 3D floor', () => {
     expect(c2.drawn().find((t) => t.text === 'Cola')!).toMatchObject({ size: 11, bold: false }); // the stop's, beside its number
   });
 
+  it('the searched item’s name sits in front of every other label — and a name of the map’s that would lie under it is left out, not written and covered', () => {
+    const camera = cam(20);
+    const pin = { productId: 'cola', x: 10, y: 7, color: '#c0392b', label: 'Cola, Root Beer & Soda', focused: true };
+    const label = project(camera, W, H, { x: 10, y: 7, z: 1.5 })!;
+    // an area whose name lands where that label will: looked for a little way behind the item
+    let area: MapElement | undefined;
+    for (let dy = -5; dy < 5 && !area; dy += 0.05) {
+      const candidate: MapElement = { ...el('zone', 'rect', { x: 9.7, y: 6.7 + dy, w: 0.6, h: 0.6, rot: 0 }), label: 'Restrooms' };
+      const spot = overlay([candidate], camera).drawn().find((t) => t.text === 'Restrooms');
+      if (spot && Math.abs(spot.y - (label.y - 10)) < 4 && Math.abs(spot.x - label.x) < 20) area = candidate;
+    }
+    expect(area).toBeDefined();
+    // on its own the area keeps its name
+    expect(overlay([area!], camera).written).toContain('Restrooms');
+    // under the searched item's label it gives the room up
+    const c = recordingCanvas();
+    drawOverlay(c.ctx, W, H, camera, [area!], { pins: [pin] }, MODERN_THEME);
+    expect(c.drawn().map((t) => t.text)).toEqual(['Cola, Root Beer & Soda']);
+  });
+
   it('A15: a stop’s name that would run off the edge of a narrow screen is placed where it is whole', () => {
     const c = recordingCanvas();
     // a canvas 300 px wide: the stop stands 21 px from its right edge

@@ -293,7 +293,9 @@ export function drawOverlay(
   // product pins carry no drawn markers in 3D — the item squares on the shelf
   // faces ARE the pins. This pass only keeps taps working and collects the
   // searched item's floating label — it draws AFTER the element labels below,
-  // so the one you searched for sits in front of every other label.
+  // so the one you searched for sits in front of every other label, and takes
+  // its room first: a name that would lie under it is left out by the rounds
+  // below, not written only to be covered.
   const focusLabels: { x: number; y: number; text: string }[] = [];
   // A15: a stop of a trip already writes its item's name beside its number —
   // the same item, searched for as well, does not write it a second time over it
@@ -304,7 +306,12 @@ export function drawOverlay(
     const at = project(cam, w, h, { x: ax, y: ay, z: pin.az ?? 1.5 });
     if (!at) continue;
     hits.pins.push({ productId: pin.productId, locId: pin.locId, sx: at.x, sy: at.y });
-    if (pin.focused && pin.label && !stopIds.has(pin.productId)) focusLabels.push({ x: at.x, y: at.y - 10, text: pin.label });
+    if (pin.focused && pin.label && !stopIds.has(pin.productId)) {
+      focusLabels.push({ x: at.x, y: at.y - 10, text: pin.label });
+      // where it will lie (kept whole on a narrow screen, as it is drawn below)
+      const half = labelWidth(ctx, pin.label, 13, true) / 2;
+      occupied.push(spotOf(Math.max(half + 6, Math.min(w - half - 6, at.x)), at.y - 10, half * 2, 13));
+    }
   }
 
   // element labels (zones / aisles / shelves) — readable wayfinding. Three
