@@ -268,17 +268,19 @@ describe('MapCanvas names', () => {
     expect(texts(off, 'Whole Milk 1L')).toHaveLength(2);
   });
 
-  it('writes a wall run’s badge under the run — below a titled shelf or an area’s name there, never over them', () => {
+  it('writes a wall run’s badge under the run — below an area’s name there, never over it — or across the run itself where a shelf stands close in front of it', () => {
     // 14 px per metre: a 0.65 m run is too thin for its title, a 1 m shelf is not
     const S = 14;
     const wallRun = () => shelf('w', { x: 5.75, y: 12, w: 8.5, h: 0.65, rot: 0 }, 'Water & Sports Drinks', 'Drinks', '#3f8fd2');
     const under = 12.65 + 10 / S; // the run ends at 12.65 m; the badge sits 10 px below
     const yOf = (container: HTMLElement) => Number(texts(container, 'Drinks')[0]!.getAttribute('y'));
 
-    // a shelf showing its title lies right under the run: the badge goes beneath it
+    // a shelf showing its title lies right under the run, back to back with it: the badge is written across the run
+    // itself, where its own title will be — not over the shelf's title, and not below it, far from its own run
     const titled = draw([wallRun(), shelf('floral', { x: 5.2, y: 13.0, w: 5.2, h: 1.0, rot: 0 }, 'Floral', 'Outdoor & Garden', '#7fb241')], S);
     expect(texts(titled, 'Floral')).toHaveLength(1);
-    expect(yOf(titled)).toBeGreaterThanOrEqual(14.0 + 6 / S - 1e-9);
+    expect(yOf(titled)).toBeCloseTo(12.325, 5);
+    expect(texts(titled, 'Drinks')[0]!.getAttribute('transform')).toBeNull();
 
     // an area's name on the floor just under the run is cleared the same way
     const area = parseElement({
@@ -299,13 +301,14 @@ describe('MapCanvas names', () => {
     const diagonal = { x: 2.8, y: 7.35, w: 14.4, h: 1.3, rot: 315 }; // from (4.9, 13.1) up to (15.1, 2.9)
     expect(yOf(draw([wallRun(), shelf('angled', diagonal, 'Potatoes & Onions', 'Fresh Produce', '#55a64f')], S))).toBeCloseTo(under, 5);
 
-    // no clear spot within a few lines (a deep table under the run): back under the run rather than far below it
-    expect(yOf(draw([wallRun(), shelf('table', { x: 5.2, y: 13.0, w: 5.2, h: 5.0, rot: 0 }, 'Melons', 'Fresh Produce', '#55a64f')], S))).toBeCloseTo(under, 5);
+    // no clear spot within a few lines (a deep table under the middle of the run, not back to back with it): back
+    // under the run rather than far below it
+    expect(yOf(draw([wallRun(), shelf('table', { x: 8, y: 13.0, w: 4, h: 5.0, rot: 0 }, 'Melons', 'Fresh Produce', '#55a64f')], S))).toBeCloseTo(under, 5);
 
-    // a thin run under it, its own title not on the map: no obstacle — the badge stays where its run ends
+    // a thin run under it, its own title not on the map, back to back with the run: the badge is across the run
     const thin = draw([wallRun(), shelf('other', { x: 5.2, y: 13.0, w: 5.2, h: 0.65, rot: 0 }, 'Paper Towels', 'Paper & Cleaning', '#9fb8c9')], S);
     expect(texts(thin, 'Paper Towels')).toHaveLength(0);
-    expect(yOf(thin)).toBeCloseTo(under, 5);
+    expect(yOf(thin)).toBeCloseTo(12.325, 5);
   });
 
   it('runs a group’s title along its pin on a vertical gondola, by the shelf’s own title’s rule', () => {

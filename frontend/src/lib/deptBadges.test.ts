@@ -177,23 +177,18 @@ describe('layoutDeptBadges — where the badge is written', () => {
     expect(ids(badges(aside, one, 10, false)).sort()).toEqual(['back', 'front']);
   });
 
-  it('a badge under a run steps down below a shelf showing its own title there, or an area’s name on the floor there', () => {
-    // 14 px per metre: a 0.65 m run is too thin for its title, a 1 m shelf is not
+  it('a badge under a run steps down below an area’s name on the floor there', () => {
+    // 14 px per metre
     const S = 14;
     const under = 12.65 + 10 / S; // the run ends at 12.65 m; the badge sits 10 px below…
     const line = 13 / S; // …and one line of text further down for each step
     const wallRun = () => shelf('w', WALL_RUN, 'Water & Sports Drinks');
-    const others = { floral: 'Outdoor & Garden', other: 'Paper & Cleaning', angled: 'Fresh Produce', table: 'Fresh Produce' };
-    const badgeOf = (rest: MapElement[]) => badges([wallRun(), ...rest], others, S).find((b) => b.id === 'w')!;
+    const badgeOf = (rest: MapElement[]) => badges([wallRun(), ...rest], { angled: 'Fresh Produce' }, S).find((b) => b.id === 'w')!;
 
-    // a shelf showing its title lies right under the run: the badge goes beneath it (its 1 m, and a hair)
-    expect(badgeOf([shelf('floral', { x: 5.2, y: 13.0, w: 5.2, h: 1.0, rot: 0 }, 'Floral')]).y).toBeCloseTo(under + 2 * line, 9);
-    // an area's name on the floor just under the run is cleared the same way
+    // an area's name on the floor just under the run is cleared
     expect(badgeOf([zone('z', { x: 5.2, y: 12.9, w: 5.2, h: 1.2, rot: 0 }, 'Floral')]).y).toBeCloseTo(under + 2 * line, 9);
     // the area's floor alone is no obstacle, only its name: a wide area whose name sits well away
     expect(badgeOf([zone('z2', { x: 0, y: 13.4, w: 40, h: 6, rot: 0 }, 'Checkouts')]).y).toBeCloseTo(under, 9);
-    // a thin run under it, its own title not on the map: no obstacle — the badge stays where its run ends
-    expect(badgeOf([shelf('other', { x: 5.2, y: 13.0, w: 5.2, h: 0.65, rot: 0 }, 'Paper Towels')]).y).toBeCloseTo(under, 9);
     // a diagonal shelf is tested by its real footprint, not by the box around it: a line that crosses that box
     // but never the shelf itself is clear of it
     expect(badgeOf([shelf('angled', { x: 2.8, y: 7.35, w: 14.4, h: 1.3, rot: 315 }, 'Potatoes & Onions')]).y).toBeCloseTo(under, 9);
@@ -201,9 +196,9 @@ describe('layoutDeptBadges — where the badge is written', () => {
 
   it('with no clear spot within four lines, the badge comes back under its own run rather than far below it', () => {
     const S = 14;
-    // a deep table under the run, showing its title: each of the four lines would lie over it
+    // a deep table under the middle of the run, showing its title: each of the four lines would lie over it
     const out = badges(
-      [shelf('w', WALL_RUN, 'Water & Sports Drinks'), shelf('table', { x: 5.2, y: 13.0, w: 5.2, h: 5.0, rot: 0 }, 'Melons')],
+      [shelf('w', WALL_RUN, 'Water & Sports Drinks'), shelf('table', { x: 8, y: 13.0, w: 4, h: 5.0, rot: 0 }, 'Melons')],
       { table: 'Fresh Produce' }, S
     );
     expectBadge(out.find((b) => b.id === 'w')!, 'w', 'Drinks', 10, 12.65 + 10 / S, 0, 11);
@@ -213,12 +208,123 @@ describe('layoutDeptBadges — where the badge is written', () => {
     const dairy = shelf('a', { x: 2, y: 2, w: 4, h: 0.5, rot: 0 });
     const bakery = (y: number) => shelf('b', { x: 2, y, w: 4, h: 0.5, rot: 0 });
     const two = { a: 'Dairy', b: 'Bakery' };
-    // "Dairy" sits 1 m below its run (y = 3.5). "Bakery" would sit at 4.4, right over it: it goes a line lower
-    const over = badges([bakery(2.9), dairy], two);
+    // "Dairy" sits 1 m below its run (y = 3.5). "Bakery" would sit at 4.65, over its lower edge: it goes a line lower
+    const over = badges([bakery(3.15), dairy], two);
     expectBadge(over.find((b) => b.id === 'a')!, 'a', 'Dairy', 4, 3.5, 0, 11);
-    expectBadge(over.find((b) => b.id === 'b')!, 'b', 'Bakery', 4, 4.4 + 13 / 10, 0, 11);
+    expectBadge(over.find((b) => b.id === 'b')!, 'b', 'Bakery', 4, 4.65 + 13 / 10, 0, 11);
     // 0.4 m lower and it clears "Dairy": it stays 1 m below its own run
-    const clear = badges([bakery(3.3), dairy], two);
-    expectBadge(clear.find((b) => b.id === 'b')!, 'b', 'Bakery', 4, 4.8, 0, 11);
+    const clear = badges([bakery(3.55), dairy], two);
+    expectBadge(clear.find((b) => b.id === 'b')!, 'b', 'Bakery', 4, 5.05, 0, 11);
+  });
+
+  it('a face lying back to back with another along the floor — a gondola’s, turned across the map — carries its badge across its own face, where its title will be', () => {
+    // a gondola lying east to west: a north face of two shelves in one department, a south face in another.
+    // Labels off: zoomed in far enough for the shelves' own titles, the badges stand down.
+    const gondola = [
+      shelf('north', { x: 4, y: 6, w: 6, h: 0.6, rot: 0 }, 'Cereal & Breakfast Bars'),
+      shelf('north-e', { x: 10, y: 6, w: 6, h: 0.6, rot: 0 }, 'Canned Soup & Beans'),
+      shelf('south', { x: 4, y: 6.6, w: 12, h: 0.6, rot: 0 }, 'Potato Chips & Pretzels'),
+    ];
+    const three = { north: 'Grocery', 'north-e': 'Grocery', south: 'Snacks' };
+    // 20 px per metre: each face is 12 px deep, and holds a 10 px name over the middle of it
+    const out = badges(gondola, three, 20, false);
+    expect(ids(out)).toEqual(['north-e', 'south']); // the row's Grocery shelves are named once
+    expectBadge(out[0]!, 'north-e', 'Grocery', 10, 6.3, 0, 10);
+    expectBadge(out[1]!, 'south', 'Snacks', 10, 6.9, 0, 10);
+    // under the run instead, the north face's fell over the south face, and the south face's over it: never under it
+    for (const b of out) expect(b.y).not.toBeCloseTo(6.6 + 10 / 20, 3);
+  });
+
+  it('the name across a face is sized to it, and written over the whole stretch of the row its department holds', () => {
+    // two 1.1 m shelves of one department along a 0.53 m face, at 32 px per metre (the face is 17 px deep)
+    const row = () => [
+      shelf('a', { x: 4, y: 6, w: 1.1, h: 0.53, rot: 0 }, 'First Aid & Pain Relief'),
+      shelf('b', { x: 5.1, y: 6, w: 1.1, h: 0.53, rot: 0 }, 'Vitamins & Cold Medicine'),
+      shelf('south', { x: 4, y: 6.53, w: 2.2, h: 0.53, rot: 0 }, 'Motor Oil & Wiper Blades'),
+    ];
+    const out = badges(row(), { a: 'Personal Care', b: 'Personal Care', south: 'Auto Care' }, 32, false);
+    // "Personal Care" is too long for either shelf alone: at 8.26 px it fits the 2.2 m the two hold, over their middle
+    const care = (2.2 * 32 - 6) / (13 * 0.6);
+    expectBadge(out.find((b) => b.id === 'b')!, 'b', 'Personal Care', 5.1, 6.265, 0, care);
+    // a short name is 11 px, the largest a badge is
+    expectBadge(out.find((b) => b.id === 'south')!, 'south', 'Auto Care', 5.1, 6.795, 0, 11);
+    // a shelf of the department showing its own title is no part of the stretch: the badge is not written over its name.
+    // Too long for what is left of the row, it goes above the row instead, in the aisle the face looks onto
+    const titled = badges(
+      [
+        shelf('bars', { x: 4, y: 6, w: 3, h: 0.53, rot: 0 }, 'Candy Bars'),
+        shelf('gummy', { x: 7, y: 6, w: 2, h: 0.53, rot: 0 }, 'Gummy Candy & Peanut Butter Cups'),
+        shelf('hard', { x: 4, y: 6.53, w: 5, h: 0.53, rot: 0 }, 'Hard Candy & Licorice'),
+      ],
+      { bars: 'Candy & Chocolate', gummy: 'Candy & Chocolate', hard: 'Sweets' }, 32
+    );
+    // the row is the department's own, and shows its titles: named by them, it takes no second name
+    expect(titled).toEqual([]);
+    // a row of another department beside it is no name for this one: the badge goes above the row, in the aisle
+    const beside = badges(
+      [
+        shelf('bars', { x: 4, y: 6, w: 3, h: 0.53, rot: 0 }, 'Candy Bars'),
+        shelf('gummy', { x: 7, y: 6, w: 2, h: 0.53, rot: 0 }, 'Gummy Candy & Peanut Butter Cups'),
+        shelf('hard', { x: 4, y: 6.53, w: 5, h: 0.53, rot: 0 }, 'Hard Candy & Licorice'),
+      ],
+      { bars: 'Sweets', gummy: 'Candy & Chocolate', hard: 'Sweets' }, 32
+    );
+    expectBadge(beside.find((b) => b.id === 'gummy')!, 'gummy', 'Candy & Chocolate', 8, 6 - 10 / 32, 0, 11);
+  });
+
+  it('a face too thin on screen for a line is named in the aisle it looks onto — the side of it nothing stands back to back with', () => {
+    const gondola = [
+      shelf('north', { x: 4, y: 6, w: 6, h: 0.4, rot: 0 }, 'Cereal & Breakfast Bars'),
+      shelf('south', { x: 4, y: 6.4, w: 6, h: 0.4, rot: 0 }, 'Potato Chips & Pretzels'),
+    ];
+    const two = { north: 'Grocery', south: 'Snacks' };
+    // 0.4 m faces at 20 px per metre are 8 px: a line fits — 7.5 px, the smallest name, over the middle of each
+    const onFace = badges(gondola, two, 20, false);
+    expectBadge(onFace.find((b) => b.id === 'north')!, 'north', 'Grocery', 7, 6.2, 0, 7.5);
+    expectBadge(onFace.find((b) => b.id === 'south')!, 'south', 'Snacks', 7, 6.6, 0, 7.5);
+    // at 17 px per metre they are 6.8 px: too thin. The north face's badge goes above it, the south face's below —
+    // each into its own aisle, 10 px from the face — never between the two, over the other's face
+    const inAisle = badges(gondola, two, 17, false);
+    expectBadge(inAisle.find((b) => b.id === 'north')!, 'north', 'Grocery', 7, 6 - 10 / 17, 0, 11);
+    expectBadge(inAisle.find((b) => b.id === 'south')!, 'south', 'Snacks', 7, 6.8 + 10 / 17, 0, 11);
+    // a shelf that stands alone on the floor, with open floor on either side of it, keeps its badge under its run
+    expectBadge(badges([shelf('table', { x: 4, y: 6, w: 6, h: 0.4, rot: 0 })], {}, 17, false)[0]!, 'table', 'Drinks', 7, 6.4 + 10 / 17, 0, 11);
+  });
+
+  it('in an aisle narrower than two lines at 10 px, the badge sits nearer its face, clear of the badge opposite', () => {
+    // a wall run 1.4 m above the gondola's north face: 28 px between them at 20 px per metre, and the face 6.8 px deep
+    const S = 20;
+    const floor = [
+      shelf('wall', { x: 0, y: 4.6, w: 12, h: 0.6, rot: 0 }, 'Milk, Yogurt & Cheese'),
+      shelf('north', { x: 4, y: 6.6, w: 6, h: 0.34, rot: 0 }, 'Cereal & Breakfast Bars'),
+      shelf('south', { x: 4, y: 6.94, w: 6, h: 0.34, rot: 0 }, 'Potato Chips & Pretzels'),
+    ];
+    const depts = { wall: 'Dairy', north: 'Grocery', south: 'Snacks' };
+    const out = badges(floor, depts, S, false);
+    // the wall run's badge is under the run as always, 10 px below it; the face's would lie over it — it sits 6 px
+    // above its own face instead, a line clear of the wall run's, but for the hair between them
+    expectBadge(out.find((b) => b.id === 'wall')!, 'wall', 'Dairy', 6, 5.2 + 10 / S, 0, 11);
+    expectBadge(out.find((b) => b.id === 'north')!, 'north', 'Grocery', 7, 6.6 - 6 / S, 0, 11);
+    expectBadge(out.find((b) => b.id === 'south')!, 'south', 'Snacks', 7, 7.28 + 10 / S, 0, 11);
+    // with the aisle to itself the face's badge is the full 10 px from the face
+    const alone = badges(floor.slice(1), depts, S, false);
+    expectBadge(alone.find((b) => b.id === 'north')!, 'north', 'Grocery', 7, 6.6 - 10 / S, 0, 11);
+  });
+
+  it('a shelf standing close in front of a wall run has the wall run’s badge moved onto the run itself, where its title will be', () => {
+    // 14 px per metre: a 0.65 m run is 9 px deep — a line fits across it
+    const S = 14;
+    const w = shelf('w', WALL_RUN, 'Water & Sports Drinks');
+    // under the run the badge lay over the shelf in front (it shows its title, or is too thin to)
+    for (const front of [
+      shelf('floral', { x: 5.2, y: 13.0, w: 5.2, h: 1.0, rot: 0 }, 'Floral'),
+      shelf('other', { x: 5.2, y: 13.0, w: 5.2, h: 0.65, rot: 0 }, 'Paper Towels'),
+    ]) {
+      const out = badges([w, front], { floral: 'Outdoor & Garden', other: 'Paper & Cleaning' }, S);
+      expectBadge(out.find((b) => b.id === 'w')!, 'w', 'Drinks', 10, 12.325, 0, 7.5);
+    }
+    // a shelf in front that covers less than half the run does not: the badge is under the run, as any lone shelf's is
+    const aside = badges([w, shelf('other', { x: 8, y: 13.0, w: 4, h: 0.65, rot: 0 }, 'Paper Towels')], { other: 'Paper & Cleaning' }, S);
+    expectBadge(aside.find((b) => b.id === 'w')!, 'w', 'Drinks', 10, 12.65 + 10 / S, 0, 11);
   });
 });

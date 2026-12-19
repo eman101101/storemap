@@ -96,6 +96,9 @@ then open http://localhost:8787.
   smaller, opens each section a few steps later than a desktop does. What an
   aisle says depends on the zoom alone, never on how the map is turned, and a
   sign with no room on its strip is hung whole over the aisle, never cut down.
+  A shelf's department is written where its own title will be: along a
+  gondola's face, and across the face of a gondola lying along the floor — a
+  face too thin on screen for a line is named in the aisle it looks onto.
   An **Aa** key above the zoom buttons shows which section is open and zooms
   to any of them, in the shopper's view and in the editor.
 - **The 3D map's labels are the floor's** — turning or panning the camera
@@ -313,7 +316,7 @@ bindings — so they need the SPA built first
 ```bash
 cd frontend
 npm run lint           # ESLint (flat config); react-hooks/exhaustive-deps is an error
-npm test               # 1253 tests in 97 files: coordinate transforms, hit-testing, resize/translate,
+npm test               # 1258 tests in 97 files: coordinate transforms, hit-testing, resize/translate,
                        # the pointer gestures of the 2D map and what it picks up, its place
                        # markers' icons and their reading for the 3D overlay, text labels,
                        # shelf planogram computation, element parse/serialise,
