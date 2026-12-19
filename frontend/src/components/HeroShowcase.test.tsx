@@ -111,6 +111,10 @@ describe('nextExample', () => {
 });
 
 describe('the hero’s showcase', () => {
+  // the journey runs two examples' clocks, a frame at a time — better than a thousand turns of
+  // the event loop, a render in each. Under a second on a machine at rest; several while the rest
+  // of the suite has every core busy, past the default five — and a journey cut off there goes on
+  // ticking the clock of the test after it, which fails in its turn. So it keeps a while of its own.
   it('shows an example the way a shopper uses it, then goes on to one of the others — naming no store at any point', async () => {
     const { root } = show(allLoaded());
     const phase = () => root.dataset.phase;
@@ -146,7 +150,7 @@ describe('the hero’s showcase', () => {
     expect(EXAMPLES.map((ex) => ex.slug)).toContain(root.dataset.example);
     expect(root.textContent).not.toMatch(/Example/);
     expect(root.textContent).not.toMatch(/Store/);
-  });
+  }, 20_000);
 
   it('keeps each beat its own while — the map, the typed search, the answer, the walk, the shelf', async () => {
     const { root } = show(allLoaded());
