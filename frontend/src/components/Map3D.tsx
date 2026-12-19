@@ -80,6 +80,10 @@ interface Props {
    *  the canvas's own. A map drawn small — the homepage's showcase — opens
    *  its sections at the zoom a shopper's map would, standing where it does. */
   zoomHeight?: number;
+  /** A17: false leaves the map's own labels off — aisle names and signs,
+   *  shelf titles, areas' and places' names — as the search's switch asks.
+   *  What the search puts on the map (the item's name, a list's stops) stays. */
+  showLabels?: boolean;
   /** Wheel behaviour: 'always' zooms the camera (page scroll is captured);
    *  'ctrl' zooms only with ctrl/⌘ held so embedded maps don't trap scroll. */
   wheelZoom?: 'always' | 'ctrl';
@@ -95,7 +99,7 @@ interface Props {
   onUnavailable?: () => void;
 }
 
-export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, route, onPinClick, stockPins = [], showItems = true, stockFaces = SHELF_STOCKING, fullStocking = false, camera, onCamera, tripStops, theme = MODERN_THEME, onElementClick, edit = false, grid = 0.25, selectedId, onSelectElement, highlightId = null, onElementDrag, onElementsChange, focusElement, fitSignal = 0, zoomCommand = null, onZoom, zoomHeight, wheelZoom = 'always', touchAction = 'none', locked = false, pickFilter = 'all', onUnavailable }: Props) {
+export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, route, onPinClick, stockPins = [], showItems = true, stockFaces = SHELF_STOCKING, fullStocking = false, camera, onCamera, tripStops, theme = MODERN_THEME, onElementClick, edit = false, grid = 0.25, selectedId, onSelectElement, highlightId = null, onElementDrag, onElementsChange, focusElement, fitSignal = 0, zoomCommand = null, onZoom, zoomHeight, showLabels = true, wheelZoom = 'always', touchAction = 'none', locked = false, pickFilter = 'all', onUnavailable }: Props) {
   const { canvasRef, glCanvasRef, sceneRef, size, ready, failed, preparing, overlayContext } = useGlScene({ onUnavailable });
   // the camera is fitted to the canvas's SHAPE: a portrait canvas needs the
   // eye farther back to keep the whole floor in its narrow sideways view
@@ -137,7 +141,7 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
 
   useSceneFrame({
     sceneRef, size, overlayContext, camRef, hitsRef, drawRef, requestDraw,
-    cam, images, elements, route, pins: pins3d, tripStops, theme, edit, selectedId, ready, failed, aisleSigns, onZoom, zoomHeight,
+    cam, images, elements, route, pins: pins3d, tripStops, theme, edit, selectedId, ready, failed, aisleSigns, onZoom, zoomHeight, labels: showLabels,
     // what a click would select previews first; with the pointer on nothing else, the selected group's shelf holds the outline
     hoverPick: pointer.hoverPick ?? highlightId,
   });

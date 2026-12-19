@@ -14,7 +14,7 @@ import {
   type Face, boxFaces, shelfFaces, routeFaces, stockFaces, ROUTE,
 } from './faces';
 import { pickFixture } from './pickFixture';
-import { drawOverlay } from './overlay';
+import { drawOverlay, sightCovered, standersOf } from './overlay';
 import { type LabelSpot, floorLine, labelSpan, spotOf, spotClears } from './labels';
 import { aisleNumber, type AisleSign } from './aisleInfo';
 import { scaleColor, MODERN_THEME, DARK_THEME } from './mapColors';
@@ -835,22 +835,6 @@ describe('aisle names on the 3D floor', () => {
     expect(tail.y).toBeCloseTo(at.y, 0);
   });
 
-  it('A13: the text is the same however the map is turned — across the view the sign lies along the strip, end-on it hangs over the aisle, whole', () => {
-    const strip = along('Aisle 3', [[10, 4], [10, 10]]);
-    const signs = signOf(strip.id, '3', 'Dairy', 'Cheese');
-    // turned across the view: 6 m of strip is 128 px, and the sign 102 — it lies on the floor
-    const across = overlay([strip], cam(30, Math.PI / 2), signs);
-    expect(across.onFloor).toEqual(['3', ' · Dairy · Cheese']);
-    // the strip running away from the eye: 75 px — not a number alone (it used to be), and not gone
-    const endOn = overlay([strip], cam(30), signs);
-    expect(endOn.onFloor).toEqual([]);
-    expect(endOn.written).toEqual(expect.arrayContaining(['3', ' · Dairy · Cheese']));
-    expect(endOn.written).not.toContain('AISLE 3');
-    const head = endOn.drawn().find((t) => t.text === '3')!;
-    expect(head.size).toBe(11.5);
-    expect(head.y).toBeLessThan(project(cam(30), W, H, { x: 10, y: 7, z: 0.1 })!.y);
-  });
-
   it('A13: farther off than a sign can be read, the name alone — and never the number by itself', () => {
     // 280 m of aisle, 205 m from the eye: three pixels to a metre of floor, under the seven a sign needs
     const far = along('Aisle 34', [[60, 150], [340, 150]]);
@@ -937,33 +921,62 @@ describe('aisle names on the 3D floor', () => {
     expect(boxesOverlap(taken(first), taken(second))).toBe(true);
   });
 
-  it('a name does not print over a marker or its label', () => {
-    // a marker stands on the strip's middle; from 205 m its pole is 3 px long
-    // and its label lies right where the name would
-    const strip = along('Aisle 7', [[60, 150], [340, 150]]);
-    const camera: Camera3D = { yaw: 0, pitch: 0.95, dist: 205, tx: 200, ty: 150, tz: 0 };
-    expect(overlay([strip], camera).written).toContain('AISLE 7');
-    const { written, drawn } = overlay([place('Photo Center', 200, 150), strip], camera);
-    expect(written).toContain('Photo Center');
-    // the name gives up the floor, and where it would hang over the marker it
-    // steps a row above it — clear of the head and of its label
-    const name = drawn().find((t) => t.text === 'AISLE 7')!;
-    expect(name.size).toBe(11.5);
-    expect(name.y).toBeLessThan(project(camera, W, H, { x: 200, y: 150, z: 2.0 })!.y - 11);
-    expect(written).not.toContain('7');
+  it('A13: the text is the same however the map is turned — a sign with room on its strip lies along it from every side, whole', () => {
+    const strip = along('Aisle 3', [[10, 4], [10, 10]]);
+    const signs = signOf(strip.id, '3', 'Dairy', 'Cheese');
+    // 6 m of strip, seen broadside, is 118 px at this zoom, and the sign 108: it lies on the floor
+    const across = overlay([strip], cam(30, Math.PI / 2), signs);
+    expect(across.onFloor).toEqual(['3', ' · Dairy · Cheese']);
+    // the strip running away from the eye: the same text, in the same place —
+    // it used to hang here and lie there, so a turn of the camera moved every sign
+    const endOn = overlay([strip], cam(30), signs);
+    expect(endOn.onFloor).toEqual(['3', ' · Dairy · Cheese']);
+    expect(endOn.drawn().find((t) => t.text === '3')).toMatchObject({ bold: true, size: 10 });
+    // too short for the sign at this zoom at all: it hangs, from every side alike
+    const stub = along('Aisle 3', [[10, 6.6], [10, 7.4]]);
+    for (const yaw of [0, Math.PI / 2]) {
+      const { written, onFloor } = overlay([stub], cam(30, yaw), signOf(stub.id, '3', 'Dairy', 'Cheese'));
+      expect(onFloor).toEqual([]);
+      expect(written.filter((t) => t !== '≡')).toEqual(['3', ' · Dairy · Cheese']); // the aisle’s disc aside
+    }
   });
 
-  it('areas are named first, aisles next, shelf titles last', () => {
+  it('A17: a marker moves no label — the aisle keeps its name on the floor, and the marker writes its own over it', () => {
+    // a marker stands on the strip's middle; from 205 m its pole is 3 px long
+    // and its label lies right where the name does
+    const strip = along('Aisle 7', [[60, 150], [340, 150]]);
+    const camera: Camera3D = { yaw: 0, pitch: 0.95, dist: 205, tx: 200, ty: 150, tz: 0 };
+    expect(overlay([strip], camera).onFloor).toEqual(['AISLE 7']);
+    const { written, onFloor } = overlay([place('Photo Center', 200, 150), strip], camera);
+    expect(onFloor).toEqual(['AISLE 7', 'Photo Center']); // the name where it was, the marker’s label after it
+    // the marker’s label is written after the name: over it, not instead of it
+    expect(written).toContain('Photo Center');
+    expect(written.indexOf('Photo Center')).toBeGreaterThan(written.indexOf('AISLE 7'));
+  });
+
+  it('areas are named first, aisles next, shelf titles last — as they stand on the floor, not as they land on the screen', () => {
     const strip = along('Aisle 2', [[4, 7], [16, 7]]);
-    // a shelf 0.4 m along the floor from the strip: its title lands 10 px from the name
-    const shelf: MapElement = { ...el('shelf', 'rect', { x: 4, y: 7.1, w: 12, h: 0.6, rot: 0 }), label: 'Shelf A' };
-    expect(overlay([shelf, strip], cam(20)).onFloor).toEqual(['AISLE 2']);
-    // …and an area's name right on that spot comes before the aisle's: the
-    // aisle's name gives up the floor (it keeps the label above its disc)
+    // a shelf standing across the aisle where its name is written: the title
+    // would cross the name (the name stands clear of the shelf itself)
+    const across: MapElement = { ...el('shelf', 'rect', { x: 10.05, y: 5.5, w: 0.6, h: 3, rot: 0 }), label: 'Shelf A' };
+    expect(overlay([across, strip], cam(20)).onFloor).toEqual(['AISLE 2']);
+    // (on its own it keeps it)
+    expect(overlay([across], cam(20)).onFloor).toEqual(['Shelf A']);
+    // a shelf beside the aisle keeps its title, beside the name — a title used
+    // to go unstated whenever it landed near a name on the screen (A17)
+    const beside: MapElement = { ...el('shelf', 'rect', { x: 4, y: 8.2, w: 12, h: 0.6, rot: 0 }), label: 'Shelf B' };
+    expect(overlay([beside, strip], cam(20)).onFloor.sort()).toEqual(['AISLE 2', 'Shelf B']);
+    // …and an area’s name right where the aisle’s would stand comes before
+    // it: the aisle gives up the floor and keeps its name hung over its middle
     const deli: MapElement = { ...el('zone', 'rect', { x: 4, y: 6.7, w: 12, h: 0.6, rot: 0 }), label: 'Deli' };
-    const { written, onFloor } = overlay([shelf, deli, strip], cam(20));
-    expect(onFloor).toEqual(['Deli']);
+    // (the shelf’s title lies within the area’s name as well: it gives way
+    // too, and comes back on zooming, as the name covers fewer metres)
+    const { written, onFloor } = overlay([beside, deli, strip], cam(20));
+    expect(onFloor).toEqual(['Deli', 'Shelf B']);
     expect(written).toContain('AISLE 2');
+    expect(written.filter((t) => t === 'AISLE 2')).toHaveLength(1);
+    // the same from the far side of the floor
+    expect(overlay([beside, deli, strip], cam(20, Math.PI)).onFloor).toEqual(onFloor);
   });
 
   it('A15: a stop’s item is named once — searched for as well, it does not write its name a second time over its number’s', () => {
@@ -979,35 +992,154 @@ describe('aisle names on the 3D floor', () => {
     expect(c2.drawn().find((t) => t.text === 'Cola')!).toMatchObject({ size: 11, bold: false }); // the stop's, beside its number
   });
 
-  it('the searched item’s name sits in front of every other label — and a name of the map’s that would lie under it is left out, not written and covered', () => {
-    const camera = cam(20);
-    const pin = { productId: 'cola', x: 10, y: 7, color: '#c0392b', label: 'Cola, Root Beer & Soda', focused: true };
-    const label = project(camera, W, H, { x: 10, y: 7, z: 1.5 })!;
-    // an area whose name lands where that label will: looked for a little way behind the item
-    let area: MapElement | undefined;
-    for (let dy = -5; dy < 5 && !area; dy += 0.05) {
-      const candidate: MapElement = { ...el('zone', 'rect', { x: 9.7, y: 6.7 + dy, w: 0.6, h: 0.6, rot: 0 }), label: 'Restrooms' };
-      const spot = overlay([candidate], camera).drawn().find((t) => t.text === 'Restrooms');
-      if (spot && Math.abs(spot.y - (label.y - 10)) < 4 && Math.abs(spot.x - label.x) < 20) area = candidate;
-    }
-    expect(area).toBeDefined();
-    // on its own the area keeps its name
-    expect(overlay([area!], camera).written).toContain('Restrooms');
-    // under the searched item's label it gives the room up
-    const c = recordingCanvas();
-    drawOverlay(c.ctx, W, H, camera, [area!], { pins: [pin] }, MODERN_THEME);
-    expect(c.drawn().map((t) => t.text)).toEqual(['Cola, Root Beer & Soda']);
-  });
-
   it('A15: a stop’s name that would run off the edge of a narrow screen is placed where it is whole', () => {
     const c = recordingCanvas();
     // a canvas 300 px wide: the stop stands 21 px from its right edge
     drawOverlay(c.ctx, 300, H, cam(30), [], { tripStops: [{ productId: 'cola', name: 'Cola', point: { x: 16, y: 7 } }] }, MODERN_THEME);
     const name = c.drawn().find((t) => t.text === 'Cola')!;
     const at = project(cam(30), 300, H, { x: 16, y: 7, z: 0.1 })!;
-    // beside its number there is no room (279 + 17 + 13): it goes over the number instead, whole
-    expect(name.x + (4 * 11 * 0.6) / 2).toBeLessThanOrEqual(298);
-    expect(name.y).toBeLessThan(at.y - 10);
+    // beside its number there is no room (279 + 14 + 20): it goes where its whole pill — the text and 7 px either side — is on the screen…
+    expect(name.x - (4 * 11 * 0.6) / 2 - 7).toBeGreaterThanOrEqual(2);
+    expect(name.x + (4 * 11 * 0.6) / 2 + 7).toBeLessThanOrEqual(298);
+    // …and clear of the number: above it, or to its left
+    expect(Math.abs(name.x - at.x) >= 34 || Math.abs(name.y - at.y) >= 21).toBe(true);
+  });
+
+  describe('A17: the labels are the floor’s, not the camera’s', () => {
+    const shelf = (label: string, x: number, y: number, w: number, h: number): MapElement => ({ ...el('shelf', 'rect', { x, y, w, h, rot: 0 }), label });
+    const zone = (label: string, x: number, y: number, w: number, h: number): MapElement => ({ ...el('zone', 'rect', { x, y, w, h, rot: 0 }), label });
+
+    it('the same labels are on whichever way the camera is turned', () => {
+      const floor = [
+        shelf('Cereal', 3, 4.2, 12, 0.6),
+        shelf('Dairy', 14.2, 8, 0.6, 4),
+        along('Aisle 1', [[3, 6.5], [12, 6.5]]),
+        zone('Deli', 4, 9, 4, 3),
+      ];
+      const seen = (yaw: number) => overlay(floor, cam(24, yaw)).onFloor.sort();
+      expect(seen(0)).toEqual(['AISLE 1', 'Cereal', 'Dairy', 'Deli']);
+      // from the far side, and from either end: the same names — none gone, none new.
+      // A shelf seen end-on used to lose its title (no room along it on the
+      // screen), and found it again on a turn
+      expect(seen(Math.PI)).toEqual(seen(0));
+      expect(seen(Math.PI / 2)).toEqual(seen(0));
+      expect(seen(-Math.PI / 2)).toEqual(seen(0));
+    });
+
+    it('the zoom that lets a label in is the view’s, where the camera looks — not the label’s own depth', () => {
+      const toward = shelf('Milk', 4, 12.2, 12, 1.2); // toward the eye
+      const away = shelf('Bread', 4, 1.8, 12, 1.2); // away from it
+      // fourteen pixels to a metre and over, where the camera looks (643 / 44)
+      expect(overlay([toward, away], cam(44)).written).toEqual(expect.arrayContaining(['Milk', 'Bread']));
+      // a step back the view is under fourteen (13.4) and the near shelf goes
+      // without its title too — though at its own depth it has fourteen and a
+      // half. Read there, as it used to be, near shelves were titled and far
+      // ones not, and a turn of the camera swapped them
+      const at = project(cam(48), W, H, { x: 10, y: 12.8, z: 0.05 })!;
+      expect(H / 2 / Math.tan((50 * Math.PI) / 360) / at.depth).toBeGreaterThan(14);
+      expect(H / 2 / Math.tan((50 * Math.PI) / 360) / 48).toBeLessThan(14);
+      expect(overlay([toward, away], cam(48)).written).toEqual([]);
+    });
+
+    it('a fixture between the eye and a name covers it; the name’s own shelf, a marking on the floor and a sight line over the top cover nothing', () => {
+      const tall = shelf('Chips', 8, 8, 4, 0.6); // shelves stand 1.5 m
+      const marking = { ...zone('', 8, 8, 4, 0.6), label: 'Aisle' };
+      const standing = standersOf([tall, marking]);
+      expect(standing).toHaveLength(1); // a zone is paint on the floor: it covers nothing
+      const behind = { x: 10, y: 7.4, z: 0.05 }; // on the floor a little behind the shelf
+      // from the south, the sight line crosses the shelf at 0.9 m: under its top
+      expect(sightCovered({ x: 10, y: 16, z: 6 }, behind, null, standing)).toBe(true);
+      // from straight over it the sight line clears the shelf
+      expect(sightCovered({ x: 10, y: 7.4, z: 12 }, behind, null, standing)).toBe(false);
+      // the shelf a name stands on covers nothing of its own
+      expect(sightCovered({ x: 10, y: 16, z: 6 }, { x: 10, y: 8.3, z: 0.05 }, tall.id, standing)).toBe(false);
+      // …though it covers another’s name that lies under it
+      expect(sightCovered({ x: 10, y: 16, z: 6 }, { x: 10, y: 8.3, z: 0.05 }, 'someone-else', standing)).toBe(true);
+      // a name beside the shelf’s line of sight
+      expect(sightCovered({ x: 10, y: 16, z: 6 }, { x: 14, y: 7.4, z: 0.05 }, null, standing)).toBe(false);
+    });
+
+    it('the name on the far side of a gondola is covered by it — the one name a turn of the camera changes', () => {
+      const front = shelf('Chips', 3, 6.4, 12, 0.6);
+      const back = shelf('Pretzels', 3, 7, 12, 0.6);
+      // from the south the near face is Pretzels’: the sight to the floor under Chips crosses its shelf
+      expect(overlay([front, back], cam(20)).onFloor).toEqual(['Pretzels']);
+      // turned round, it is the other one
+      expect(overlay([front, back], cam(20, Math.PI)).onFloor).toEqual(['Chips']);
+      // from straight above neither covers the other
+      expect(overlay([front, back], { ...cam(20), pitch: Math.PI / 2 }).onFloor).toEqual(['Chips', 'Pretzels']);
+    });
+
+    it('an aisle’s name and an area’s are written whatever stands before them — only a shelf’s title is covered', () => {
+      // a gondola right between the eye and the strip, and a wall before the area
+      const gondola = shelf('Freezers', 6, 10.2, 8, 0.8);
+      const wall: MapElement = { ...el('wall', 'polyline', [[2, 10], [18, 10]]), meta: '' };
+      // a wall is no coverer (see standersOf)
+      expect(standersOf([gondola, wall])).toHaveLength(1);
+      const strip = along('Aisle 13', [[4, 7], [16, 7]]);
+      const deli = zone('Deli', 8.6, 7.9, 2.8, 1.2); // its floor a step behind the wall, where the wall hides it
+      const seen = (yaw: number) => overlay([gondola, wall, strip, deli], cam(20, yaw)).onFloor.sort();
+      expect(seen(0)).toEqual(['AISLE 13', 'Deli', 'Freezers']); // the gondola’s own title stands on its own floor
+      // turned round, the wall stands before the gondola too: nothing of it is held to anything
+      expect(seen(Math.PI)).toEqual(['AISLE 13', 'Deli', 'Freezers']);
+      // a shelf’s own title is held to a shelf before it: the far face of a gondola
+      expect(overlay([shelf('Chips', 4, 10.3, 12, 0.6), shelf('Pretzels', 4, 10.9, 12, 0.6)], cam(20)).onFloor).toEqual(['Pretzels']);
+      // …and a run of tall coolers end to end, each behind the next from the eye, each keeps its own
+      const run = [shelf('Cola', 2, 3, 0.8, 2), shelf('Water', 2, 5, 0.8, 2), shelf('Beer', 2, 7, 0.8, 2)];
+      const coolers = run.map((s) => ({ ...s, meta: JSON.stringify({ height: 2 }) }));
+      expect(overlay(coolers, cam(16)).onFloor.sort()).toEqual(['Beer', 'Cola', 'Water']);
+    });
+
+    it('a title shrinks to lie along its shelf, to eight and a half px and no smaller', () => {
+      // three metres of shelf are 69 px seen broadside at this zoom; "Milk & Cream" at its size is 73
+      const small = shelf('Milk & Cream', 8.5, 6.4, 3, 1.2);
+      const shrunk = overlay([small], cam(25.7)).drawn().find((t) => t.text === 'Milk & Cream')!;
+      expect(shrunk.size).toBeGreaterThan(8.5);
+      expect(shrunk.size).toBeLessThan(9);
+      // a step back there is no longer room for it at any size it may be written
+      expect(overlay([small], cam(30)).written).toEqual([]);
+      // an aisle’s text never shrinks (A13): too long for its strip, it hangs
+      const stub = along('Aisle 3', [[10, 6.6], [10, 7.4]]);
+      expect(overlay([stub], cam(30)).onFloor).toEqual([]);
+      expect(overlay([stub], cam(30)).written).toContain('AISLE 3');
+    });
+
+    it('with the labels off the map writes none of its own — and still the item searched for, and a list’s stops', () => {
+      const words: MapElement = { ...place('Welcome', 12, 10), meta: JSON.stringify({ textOnly: true }) };
+      const c = recordingCanvas();
+      drawOverlay(
+        c.ctx, W, H, cam(30),
+        [place('Photo Center', 2, 12), along('Aisle 1', [[4, 7], [16, 7]]), shelf('Cereal', 4, 4, 12, 0.6), zone('Deli', 4, 9, 4, 3), words],
+        {
+          labels: false,
+          pins: [{ productId: 'cola', x: 10, y: 7, color: '#c0392b', label: 'Cola', focused: true }],
+          tripStops: [{ productId: 'milk', name: 'Milk', point: { x: 6, y: 11 } }],
+        },
+        MODERN_THEME
+      );
+      // the aisle's disc (≡, weight 800) is wayfinding, not a label
+      // the stop’s number is its own; the pill after it is the name
+      expect(c.drawn().filter((t) => t.weight !== '800' && t.text !== '1').map((t) => t.text)).toEqual(['Milk', 'Cola']);
+    });
+
+    it('the searched item’s name is written on a ground of its own, over every other label, and whole on a narrow screen', () => {
+      const c = recordingCanvas();
+      drawOverlay(
+        c.ctx, 300, H, cam(30),
+        [zone('Deli', 9.7, 6.7, 0.6, 0.6)],
+        { pins: [{ productId: 'cola', x: 16, y: 7, color: '#c0392b', label: 'Cola, Root Beer & Soda', focused: true }] },
+        MODERN_THEME
+      );
+      const name = c.drawn().find((t) => t.text === 'Cola, Root Beer & Soda')!;
+      expect(name).toMatchObject({ size: 13, bold: true });
+      // the pill — the text and 7 px either side — slides in from the right edge
+      expect(name.x + (22 * 13 * 0.6) / 2 + 7).toBeLessThanOrEqual(294);
+      expect(name.x - (22 * 13 * 0.6) / 2 - 7).toBeGreaterThanOrEqual(6);
+      // the area’s name is still written, and before it
+      const order = c.drawn().map((t) => t.text);
+      expect(order.indexOf('Deli')).toBeGreaterThanOrEqual(0);
+      expect(order.indexOf('Deli')).toBeLessThan(order.indexOf('Cola, Root Beer & Soda'));
+    });
   });
 });
 

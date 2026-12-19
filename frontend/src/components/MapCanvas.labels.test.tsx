@@ -23,10 +23,10 @@ const floor: Floor = {
 };
 
 /** A shelf as the seeders write one: a long rect (a vertical run is rot 90), in its department's colour. */
-const shelf = (id: string, r: RectGeom, label: string, department: string, color = '#e2663a'): MapElement =>
+const shelf = (id: string, r: RectGeom, label: string, department: string, color = '#e2663a', meta: Record<string, unknown> = {}): MapElement =>
   parseElement({
     id, floor_id: 'f1', type: 'shelf', shape: 'rect', geometry: JSON.stringify(r),
-    label, color, meta: JSON.stringify({ department }), z_index: 1,
+    label, color, meta: JSON.stringify({ department, ...meta }), z_index: 1,
   });
 /** A vertical run through (cx, cy), `len` long and `depth` deep. */
 const run = (cx: number, cy: number, len: number, depth = 0.65): RectGeom =>
@@ -35,7 +35,7 @@ const run = (cx: number, cy: number, len: number, depth = 0.65): RectGeom =>
 const texts = (container: HTMLElement, content: string) =>
   [...container.querySelectorAll('text')].filter((t) => t.textContent === content);
 
-const draw = (elements: MapElement[], scale: number, extra: { pins?: { location: ProductLocation; product: Product }[]; showLabels?: boolean } = {}) =>
+const draw = (elements: MapElement[], scale: number, extra: { pins?: { location: ProductLocation; product: Product }[]; showLabels?: boolean; focusPinId?: string } = {}) =>
   render(
     <MapCanvas
       floor={floor}
@@ -45,6 +45,7 @@ const draw = (elements: MapElement[], scale: number, extra: { pins?: { location:
       onViewport={() => {}}
       showDepartments
       showLabels={extra.showLabels}
+      focusPinId={extra.focusPinId}
     />
   ).container;
 
@@ -234,20 +235,37 @@ describe('MapCanvas names', () => {
   });
 
   it('badges a department laid out in rows one behind another once — in the gap between the rows', () => {
+    // the shelves' own titles are hidden, as an owner can hide one: the badge stands in for them
     const rows = (front: number) =>
       draw(
         [
-          shelf('back', { x: 2, y: 4, w: 6, h: 1.3, rot: 0 }, 'Sheet Sets', 'Home & Bedding', '#7c8fcb'),
-          shelf('front', { x: 2, y: front, w: 6, h: 1.3, rot: 0 }, 'Pillows', 'Home & Bedding', '#7c8fcb'),
+          shelf('back', { x: 2, y: 4, w: 6, h: 1.3, rot: 0 }, 'Sheet Sets', 'Home & Bedding', '#7c8fcb', { labelHidden: true }),
+          shelf('front', { x: 2, y: front, w: 6, h: 1.3, rot: 0 }, 'Pillows', 'Home & Bedding', '#7c8fcb', { labelHidden: true }),
         ],
-        10,
-        { showLabels: false }
+        10
       );
     const badges = (container: HTMLElement) => texts(container, 'Home & Bedding');
     const wide = badges(rows(8));
     expect(wide).toHaveLength(1);
     expect(wide[0]!.getAttribute('y')).toBe('6.3'); // under the back row (it ends at 5.3 m): in the aisle between the two
     expect(badges(rows(6))[0]!.getAttribute('y')).toBe('6.3'); // a narrow aisle: the badge is not moved off the front row's thin run
+  });
+
+  it('A17: with the labels off nothing of the map’s own is written — and the item looked up keeps its name, on a ground of its own', () => {
+    const bedding = [shelf('a', { x: 2, y: 4, w: 6, h: 1.3, rot: 0 }, 'Sheet Sets', 'Home & Bedding', '#7c8fcb', { labelHidden: true })];
+    const milk = {
+      location: { id: 'p1', product_id: 'm1', floor_id: 'f1', x: 5, y: 4.3, rot: 0, meta: '{}' } as ProductLocation,
+      product: { id: 'm1', store_id: 's', category_id: null, name: 'Whole Milk 1L', brand: '', sku: '', barcode: '', description: '', price: 1, image_url: '', image_crop_url: '' } as Product,
+    };
+    const on = draw(bedding, 30, { pins: [milk], focusPinId: 'p1' });
+    expect(texts(on, 'Home & Bedding')).toHaveLength(1); // the badge stands in for the hidden title
+    expect(texts(on, 'Whole Milk 1L')).toHaveLength(2); // the name, over a ground of its own
+    expect(texts(on, 'Whole Milk 1L')[0]!.getAttribute('aria-hidden')).toBe('true');
+    expect(texts(on, 'Whole Milk 1L')[0]!.getAttribute('stroke')).toBe('rgba(29,42,32,0.2)');
+    expect(texts(on, 'Whole Milk 1L')[1]!.getAttribute('stroke')).toBe('var(--map-floor)');
+    const off = draw(bedding, 30, { pins: [milk], focusPinId: 'p1', showLabels: false });
+    expect(texts(off, 'Home & Bedding')).toHaveLength(0);
+    expect(texts(off, 'Whole Milk 1L')).toHaveLength(2);
   });
 
   it('writes a wall run’s badge under the run — below a titled shelf or an area’s name there, never over them', () => {

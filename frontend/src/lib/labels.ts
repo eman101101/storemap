@@ -136,6 +136,60 @@ export function drawLabel(
   ctx.restore();
 }
 
+/** The pill's padding: a breath either side of the text, less above and below. */
+const TAG_PAD_X = 7;
+const TAG_PAD_Y = 3.5;
+
+/**
+ * A name with a background of its own: a pill of the surface colour, so it
+ * reads whole over any label it lands on. For the names that are the point of
+ * the map — the item searched for, a stop of a list (A17): nothing on the map
+ * gives up its place for them, so they carry their own ground. `left` is the
+ * pill's left edge (see tagWidth); returns how wide it is.
+ */
+export function drawTag(
+  ctx: CanvasRenderingContext2D,
+  left: number,
+  y: number,
+  text: string,
+  size: number,
+  bold: boolean,
+  dark = false
+): number {
+  const width = tagWidth(ctx, text, size, bold);
+  const h = size + TAG_PAD_Y * 2;
+  ctx.save();
+  ctx.shadowColor = dark ? 'rgba(0, 0, 0, 0.45)' : 'rgba(17, 24, 19, 0.22)';
+  ctx.shadowBlur = 5;
+  ctx.shadowOffsetY = 1;
+  ctx.beginPath();
+  // a pill: a straight run with a half-circle at each end
+  ctx.moveTo(left + h / 2, y - h / 2);
+  ctx.lineTo(left + width - h / 2, y - h / 2);
+  ctx.arc(left + width - h / 2, y, h / 2, -Math.PI / 2, Math.PI / 2);
+  ctx.lineTo(left + h / 2, y + h / 2);
+  ctx.arc(left + h / 2, y, h / 2, Math.PI / 2, (3 * Math.PI) / 2);
+  ctx.closePath();
+  ctx.fillStyle = dark ? '#1f2328' : '#ffffff';
+  ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.strokeStyle = dark ? '#3a4048' : 'rgba(29, 42, 32, 0.22)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.font = labelFont(size, bold);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = dark ? '#e8eaed' : '#1d2a20';
+  ctx.fillText(text, left + width / 2, y);
+  ctx.restore();
+  return width;
+}
+
+/** How wide a name's pill is, measured in its own font. */
+export function tagWidth(ctx: CanvasRenderingContext2D, text: string, size: number, bold: boolean): number {
+  return labelWidth(ctx, text, size, bold) + TAG_PAD_X * 2;
+}
+
 /**
  * A sign in two parts on one baseline — its number in bold, what follows it
  * in ordinary weight — centred on (x, y) and turned like a name on the floor.

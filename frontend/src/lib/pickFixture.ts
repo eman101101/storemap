@@ -22,7 +22,10 @@ export function elementFootprint(el: MapElement): { base: WorldPt[]; h: number }
 
 /** Convex base polygons the element's 3D body occupies (walls: one per segment). */
 
-function footprintSegments(el: MapElement): WorldPt[][] {
+// Both it and rayPrismT are read by the overlay too (A17): whether a fixture
+// stands between the eye and a label is the same question as what a tap hits.
+
+export function footprintSegments(el: MapElement): WorldPt[][] {
   if (el.shape === 'rect') return [rectCorners(el.geom)];
   if (el.shape === 'polygon') return [polyPoints(el)];
   if (el.shape === 'polyline') {
@@ -51,7 +54,7 @@ function footprintSegments(el: MapElement): WorldPt[][] {
  * Entry distance along the ray into a convex prism (base polygon extruded
  * z ∈ [0, h]), by clipping the ray against each face plane. Null when missed.
  */
-function rayPrismT(
+export function rayPrismT(
   ray: { ox: number; oy: number; oz: number; dx: number; dy: number; dz: number },
   base: WorldPt[],
   h: number
@@ -74,7 +77,9 @@ function rayPrismT(
     const on = nx * (ray.ox - a.x) + ny * (ray.oy - a.y);
     const dn = nx * ray.dx + ny * ray.dy;
     if (Math.abs(dn) < 1e-9) {
-      if (on < 0) return null; // parallel and outside this face's slab
+      // on is negative while the ray is within this face's slab: one that runs
+      // parallel to the face and outside it can never enter
+      if (on > 0) return null;
       continue;
     }
     const t = -on / dn;

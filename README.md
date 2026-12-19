@@ -95,9 +95,16 @@ then open http://localhost:8787.
   metre of floor at each label's own place — and a phone, whose map is
   smaller, opens each section a few steps later than a desktop does. What an
   aisle says depends on the zoom alone, never on how the map is turned, and a
-  sign with no room on its strip is hung whole over the aisle or left out,
-  never cut down. An **Aa** key above the zoom buttons shows which section is
-  open and zooms to any of them, in the shopper's view and in the editor.
+  sign with no room on its strip is hung whole over the aisle, never cut down.
+  An **Aa** key above the zoom buttons shows which section is open and zooms
+  to any of them, in the shopper's view and in the editor.
+- **The 3D map's labels are the floor's** — turning or panning the camera
+  changes none of them: which are on is settled by the view's zoom and by what
+  stands where on the floor. The one thing that hides a label is a shelf in
+  front of it — the name on the far side of a gondola, behind the gondola.
+  The item you searched for and a list's stops are written on a ground of
+  their own, over the labels, and move none of them; and an eye button in the
+  search box (**Labels**) takes the map's own labels off while you search.
 - **On a phone** — the item looked up is one row: its name, **＋** to add it
   to the list, and a turn that opens the rest (photo, where it is, the
   actions). The list is one row too, opened the same way, so the map keeps
@@ -306,7 +313,7 @@ bindings — so they need the SPA built first
 ```bash
 cd frontend
 npm run lint           # ESLint (flat config); react-hooks/exhaustive-deps is an error
-npm test               # 1242 tests in 96 files: coordinate transforms, hit-testing, resize/translate,
+npm test               # 1253 tests in 97 files: coordinate transforms, hit-testing, resize/translate,
                        # the pointer gestures of the 2D map and what it picks up, its place
                        # markers' icons and their reading for the 3D overlay, text labels,
                        # shelf planogram computation, element parse/serialise,

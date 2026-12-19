@@ -2227,26 +2227,46 @@ h1 .count-badge.low { font-size: 13px; vertical-align: middle; margin-left: 8px;
   background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
 }
 .search-scan:hover { background: var(--hover); }
+.search-labels {
+  display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0;
+  padding: 6px 10px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--ink); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.search-labels:hover { background: var(--hover); }
 /* In the search box the button sits inside the field, at its right end — a
    pill with its word where there is room, the glyph alone on a phone — and the
    ✕, when there is something to clear, sits left of it. --scan-w is the
    button's width, so the field's text always stops short of both. */
+.search-float { --scan-w: 0px; --labels-w: 0px; }
 .search-float.has-scan { --scan-w: 78px; }
 .search-float.has-scan .search-scan {
   position: absolute; right: 5px; top: 50%; transform: translateY(-50%); z-index: 1;
   width: var(--scan-w); height: 32px; padding: 0; justify-content: center;
 }
-.search-float.has-scan .input { padding-right: calc(var(--scan-w) + 36px); }
-.search-float.has-scan .search-clear { right: calc(var(--scan-w) + 8px); }
+.search-float.has-scan .input, .search-float.has-labels .input { padding-right: calc(var(--scan-w) + var(--labels-w) + 36px); }
+.search-float.has-scan .search-clear, .search-float.has-labels .search-clear { right: calc(var(--scan-w) + var(--labels-w) + 8px); }
+/* A17: the search's switch for the map's labels (SearchBox) — the same pill
+   as Scan, standing left of it; lit while the labels are hidden. --labels-w is
+   its width, so the field's text stops short of both buttons. */
+.search-float.has-labels { --labels-w: 78px; }
+.search-float.has-labels .search-labels {
+  position: absolute; right: calc(var(--scan-w) + 5px); top: 50%; transform: translateY(-50%); z-index: 1;
+  width: var(--labels-w); height: 32px; padding: 0; justify-content: center;
+}
+.search-float.has-labels .search-labels[aria-pressed="true"] { background: var(--hover); border-color: var(--green); color: var(--green-dark); }
 @media (max-width: 760px) {
   /* a phone's field is narrow: the glyph alone, a touch target wide */
   .search-float.has-scan { --scan-w: 44px; }
   .search-float.has-scan .search-scan { right: 0; height: 44px; border-color: transparent; background: transparent; }
   .search-float.has-scan .search-scan-word { display: none; }
+  .search-float.has-labels { --labels-w: 44px; }
+  .search-float.has-labels .search-labels { right: var(--scan-w); height: 44px; border-color: transparent; background: transparent; }
+  .search-float.has-labels .search-labels-word { display: none; }
+  .search-float.has-labels .search-labels[aria-pressed="true"] { border-color: var(--green); background: var(--hover); }
 }
 @media (pointer: coarse) {
   /* the ✕ is 44px wide under a finger (G4): the text stops short of that too */
-  .search-float.has-scan .input { padding-right: calc(var(--scan-w) + 56px); }
+  .search-float.has-scan .input, .search-float.has-labels .input { padding-right: calc(var(--scan-w) + var(--labels-w) + 56px); }
 }
 .scan-stage { position: relative; width: 100%; aspect-ratio: 4 / 3; border-radius: 14px; overflow: hidden; background: #0c110e; display: grid; place-items: center; }
 .scan-video { width: 100%; height: 100%; object-fit: cover; display: block; }

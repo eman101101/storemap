@@ -174,6 +174,9 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   const [zoomCmd, setZoomCmd] = useState<{ k?: number; to?: number; seq: number } | null>(null);
   // A16: the labels key's "Departments" is the fitted view — both maps refit on a new signal
   const [fitSignal, setFitSignal] = useState(0);
+  // A17: the search's switch for the map's own labels (SearchBox) — off while
+  // a shopper reads the results, back on with a tap. It is this visit's only
+  const [labelsHidden, setLabelsHidden] = useState(false);
   // …and in 3D the map tells the zoom of each frame; only the section it is in is kept in state
   const reportedZoom = useReportedZoom();
   // Phone layout: the layers under the top bar hang from the bar's REAL bottom
@@ -1172,6 +1175,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
               zoomCommand={zoomCmd ?? undefined}
               fitSignal={fitSignal}
               onZoom={reportedZoom.report}
+              showLabels={!labelsHidden}
               onUnavailable={glUnavailable}
               onElementClick={(el) => el.type === 'shelf' && tapShelf(el.id)}
               onPinClick={onPinTap}
@@ -1183,6 +1187,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
             pins={pins}
             stockPins={floorPins}
             showDepartments={!hasSearch}
+            showLabels={!labelsHidden}
             viewport={viewport}
             onViewport={setViewport}
             focusPinId={focusPinLocationId}
@@ -1267,6 +1272,8 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
             open={searchOpen}
             setOpen={setSearchOpen}
             onScan={() => setScanning(true)}
+            labelsHidden={labelsHidden}
+            onToggleLabels={() => setLabelsHidden((hidden) => !hidden)}
             // a phone's field is narrow (A15): the example is the first thing to go
             placeholder={narrow
               ? `Search for ${withArticle(tv(data?.store, 'item'))}…`

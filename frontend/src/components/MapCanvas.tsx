@@ -464,13 +464,15 @@ export default function MapCanvas(props: Props) {
   // it is independent of the shelf's own labelHidden (the element panel's
   // "Hide label"), so hiding one never hides the other.
   const groupPinName = useCallback((loc: ProductLocation): string | undefined => {
+    // A17: with the labels off (the search's switch) a group's name is off with them
+    if (!showLabels) return undefined;
     const el = groupOwnerShelf(loc);
     if (!el || groupNameHidden(el)) return undefined;
     const title = groupDisplayName(el) || undefined;
     // the shelf's own title is written along it and says the same: no second copy
     if (title && title === el.label && titleOnShelf(el)) return undefined;
     return title;
-  }, [groupOwnerShelf, titleOnShelf]);
+  }, [showLabels, groupOwnerShelf, titleOnShelf]);
   // a group pin's title is set as the shelf's own title is: along a long shelf
   // it shrinks with the shelf's depth on screen and is not written once too
   // small to read. A16: it is the ITEMS of a floor, and waits for their zoom —
@@ -526,8 +528,9 @@ export default function MapCanvas(props: Props) {
     }
     return out;
   }, [floorEls, aisleSigns, scale, showLabels]);
+  // A17: the badges are labels too — the search's switch for the labels takes them off
   const deptBadges = useMemo(
-    () => layoutDeptBadges({ departments, elements: floorEls, scale, showLabels, titleOnShelf, signedAisles }),
+    () => (showLabels ? layoutDeptBadges({ departments, elements: floorEls, scale, showLabels, titleOnShelf, signedAisles }) : null),
     [departments, floorEls, scale, showLabels, titleOnShelf, signedAisles]
   );
 
@@ -681,11 +684,20 @@ export default function MapCanvas(props: Props) {
             <text x={stop.point.x} y={stop.point.y} textAnchor="middle" dominantBaseline="central" fontSize={0.5} fill="#fff" fontWeight={700}>
               {i + 1}
             </text>
-            {/* every stop carries its item's name — a trip reads from the map alone */}
+            {/* every stop carries its item's name — a trip reads from the map
+                alone — on a ground of its own (A17): the floor's colour under
+                it, edged, so it reads over the labels it lands on */}
             <text
               x={stop.point.x + 0.95} y={stop.point.y} dominantBaseline="central" fontSize={0.55} fontWeight={600}
-              fill="#333a33" stroke="rgba(255,255,255,0.9)"
-              strokeWidth={0.16} paintOrder="stroke" strokeLinejoin="round"
+              fill="none" stroke="rgba(29,42,32,0.2)"
+              strokeWidth={0.3} strokeLinejoin="round" aria-hidden
+            >
+              {stop.name.length > 26 ? `${stop.name.slice(0, 25)}…` : stop.name}
+            </text>
+            <text
+              x={stop.point.x + 0.95} y={stop.point.y} dominantBaseline="central" fontSize={0.55} fontWeight={600}
+              fill="#333a33" stroke="var(--map-floor)"
+              strokeWidth={0.22} paintOrder="stroke" strokeLinejoin="round"
             >
               {stop.name.length > 26 ? `${stop.name.slice(0, 25)}…` : stop.name}
             </text>
@@ -1182,9 +1194,18 @@ function ProductPin({
         const upright = anchored && groupTitle && Math.abs(Math.sin((along * Math.PI) / 180)) > 0.85;
         if (!upright) {
           return (
-            <text x={px} y={py - 0.85} textAnchor="middle" fontSize={(groupTitlePx ?? 13) / scale} className="el-label" stroke="var(--map-floor)" strokeWidth={3.5 / scale} paintOrder="stroke" fontWeight={700}>
-              {groupTitle ?? product.name}
-            </text>
+            <>
+              {/* A17: the item's name carries a ground of its own — the floor's
+                  colour under it, edged — so it reads over the labels it lands on */}
+              {!groupTitle && (
+                <text x={px} y={py - 0.85} textAnchor="middle" fontSize={(groupTitlePx ?? 13) / scale} className="el-label" fill="none" stroke="rgba(29,42,32,0.2)" strokeWidth={7 / scale} strokeLinejoin="round" aria-hidden>
+                  {product.name}
+                </text>
+              )}
+              <text x={px} y={py - 0.85} textAnchor="middle" fontSize={(groupTitlePx ?? 13) / scale} className="el-label" stroke="var(--map-floor)" strokeWidth={(groupTitle ? 3.5 : 4.5) / scale} paintOrder="stroke" strokeLinejoin="round" fontWeight={700}>
+                {groupTitle ?? product.name}
+              </text>
+            </>
           );
         }
         const rg = anchor?.el?.shape === 'rect' ? (anchor.el.geom) : null;

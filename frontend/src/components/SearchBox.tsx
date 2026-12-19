@@ -72,6 +72,9 @@ export default function SearchBox({
    *  step to it */
   footer,
   onScan,
+  /** A17: the map's labels are off — the search's own switch for them */
+  labelsHidden = false,
+  onToggleLabels,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -88,6 +91,8 @@ export default function SearchBox({
   focusedId?: string | null;
   footer?: ReactNode;
   onScan?: () => void;
+  labelsHidden?: boolean;
+  onToggleLabels?: () => void;
 }) {
   const [activeIdx, setActiveIdx] = useState(-1);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -128,7 +133,7 @@ export default function SearchBox({
   };
 
   return (
-    <div className={`search-float${onScan ? ' has-scan' : ''}`} ref={rootRef}>
+    <div className={`search-float${onScan ? ' has-scan' : ''}${onToggleLabels ? ' has-labels' : ''}`} ref={rootRef}>
       <span className="icon">🔎</span>
       <input
         className="input"
@@ -158,6 +163,27 @@ export default function SearchBox({
         aria-controls="search-results"
         aria-autocomplete="list"
       />
+      {/* A17: the map's labels, on or off — aisle names, shelf titles,
+          departments — left of the Scan button, as a pill where there is room
+          and the glyph alone on a phone. The search's own names (the item
+          looked up, a list's stops) stay on the map either way. */}
+      {onToggleLabels && (
+        <button
+          type="button"
+          className="search-labels"
+          onClick={() => { setOpen(false); onToggleLabels(); }}
+          aria-pressed={labelsHidden}
+          aria-label="Hide the map’s labels"
+          title={labelsHidden ? 'The map’s labels are hidden. Click to show them.' : 'Hide the map’s labels — aisle names, shelf titles, departments — and see only what you search for.'}
+        >
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z" />
+            <circle cx="12" cy="12" r="2.8" />
+            {labelsHidden && <path d="M4 4l16 16" />}
+          </svg>
+          <span className="search-labels-word">{labelsHidden ? 'Hidden' : 'Labels'}</span>
+        </button>
+      )}
       {onScan && (
         <button
           type="button"

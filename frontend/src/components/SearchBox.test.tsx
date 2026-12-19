@@ -230,6 +230,28 @@ describe('SearchBox', () => {
     expect(screen.queryByRole('button', { name: 'Scan a barcode' })).toBeNull();
   });
 
+  it('A17: has a switch for the map’s labels only where the page owns them — it hands over, closes the results, and says when they are off', () => {
+    const onToggleLabels = vi.fn();
+    const setOpen = vi.fn();
+    const on = setup({ onScan: vi.fn(), setOpen, onToggleLabels });
+    const toggle = screen.getByRole('button', { name: 'Hide the map’s labels' });
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+    expect(toggle.textContent).toContain('Labels');
+    expect(on.container.querySelector('.search-float')!.className).toContain('has-labels');
+    fireEvent.click(toggle);
+    expect(onToggleLabels).toHaveBeenCalledTimes(1);
+    expect(setOpen).toHaveBeenCalledWith(false);
+    // told they are off, it says so — the same name for the keys and readers
+    on.unmount();
+    const off = setup({ onScan: vi.fn(), labelsHidden: true, onToggleLabels });
+    const lit = screen.getByRole('button', { name: 'Hide the map’s labels' });
+    expect(lit.getAttribute('aria-pressed')).toBe('true');
+    expect(lit.textContent).toContain('Hidden');
+    off.unmount();
+    setup();
+    expect(screen.queryByRole('button', { name: 'Hide the map’s labels' })).toBeNull();
+  });
+
   it('shows a footer under its rows when given one — apart from them, not a row of them', () => {
     const withFooter = setup({ footer: <button type="button">Show more products</button> });
     const drop = screen.getByRole('listbox');
