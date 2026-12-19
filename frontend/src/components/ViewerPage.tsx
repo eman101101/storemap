@@ -505,12 +505,24 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   const isCatalog = !!data?.catalog;
   const search = q.trim().toLowerCase();
   const hasSearch = search.length > 0;
-  // the store's own items answer from the payload at once, and stand in when
-  // the server cannot be asked (offline, a one-letter query)
+  // the store's own items answer from the payload at once — a query of one
+  // letter, and every query of a store searched in the browser — and stand in
+  // when the server cannot be asked (offline, a server search that is down)
   const localHits = useMemo(() => (data ? searchHits(data, search, groupPins) : []), [data, search, groupPins]);
-  const [remoteHits, setRemoteHits] = useState<SearchHit[]>([]);
+  const localHitsRef = useRef(localHits);
+  localHitsRef.current = localHits;
+  // A22: the server's answer on show, and the query it answers. A store whose
+  // search goes to the server keeps it while the next query is looked up, so
+  // the list changes once for a query — when its answer lands. It changed
+  // twice: first to the store's own items the moment a letter was typed, then
+  // to the server's — another list, in another order — so the rows shifted
+  // under the shopper's thumb with every letter
+  const [answer, setAnswer] = useState<{ q: string; hits: SearchHit[] }>({ q: '', hits: [] });
+  useEffect(() => setAnswer({ q: '', hits: [] }), [data]);
   const remotePinsRef = useRef(remotePins);
   remotePinsRef.current = remotePins;
+  // the queries the server is asked: two letters or more, on a store searched there
+  const asks = isRemote && search.length >= 2;
   useEffect(() => {
     // an in-browser search: the server never sees it, so report it here — once
     // the keystrokes settle (the same debounce the server search uses), or
@@ -521,34 +533,38 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
       }, 500);
       return () => window.clearTimeout(timer);
     }
-    if (!isRemote || !data) return;
-    setRemoteHits(localHits);
-    if (search.length < 2) return;
+    if (!asks || !data) return;
     let alive = true;
     const timer = window.setTimeout(() => {
       api.searchPublic(data.store.slug, search)
         .then((rows) => {
           if (!alive) return;
-          setRemoteHits(
-            rows.length
-              ? rows.map((row) => {
-                  const hit = remoteHit(row);
-                  // the row of the item the map is on reads selected, as any hit's does
-                  const pin = remotePinsRef.current.find((x) => x.product.id === row.id);
-                  return pin ? { ...hit, focusId: pin.location.id } : hit;
-                })
-              : localHits
-          );
+          // nothing found that can be shown: the payload's own items answer
+          const own = () => setAnswer({ q: search, hits: localHitsRef.current });
+          if (!rows.length) {
+            own();
+            return;
+          }
+          setAnswer({
+            q: search,
+            hits: rows.map((row) => {
+              const hit = remoteHit(row);
+              // the row of the item the map is on reads selected, as any hit's does
+              const pin = remotePinsRef.current.find((x) => x.product.id === row.id);
+              return pin ? { ...hit, focusId: pin.location.id } : hit;
+            }),
+          });
         })
         .catch(() => {
-          /* offline, or the server's search is down: the payload's own items stay */
+          /* offline, or the server's search is down: the payload's own items answer */
+          if (alive) setAnswer({ q: search, hits: localHitsRef.current });
         });
     }, 160);
     return () => {
       alive = false;
       window.clearTimeout(timer);
     };
-  }, [search, isRemote, data, localHits]);
+  }, [search, asks, isRemote, data, localHits.length]);
   // a store too big for its map, nothing searched: the items it has loaded,
   // the first of them — "Show more" under the list brings the next
   const paged = !!data?.products_page;
@@ -556,7 +572,9 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
     () => (data?.products_page && !hasSearch ? browseHits(data, groupPins, shown) : []),
     [data, groupPins, hasSearch, shown]
   );
-  const hits = !paged || hasSearch ? (isRemote ? remoteHits : localHits) : browse;
+  const hits = !paged || hasSearch ? (asks ? answer.hits : localHits) : browse;
+  // A22: the answer on show is an earlier query's while this one is looked up
+  const searching = asks && answer.q !== search;
   const matching = useMemo(() => hits.map((h) => h.product), [hits]);
   const productIds = useMemo(() => new Set(matching.map((p) => p.id)), [matching]);
   // E3: the nav grid only changes with the fixtures — build it once, reuse for
@@ -660,7 +678,10 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
 
   // the store's sections — its aisles, departments, areas and shelf groups — and those answering the search
   const sections = useMemo(() => (floor ? buildSections(floorEls, ownPins) : []), [floor, floorEls, ownPins]);
-  const sectionHits = useMemo(() => searchSections(sections, search), [sections, search]);
+  // A22: read from the query the answer on show belongs to, so the store's
+  // places and its items change together, once
+  const answered = asks ? answer.q : search;
+  const sectionHits = useMemo(() => searchSections(sections, answered), [sections, answered]);
   // A16: the label sections this floor has — the key lists no aisles for a shop with none
   const labelSections = useMemo(
     () => sectionsOfFloor({
@@ -1267,6 +1288,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
             hits={results}
             onPick={(hit) => focusResult(hit)}
             sections={sectionHits}
+            searching={searching}
             onPickSection={focusSection}
             activeSectionKey={section?.key ?? null}
             open={searchOpen}

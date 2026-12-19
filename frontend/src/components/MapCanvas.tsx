@@ -310,7 +310,10 @@ export default function MapCanvas(props: Props) {
 
   // pins actually drawn: groups view keeps only the focused/selected pins;
   // heavy floors viewport-cull the rest to the visible world rect (+2 m
-  // margin) so panning a 3000-pin floor doesn't drag 12k SVG nodes around
+  // margin) so panning a 3000-pin floor doesn't drag 12k SVG nodes around.
+  // A21: the cull says what is DRAWN and nothing else — which names have room
+  // is settled from the whole floor first (crowded, below), as the 3D map
+  // keeps the claim of a label that is off its picture
   const alwaysPinIds = useMemo(() => {
     const s = new Set<string>();
     if (focusPinId) s.add(focusPinId);
@@ -493,10 +496,14 @@ export default function MapCanvas(props: Props) {
   // two group titles closer than a text height — the two faces of a gondola,
   // zoomed out — would lie over each other: the one further right or down
   // gives way, as a shelf's own title does when the shelf is too thin for it
+  // A21: asked of every group pin of the floor, drawn or not. Asked instead
+  // of the pins in view, a title gave way to one that was off the map and
+  // took its name back the moment that one was panned in — the map's names
+  // moved with the shopper. They move with the zoom alone, as the 3D map's do
   const crowded = useMemo(() => {
     const kept: TitleBox[] = [];
     const out = new Set<string>();
-    const shown = (strips ? groupsPins : renderedPins)
+    const shown = groupsPins
       .filter((p) => groupPinIds.has(p.location.id))
       .map((p) => {
         const loc = p.location;
@@ -510,7 +517,7 @@ export default function MapCanvas(props: Props) {
       else kept.push(b);
     }
     return out;
-  }, [strips, groupsPins, renderedPins, groupPinIds, groupPinSpec, pinAnchors, elements, scale]);
+  }, [groupsPins, groupPinIds, groupPinSpec, pinAnchors, elements, scale]);
   const groupPinTitle = (loc: ProductLocation) => (crowded.has(loc.id) ? undefined : groupPinSpec(loc));
   // …and its colour follows the owning shelf's colour when the owner set one
   const groupPinColor = (loc: ProductLocation): string | undefined => groupOwnerShelf(loc)?.color || undefined;

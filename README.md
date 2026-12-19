@@ -117,6 +117,13 @@ then open http://localhost:8787.
   The item you searched for and a list's stops are written on a ground of
   their own, over the labels, and move none of them; and an eye button in the
   search box (**Labels**) takes the map's own labels off while you search.
+- **Names that stay put in 2D** — where you pan to changes no name there
+  either: on a big floor a group's title gives way to another by the floor
+  alone, never by what is on screen at the moment; the zoom alone changes it.
+- **A search that changes once** — in a store whose search goes to the
+  server, the list keeps its last answer while the next one is looked up and
+  changes when it lands: never first the store's own few items, then the
+  server's in another order. A line above the rows says it is looking.
 - **On a phone** — the item looked up is one row: its name, **＋** to add it
   to the list, and a turn that opens the rest (photo, where it is, the
   actions). The list is one row too, opened the same way, so the map keeps
@@ -325,7 +332,7 @@ bindings — so they need the SPA built first
 ```bash
 cd frontend
 npm run lint           # ESLint (flat config); react-hooks/exhaustive-deps is an error
-npm test               # 1284 tests in 98 files: coordinate transforms, hit-testing, resize/translate,
+npm test               # 1286 tests in 98 files: coordinate transforms, hit-testing, resize/translate,
                        # the pointer gestures of the 2D map and what it picks up, its place
                        # markers' icons and their reading for the 3D overlay, text labels,
                        # shelf planogram computation, element parse/serialise,

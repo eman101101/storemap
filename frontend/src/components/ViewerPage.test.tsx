@@ -112,6 +112,56 @@ describe('a store too big for its map', () => {
     expect(searchEvent).not.toHaveBeenCalled();
   });
 
+  it('A22: the list changes once for a query — the last answer stays on show until the next one lands, and the store’s own items never go up first to be replaced', async () => {
+    // the store's own item answers a query of one letter from the payload; the server answers a longer one
+    const base = payload();
+    // …and "Mild Cheddar 800g" is in the payload too: it has the letters "mi", so a list that first
+    // showed the store's own items would put it up, to take it down again for the server's answer
+    publicStore.mockResolvedValue({
+      ...base,
+      products: [...base.products, product('p-own', 'Zesty Relish 300g'), product('p-own2', 'Mild Cheddar 800g')],
+      locations: [...base.locations, pin('l-own', 'p-own'), pin('l-own2', 'p-own2')],
+    });
+    const found = (q: string, names: string[]): SearchResult[] =>
+      names.map((name, i) => ({
+        id: `${q}-${i}`, name, brand: '', sku: '', price: 1, image_url: '', category_name: 'Dairy', category_color: '#3b6fd4',
+        floor_id: 'f1', x: 3, y: 4, floor_name: 'Ground floor', location_meta: JSON.stringify({ shelfId: 'sh1', shelf_level: 1, u: 0.5 }),
+      }));
+    searchPublic.mockImplementation(async (_slug: string, q: string) => (q === 'mi' ? found(q, ['Milk 2L', 'Mild Cheddar 400g']) : q === 'mil' ? found(q, ['Milk Chocolate 200g']) : []));
+    await openView();
+    // the rows on show, by name — all of them, or none
+    const rows = () => screen.queryAllByRole('option').map((o) => o.querySelector('b')!.textContent);
+    const looking = () => screen.queryByText('Searching…');
+
+    // one letter: answered from the payload at once — the store's own item that has it
+    fireEvent.change(search(), { target: { value: 'z' } });
+    expect(rows()).toEqual(['Zesty Relish 300g']);
+    expect(looking()).toBeNull();
+
+    // two letters, nothing on show for them: the server is asked, and until it answers nothing is put up in its place
+    fireEvent.change(search(), { target: { value: 'mi' } });
+    expect(looking()).not.toBeNull();
+    expect(rows()).toEqual([]);
+    expect(screen.queryByText(/Nothing found/)).toBeNull();
+    await waitFor(() => expect(rows()).toEqual(['Milk 2L', 'Mild Cheddar 400g']));
+    expect(looking()).toBeNull();
+
+    // a third letter: that answer stays until the next one lands — never the store's own items, never "nothing found"
+    fireEvent.change(search(), { target: { value: 'mil' } });
+    expect(rows()).toEqual(['Milk 2L', 'Mild Cheddar 400g']);
+    expect(looking()).not.toBeNull();
+    expect(screen.queryByText(/Nothing found/)).toBeNull();
+    await waitFor(() => expect(rows()).toEqual(['Milk Chocolate 200g']));
+    expect(looking()).toBeNull();
+    await wait(400);
+    expect(rows()).toEqual(['Milk Chocolate 200g']); // once for that query, and no more
+
+    // back to one letter: answered from the payload, at once
+    fireEvent.change(search(), { target: { value: 'z' } });
+    expect(rows()).toEqual(['Zesty Relish 300g']);
+    expect(looking()).toBeNull();
+  });
+
   it('keeps searching in the browser, and reporting each settled search itself, while the payload holds every item', async () => {
     const whole: PublicStorePayload = { ...payload(), products_page: undefined };
     publicStore.mockResolvedValue(whole);

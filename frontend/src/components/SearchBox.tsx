@@ -75,6 +75,8 @@ export default function SearchBox({
   /** A17: the map's labels are off — the search's own switch for them */
   labelsHidden = false,
   onToggleLabels,
+  /** A22: the query typed is being looked up still — the rows on show are the last answer's */
+  searching = false,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -93,6 +95,7 @@ export default function SearchBox({
   onScan?: () => void;
   labelsHidden?: boolean;
   onToggleLabels?: () => void;
+  searching?: boolean;
 }) {
   const [activeIdx, setActiveIdx] = useState(-1);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -204,9 +207,16 @@ export default function SearchBox({
         </button>
       )}
       {open && (
-        <div className="results-drop" id="search-results" role="listbox">
+        <div className={`results-drop${searching ? ' is-searching' : ''}`} id="search-results" role="listbox" aria-busy={searching}>
+          {/* A22: the last answer stays on show while the next query is looked
+              up — said once above it, and the rows themselves wait where they are */}
+          {searching && (
+            <div className="search-status" role="status">Searching…</div>
+          )}
           {rows.length === 0 ? (
-            <div className="no-results">{value.trim() ? `Nothing found for “${value.trim()}”.` : 'Start typing to find an item or a place.'}</div>
+            searching ? null : (
+              <div className="no-results">{value.trim() ? `Nothing found for “${value.trim()}”.` : 'Start typing to find an item or a place.'}</div>
+            )
           ) : (
             rows.map((row, idx) => {
               const active = idx === activeIdx;

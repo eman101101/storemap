@@ -36,13 +36,13 @@ const run = (cx: number, cy: number, len: number, depth = 0.65): RectGeom =>
 const texts = (container: HTMLElement, content: string) =>
   [...container.querySelectorAll('text')].filter((t) => t.textContent === content);
 
-const draw = (elements: MapElement[], scale: number, extra: { pins?: { location: ProductLocation; product: Product }[]; showLabels?: boolean; focusPinId?: string; selectedId?: string } = {}) =>
+const draw = (elements: MapElement[], scale: number, extra: { pins?: { location: ProductLocation; product: Product }[]; showLabels?: boolean; focusPinId?: string; selectedId?: string; viewport?: { scale: number; tx: number; ty: number } } = {}) =>
   render(
     <MapCanvas
       floor={floor}
       elements={elements}
       pins={extra.pins ?? []}
-      viewport={{ scale, tx: 0, ty: 0 }}
+      viewport={extra.viewport ?? { scale, tx: 0, ty: 0 }}
       onViewport={() => {}}
       showDepartments
       showLabels={extra.showLabels}
@@ -371,6 +371,43 @@ describe('MapCanvas names', () => {
     expect(texts(close, 'Berries & Grapes')).toHaveLength(0); // the lower lies over it at this zoom
 
     const apart = draw([back, front], 40, { pins }); // 12 px: clear of each other
+    expect(texts(apart, 'Melons & Citrus')).toHaveLength(1);
+    expect(texts(apart, 'Berries & Grapes')).toHaveLength(1);
+  });
+
+  it('A21: which of two crowded group titles gives way is the floor’s to say — where the shopper pans changes none of it, only the zoom', () => {
+    // a heavy floor: more pins than the map draws at once, so it culls them to what is in view, and 2 m past
+    // it. Two display tables 3.6 m apart, each with its pin near the table's front edge so its name is set
+    // above it — and the two names overlie each other at 24 px to the metre. The one further left keeps its
+    // name, and keeps it wherever on the floor the map is looking
+    const table = (id: string, x: number, label: string) => shelf(id, { x, y: 4, w: 1.6, h: 2, rot: 0 }, label, 'Fresh Produce', '#55a64f');
+    const melons = table('melons', 5, 'Melons & Citrus');
+    const berries = table('berries', 8.6, 'Berries & Grapes');
+    const group = (id: string, x: number, name: string) => ({
+      location: {
+        id, product_id: id, floor_id: 'f1', x: x + 0.8, y: 5.9, rot: 0,
+        meta: JSON.stringify({ groupPin: 1, pinW: 2, pinH: 0.3 }),
+      } as ProductLocation,
+      product: { id, name, category_color: '#55a64f' } as Product,
+    });
+    const filler = (i: number) => ({
+      location: { id: `f${i}`, product_id: `f${i}`, floor_id: 'f1', x: 60, y: 60, rot: 0, meta: '{}' } as ProductLocation,
+      product: { id: `f${i}`, name: 'An item', category_color: '#55a64f' } as Product,
+    });
+    const pins = [group('loc1', 5, 'Cantaloupe'), group('loc2', 8.6, 'Blueberries'), ...Array.from({ length: 601 }, (_, i) => filler(i))];
+
+    const both = draw([melons, berries], 24, { pins });
+    expect(texts(both, 'Melons & Citrus')).toHaveLength(1);
+    expect(texts(both, 'Berries & Grapes')).toHaveLength(0);
+
+    // panned right until the first table's pin is off the map, further than the 2 m the cull keeps: its pin
+    // is not drawn — and the second, on screen now, still goes without its name
+    const panned = draw([melons, berries], 24, { pins, viewport: { scale: 24, tx: -205, ty: 0 } });
+    expect(texts(panned, 'Melons & Citrus')).toHaveLength(0);
+    expect(texts(panned, 'Berries & Grapes')).toHaveLength(0);
+
+    // zoomed in far enough to part the two names: both are written
+    const apart = draw([melons, berries], 60, { pins });
     expect(texts(apart, 'Melons & Citrus')).toHaveLength(1);
     expect(texts(apart, 'Berries & Grapes')).toHaveLength(1);
   });

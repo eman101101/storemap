@@ -615,6 +615,11 @@ html[data-mode='dark'] .tool-rail .tool-btn.danger:not(:disabled):hover { backgr
 .result-item .rname span { font-size: 12px; color: var(--ink-soft); }
 .result-item .rgo { flex-shrink: 0; }
 .no-results { color: var(--ink-soft); font-size: 13.5px; text-align: center; padding: 20px 10px; }
+/* A22: the last answer stays on show while the next query is looked up — said
+   once above the rows, which wait where they are, a little dimmed */
+.search-status { color: var(--ink-soft); font-size: 12.5px; text-align: center; padding: 6px 10px 2px; }
+.result-item { transition: opacity 0.15s; }
+.results-drop.is-searching .result-item { opacity: 0.55; }
 /* a place in the store (an aisle, a department, an area, a shelf group) above the items: a square
    swatch where an item has its round dot, and what it is on the right */
 .result-item.section-item { background: var(--chip); }
