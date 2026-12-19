@@ -197,6 +197,8 @@ export function GlossaryModal({ onClose }: { onClose: () => void }) {
         <dd>Pans the 3D camera along the view's screen axes — one tap glides a step.</dd>
         <dt>Zoom in / Zoom out</dt>
         <dd>Steps the camera closer or farther. The mouse wheel also zooms in both views.</dd>
+        <dt>Labels by zoom (Aa)</dt>
+        <dd>The map is read in sections as it is zoomed: its departments, then its aisles, then the shelves’ titles, then what is on them. The key shows which is open where the map stands, and takes the map to any of them — step through them to check that each reads.</dd>
         <dt>Re center ⤢</dt>
         <dd>Refit the camera so the whole floor is on screen.</dd>
         <dt>⌨ Controls</dt>

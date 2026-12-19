@@ -377,6 +377,10 @@ export default function HeroShowcase({ loads, onRetry }: { loads: Record<string,
             camera={cam}
             onCamera={onCamera}
             theme={sceneTheme}
+            // A16: this canvas is a third of a shopper's map, and its labels
+            // would wait for a zoom it never reaches — they are judged as the
+            // map's are, at the height a shopper's map has
+            zoomHeight={800}
             wheelZoom="ctrl"
             touchAction="pan-y"
             onUnavailable={() => setGlFailed(true)}

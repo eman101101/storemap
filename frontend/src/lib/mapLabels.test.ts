@@ -59,14 +59,25 @@ describe('shelfTitle — how a shelf carries its name', () => {
     expect((tight as { size: number }).size * 20).toBeCloseTo((5.5 * 20 - 6) / (16 * 0.56), 5);
   });
 
+  it('waits for the sections’ zoom (A16): a shelf deep enough to hold its name at a floor’s full view goes without it there', () => {
+    const wall = { x: 0, y: 0, w: 12, h: 2, rot: 0 };
+    expect(shelfTitle(wall, 'Meat', 12.5 / 13, 13)).toBe('hidden');
+    expect(shelfTitle(wall, 'Meat', 12.5 / 14, 14)).toEqual({ size: 12.5 / 14, rotate: 0 });
+    // a display table's name is a section's too: "Melons" fits this one's width from 8 px to a metre
+    const table = { x: 0, y: 0, w: 3.4, h: 2.8, rot: 0 };
+    expect(shelfTitle(table, 'Melons', 12.5 / 13, 13)).toBe('hidden');
+    expect(shelfTitle(table, 'Melons', 12.5 / 14, 14)).toEqual({ size: 12.5 / 14, rotate: 0 });
+  });
+
   it('is hidden while the shelf is too thin on screen to hold it', () => {
     expect(TITLE_MIN_PX).toBe(8);
-    expect(shelfTitle(run(10, 5, 8.5), 'Chips & Pretzels', 12.5 / 10, 10)).toBe('hidden'); // 6.5 px deep
+    // 14 px per metre: past the sections' zoom, so the shelf's depth alone decides
+    expect(shelfTitle(run(10, 5, 8.5), 'Chips & Pretzels', 12.5 / 14, 14)).toBe('hidden'); // 6.5 px deep
     // the run leaves 7.5 px for a letter height: hidden; 8.07 px: written
-    expect(shelfTitle({ x: 0, y: 0, w: 4.8, h: 2, rot: 0 }, 'x'.repeat(10), 12.5 / 10, 10)).toBe('hidden');
-    const just = shelfTitle({ x: 0, y: 0, w: 5.12, h: 2, rot: 0 }, 'x'.repeat(10), 12.5 / 10, 10);
+    expect(shelfTitle({ x: 0, y: 0, w: 3.43, h: 2, rot: 0 }, 'x'.repeat(10), 12.5 / 14, 14)).toBe('hidden');
+    const just = shelfTitle({ x: 0, y: 0, w: 3.657, h: 2, rot: 0 }, 'x'.repeat(10), 12.5 / 14, 14);
     expect(just).not.toBe('hidden');
-    expect((just as { size: number }).size * 10).toBeCloseTo((5.12 * 10 - 6) / (10 * 0.56), 5);
+    expect((just as { size: number }).size * 14).toBeCloseTo((3.657 * 14 - 6) / (10 * 0.56), 5);
   });
 
   it('is hidden when the name cannot fit the run even at the smallest size', () => {

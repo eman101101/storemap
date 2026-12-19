@@ -32,6 +32,8 @@ import { useAuth } from '../contexts';
 import { useTheme } from '../theme';
 import ThemeSettings from './ThemeSettings';
 import { ReportModal } from './ReportModal';
+import LabelZoomKey, { sectionsOfFloor, useReportedZoom } from './LabelZoomKey';
+import { sectionAt } from '../lib/labelZoom';
 import { t as tv, tLower, withArticle } from '../lib/vocab';
 
 interface Pin {
@@ -167,8 +169,13 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   const [offline, setOffline] = useState(!navigator.onLine);
   // owned here so toggling 2D↔3D keeps the 3D angle
   const [cam3d, setCam3d] = useState<Camera3D | null>(null);
-  // 2D programmatic zoom (the ＋/− pad) — MapCanvas animates the glide
-  const [zoomCmd, setZoomCmd] = useState<{ k: number; seq: number } | null>(null);
+  // 2D programmatic zoom (the ＋/− pad) — MapCanvas animates the glide. A16:
+  // the labels key names a zoom to land at instead (`to`, pixels to a metre)
+  const [zoomCmd, setZoomCmd] = useState<{ k?: number; to?: number; seq: number } | null>(null);
+  // A16: the labels key's "Departments" is the fitted view — both maps refit on a new signal
+  const [fitSignal, setFitSignal] = useState(0);
+  // …and in 3D the map tells the zoom of each frame; only the section it is in is kept in state
+  const reportedZoom = useReportedZoom();
   // Phone layout: the layers under the top bar hang from the bar's REAL bottom
   // edge, measured and published as a CSS variable on the map. Its height
   // moves with wrapping, touch targets and the safe area — a hard-coded offset
@@ -651,6 +658,15 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
   // the store's sections — its aisles, departments, areas and shelf groups — and those answering the search
   const sections = useMemo(() => (floor ? buildSections(floorEls, ownPins) : []), [floor, floorEls, ownPins]);
   const sectionHits = useMemo(() => searchSections(sections, search), [sections, search]);
+  // A16: the label sections this floor has — the key lists no aisles for a shop with none
+  const labelSections = useMemo(
+    () => sectionsOfFloor({
+      aisles: floorEls.some((e) => e.type === 'aisle' && !!e.label.trim()),
+      sections: floorEls.some((e) => e.type === 'shelf' && !!e.label.trim()),
+      items: floorPins.some((p) => locationFlags(p.location).groupPin),
+    }),
+    [floorEls, floorPins]
+  );
 
   const shelfById = useCallback(
     (id: string | null | undefined): MapElement | null =>
@@ -1154,6 +1170,8 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
               onCamera={setCam3d}
               theme={sceneTheme}
               zoomCommand={zoomCmd ?? undefined}
+              fitSignal={fitSignal}
+              onZoom={reportedZoom.report}
               onUnavailable={glUnavailable}
               onElementClick={(el) => el.type === 'shelf' && tapShelf(el.id)}
               onPinClick={onPinTap}
@@ -1175,6 +1193,7 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
             onElementClick={(el) => el.type === 'shelf' && tapShelf(el.id)}
             onPinClick={onPinTap}
             zoomCommand={zoomCmd ?? undefined}
+            fitSignal={fitSignal}
             fit={mapFit}
           />
         )}
@@ -1186,7 +1205,17 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
           ) : (
             <CameraToggle onOpen={() => setCamPadOpen(true)} />
           ))}
-          <ZoomPad onZoom={(dir) => setZoomCmd({ k: dir > 0 ? 1.3 : 0.77, seq: (zoomCmd?.seq ?? 0) + 1 })} />
+          {/* A16: the labels-by-zoom key over the zoom buttons, on either map. In
+              3D the zoom is the one the map reports; in 2D it is the viewport's */}
+          <div className="zoom-stack">
+            <LabelZoomKey
+              current={view3d ? reportedZoom.section : sectionAt(viewport.scale)}
+              sections={labelSections}
+              onZoomTo={(ppm) => setZoomCmd({ to: ppm, seq: (zoomCmd?.seq ?? 0) + 1 })}
+              onFit={() => setFitSignal((n) => n + 1)}
+            />
+            <ZoomPad onZoom={(dir) => setZoomCmd({ k: dir > 0 ? 1.3 : 0.77, seq: (zoomCmd?.seq ?? 0) + 1 })} />
+          </div>
           {/* only where it makes a difference: a small store stocks every shelf as it is —
               and not at all while shelf photos are off for now (A12) */}
           {view3d && SHELF_STOCKING && floorPins.length > HEAVY_PINS && (

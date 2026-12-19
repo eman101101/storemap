@@ -6,6 +6,7 @@
 import type { MapElement, RectGeom } from '../types';
 import { labelHidden, labelScaleOf } from '../types';
 import type { WorldPt } from './geometry';
+import { LABEL_ZOOM } from './labelZoom';
 
 /** Does a rect's name fit across its middle? — a box-like fixture's rule (a
  *  zone, a display table): the name has to be narrower than the rect is deep
@@ -25,10 +26,15 @@ export const TITLE_MIN_PX = 8;
  * read: zoomed out a floor shows departments, zoomed in, groups. A shelf about
  * as deep as it is long (a display table) has its name across its middle, when
  * the name fits the shelf's width on screen. `rotate` is in the rect's own frame.
+ *
+ * A16: a title is the SECTIONS of a floor, and waits for their zoom — a shelf
+ * deep enough to hold its name at a floor's full view goes without it there,
+ * and its department stands in (deptBadges).
  */
 export function shelfTitle(
   r: RectGeom, label: string, fs: number, scale: number
 ): { size: number; rotate: number } | 'hidden' | null {
+  if (scale < LABEL_ZOOM.sections) return 'hidden';
   const across = Math.min(r.w, r.h);
   const run = Math.max(r.w, r.h);
   if (run < across * 1.3) {

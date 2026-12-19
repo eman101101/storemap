@@ -51,7 +51,7 @@ const draw = (elements: MapElement[], scale: number, extra: { pins?: { location:
 describe('shelfTitle — a long shelf carries its name along it', () => {
   it('is hidden while the shelf is too thin on screen to hold it, and shrinks with the shelf', () => {
     const vertical = run(10, 5, 8.5);
-    expect(shelfTitle(vertical, 'Chips & Pretzels', 12.5 / 10, 10)).toBe('hidden'); // 6.5 px deep
+    expect(shelfTitle(vertical, 'Chips & Pretzels', 12.5 / 14, 14)).toBe('hidden'); // 6.5 px deep
     const near = shelfTitle(vertical, 'Chips & Pretzels', 12.5 / 20, 20);
     expect(near).not.toBe('hidden');
     expect((near as { size: number }).size * 20).toBeCloseTo(0.65 * 20 * 0.72, 5); // the depth decides, not the 12.5 px default
@@ -126,7 +126,8 @@ describe('MapCanvas names', () => {
       shelf('w', run(10, 5, 8.5), 'Chips & Pretzels', 'Snacks & Candy'),
       shelf('e', run(10.65, 5, 8.5), 'Candy & Chocolate', 'Snacks & Candy'),
     ];
-    const far = draw(elements, 10);
+    // 14 px per metre: the sections are open, and the shelf is still too thin for its name
+    const far = draw(elements, 14);
     expect(texts(far, 'Chips & Pretzels')).toHaveLength(0);
     // the two faces of the gondola are named once, along the pair — where their own titles
     // will be, turned the same way — so zooming never turns the text over
@@ -135,7 +136,7 @@ describe('MapCanvas names', () => {
     expect(badges[0]!.getAttribute('x')).toBe('10.325'); // the pair spans 9.675..10.975
     expect(badges[0]!.getAttribute('y')).toBe('5'); // over the middle of the run
     expect(badges[0]!.getAttribute('transform')).toBe('rotate(-90 10.325 5)'); // reading upward
-    expect(Number(badges[0]!.getAttribute('font-size')) * 10).toBeCloseTo(11 * 10 / 13.2, 5); // a little smaller at this zoom
+    expect(Number(badges[0]!.getAttribute('font-size')) * 14).toBeCloseTo(11, 5); // as wide as a badge is
 
     const near = draw(elements, 20);
     expect(texts(near, 'Chips & Pretzels')).toHaveLength(1);
@@ -143,11 +144,22 @@ describe('MapCanvas names', () => {
     expect(texts(near, 'Snacks & Candy')).toHaveLength(0); // the titles say more than the department does
   });
 
+  it('A16: a shelf’s title waits for the sections’ zoom — deep enough to hold it or not — and its department stands in', () => {
+    // Walmart’s full view in 2D is 13 px to a metre: a 2 m shelf is 26 px deep there, and went unnamed
+    const deep = [shelf('w', { x: 2, y: 3, w: 12, h: 2, rot: 0 }, 'Ground Meat & Pork', 'Meat & Seafood', '#d93a42')];
+    const full = draw(deep, 13);
+    expect(texts(full, 'Ground Meat & Pork')).toHaveLength(0);
+    expect(texts(full, 'Meat & Seafood')).toHaveLength(1); // the floor’s directory, in place of titles
+    const step = draw(deep, 14);
+    expect(texts(step, 'Ground Meat & Pork')).toHaveLength(1);
+    expect(texts(step, 'Meat & Seafood')).toHaveLength(0);
+  });
+
   it('gives a display table its title or its department’s badge, never both', () => {
     // about as deep as it is long: the title sits across its middle once it fits, until then the badge names the department
     const table = (scale: number) => draw([shelf('t', { x: 2, y: 2, w: 4.5, h: 4.1, rot: 0 }, 'Root Vegetables', 'Fresh Produce', '#55a64f')], scale);
-    expect(texts(table(12), 'Root Vegetables')).toHaveLength(0);
-    expect(texts(table(12), 'Fresh Produce')).toHaveLength(1);
+    expect(texts(table(14), 'Root Vegetables')).toHaveLength(0);
+    expect(texts(table(14), 'Fresh Produce')).toHaveLength(1);
     expect(texts(table(30), 'Root Vegetables')).toHaveLength(1);
     expect(texts(table(30), 'Fresh Produce')).toHaveLength(0);
   });
@@ -160,12 +172,12 @@ describe('MapCanvas names', () => {
         label: 'Produce', color: '#55a64f', meta: JSON.stringify({ department: department ?? 'Produce' }), z_index: 0,
       });
     const table = shelf('t', { x: 2, y: 2, w: 2.9, h: 2.6, rot: 0 }, 'Melons & Citrus', 'Fresh Produce', '#55a64f');
-    expect(texts(draw([area('Fresh Produce'), table], 12), 'Fresh Produce')).toHaveLength(0);
-    expect(texts(draw([area(null), table], 12), 'Fresh Produce')).toHaveLength(1); // an area of another name leaves the badge
+    expect(texts(draw([area('Fresh Produce'), table], 14), 'Fresh Produce')).toHaveLength(0);
+    expect(texts(draw([area(null), table], 14), 'Fresh Produce')).toHaveLength(1); // an area of another name leaves the badge
     // an area is often a tint and a named piece: the tint alone speaks for the shelves it covers
     const tint = area('Fresh Produce');
-    expect(texts(draw([{ ...tint, label: '' }, table], 12), 'Fresh Produce')).toHaveLength(0);
-    expect(texts(draw([shelf('f', { x: 2, y: 6, w: 8, h: 1.3, rot: 0 }, 'Frozen Pizza', 'Frozen', '#5db1ec'), table], 12), 'Fresh Produce')).toHaveLength(1);
+    expect(texts(draw([{ ...tint, label: '' }, table], 14), 'Fresh Produce')).toHaveLength(0);
+    expect(texts(draw([shelf('f', { x: 2, y: 6, w: 8, h: 1.3, rot: 0 }, 'Frozen Pizza', 'Frozen', '#5db1ec'), table], 14), 'Fresh Produce')).toHaveLength(1);
   });
 
   it('names each face of a gondola beside that face, and slides clear of the aisle’s own name', () => {
@@ -189,8 +201,10 @@ describe('MapCanvas names', () => {
 
     // an aisle's name stands in the aisle the east badge reaches into: the badge slides along its
     // run, away from it; the west badge, clear of the aisle, stays over the middle
+    // (17 m of strip: at this zoom its sign has no room along it, so it is named. A16: where an
+    // aisle IS signed, a shelf whose department the sign names goes without its badge altogether)
     const aisle = parseElement({
-      id: 'a2', floor_id: 'f1', type: 'aisle', shape: 'polyline', geometry: JSON.stringify([[12, 0], [12, 24]]), label: 'Aisle 2', color: '', meta: '', z_index: 0,
+      id: 'a2', floor_id: 'f1', type: 'aisle', shape: 'polyline', geometry: JSON.stringify([[12, 3.5], [12, 20.5]]), label: 'Aisle 2', color: '', meta: '', z_index: 0,
     });
     const beside = draw([...gondola, aisle], 10);
     expect(badge(beside, 'Snacks & Candy').getAttribute('y')).toBe('12');
@@ -286,8 +300,8 @@ describe('MapCanvas names', () => {
       product: { id, name: 'Sea Salt Crisps 150g', category_color: '#e2663a' } as Product,
     });
     // too thin on screen for a title: none on the pin either — the department's badge names it
-    expect(texts(draw([shelfEl], 10, { pins: [pin('loc1')] }), 'Chips & Pretzels')).toHaveLength(0);
-    expect(texts(draw([shelfEl], 10, { pins: [pin('loc1')] }), 'Snacks & Candy')).toHaveLength(1);
+    expect(texts(draw([shelfEl], 14, { pins: [pin('loc1')] }), 'Chips & Pretzels')).toHaveLength(0);
+    expect(texts(draw([shelfEl], 14, { pins: [pin('loc1')] }), 'Snacks & Candy')).toHaveLength(1);
     // wide enough: the shelf's own title is on the map, in the same words — the pin adds no second copy
     expect(texts(draw([shelfEl], 20, { pins: [pin('loc1')] }), 'Chips & Pretzels')[0]!.getAttribute('transform')).toBe('rotate(180 10 5)');
 
@@ -297,32 +311,40 @@ describe('MapCanvas names', () => {
       id: 'b', floor_id: 'f1', type: 'shelf', shape: 'rect', geometry: JSON.stringify(run(10, 5, 8.5)),
       label: 'Chips', color: '#e2663a', meta: JSON.stringify({ department: 'Snacks & Candy', groupName: 'Chips & Pretzels' }), z_index: 1,
     });
-    const both = draw([named], 20, { pins: [pin('loc2')] });
+    // A16: a group's title is the ITEMS of a floor, and waits for their zoom: the shelf's own
+    // title is on the map at 20, and the group's name beside it only from 24
+    const early = draw([named], 20, { pins: [pin('loc2')] });
+    expect(texts(early, 'Chips')).toHaveLength(1);
+    expect(texts(early, 'Chips & Pretzels')).toHaveLength(0);
+    expect(texts(early, 'Snacks & Candy')).toHaveLength(0); // the shelf's own title stands for it
+    const both = draw([named], 24, { pins: [pin('loc2')] });
     expect(texts(both, 'Chips')).toHaveLength(1); // along the shelf
     const [group] = texts(both, 'Chips & Pretzels');
     expect(group!.getAttribute('transform')).toBe('rotate(-90 10 5)');
-    expect(Number(group!.getAttribute('font-size')) * 20).toBeCloseTo(0.65 * 20 * 0.72, 5);
+    expect(Number(group!.getAttribute('font-size')) * 24).toBeCloseTo(0.65 * 24 * 0.72, 5);
   });
 
   it('keeps only one of two group titles that would lie over each other, until zoomed in far enough to part them', () => {
-    // two display tables, 0.5 m apart: a table's name is set at full size above its pin whatever the zoom, so
-    // here it falls to the titles to keep off each other — the lower one gives way until the zoom parts them
-    const table = (id: string, y: number, label: string) => shelf(id, { x: 5, y, w: 2, h: 2, rot: 0 }, label, 'Fresh Produce', '#55a64f');
+    // two display tables, 0.3 m apart: a table's name is set at full size above its pin whatever the zoom, so
+    // here it falls to the titles to keep off each other — the lower one gives way until the zoom parts them.
+    // Both are past the sections' zoom and short of the items': the shelf's own title is too wide for the
+    // table, so each group's name stands in for it
+    const table = (id: string, y: number, label: string) => shelf(id, { x: 5, y, w: 1.6, h: 2, rot: 0 }, label, 'Fresh Produce', '#55a64f');
     const back = table('melons', 4, 'Melons & Citrus');
-    const front = table('berries', 6.5, 'Berries & Grapes');
+    const front = table('berries', 6.3, 'Berries & Grapes');
     const group = (id: string, y: number) => ({
       location: {
-        id, product_id: id, floor_id: 'f1', x: 6, y, rot: 0,
+        id, product_id: id, floor_id: 'f1', x: 5.8, y, rot: 0,
         meta: JSON.stringify({ groupPin: 1, pinW: 2, pinH: 0.3 }),
       } as ProductLocation,
       product: { id, name: 'Cantaloupe', category_color: '#55a64f' } as Product,
     });
-    const pins = [group('loc1', 5.9), group('loc2', 6.6)];
-    const close = draw([back, front], 10, { pins }); // the two names 5 px apart
+    const pins = [group('loc1', 5.9), group('loc2', 6.4)];
+    const close = draw([back, front], 24, { pins }); // the two names 7 px apart
     expect(texts(close, 'Melons & Citrus')).toHaveLength(1); // the upper keeps its name
     expect(texts(close, 'Berries & Grapes')).toHaveLength(0); // the lower lies over it at this zoom
 
-    const apart = draw([back, front], 22, { pins }); // 11 px: clear of each other
+    const apart = draw([back, front], 40, { pins }); // 12 px: clear of each other
     expect(texts(apart, 'Melons & Citrus')).toHaveLength(1);
     expect(texts(apart, 'Berries & Grapes')).toHaveLength(1);
   });
@@ -352,7 +374,40 @@ describe('A13: an aisle’s sign in 2D — its number and what it holds, where i
     // 5 m at 20 px to a metre: 92 px of room — its name still; at 40, its sign, whole
     expect(texts(draw([short, ...lined], 20), 'AISLE 2')).toHaveLength(1);
     expect(texts(draw([short, ...lined], 40), '2 · Dairy · Pet Care')).toHaveLength(1);
-    // and never far out: under four pixels to a metre a long strip keeps the name
+    // and never far out: under seven pixels to a metre a long strip keeps the name
     expect(texts(draw([aisle([[0, 5], [19, 5]]), ...lined], 3), 'AISLE 2')).toHaveLength(1);
+  });
+
+  it('A16: writes no badge over an aisle’s sign — a shelf beside an aisle whose sign names its department goes without one', () => {
+    // two thin runs a sign's aisle crosses: too thin for their own titles at any zoom here
+    const strip = aisle([[12, 0.75], [12, 23.25]]);
+    const faces = [
+      shelf('w', { x: 0, y: 11.8, w: 24, h: 0.2, rot: 0 }, 'Paper Towels', 'Paper & Cleaning'),
+      shelf('e', { x: 0, y: 12.0, w: 24, h: 0.2, rot: 0 }, 'Bleach', 'Paper & Cleaning'),
+    ];
+    // named, not signed: the department's badge stands in for the titles
+    expect(texts(draw([...faces, strip], 6.9), 'AISLE 2')).toHaveLength(1);
+    expect(texts(draw([...faces, strip], 6.9), 'Paper & Cleaning')).toHaveLength(1);
+    // signed "2 · Paper": the sign says it, and no badge is written over it
+    const near = draw([...faces, strip], 30);
+    expect(texts(near, '2 · Paper')).toHaveLength(1);
+    expect(texts(near, 'Paper & Cleaning')).toHaveLength(0);
+    expect(texts(near, 'Paper Towels')).toHaveLength(0);
+  });
+
+  it('A16: an aisle’s name waits for three pixels to a metre — a floor of numbered aisles no longer writes them all over one another', () => {
+    // Home Depot’s full view on a phone is 2.2 px to a metre: its strips are 10 px apart there
+    expect(texts(draw([aisle([[2, 5], [14, 5]]), ...lined], 2.9), 'AISLE 2')).toHaveLength(0);
+    expect(texts(draw([aisle([[2, 5], [14, 5]]), ...lined], 2.9), '2 · Dairy · Pet Care')).toHaveLength(0);
+    expect(texts(draw([aisle([[2, 5], [14, 5]]), ...lined], 3), 'AISLE 2')).toHaveLength(1);
+    // and the sign is the nearer step: a strip with room for the sign keeps the name until seven
+    const room = [aisle([[2, 5], [14, 5]]), lined[0]!]; // "2 · Dairy" wants 70 px; the strip has 77
+    expect(texts(draw(room, 6.9), 'AISLE 2')).toHaveLength(1);
+    expect(texts(draw(room, 6.9), '2 · Dairy')).toHaveLength(0);
+    expect(texts(draw(room, 7), '2 · Dairy')).toHaveLength(1);
+    // an aisle drawn as a box (a rect) waits the same way; one deep enough to hold its name across it
+    const strip = parseElement({ id: 'r', floor_id: 'f1', type: 'aisle', shape: 'rect', geometry: JSON.stringify({ x: 0, y: 4, w: 20, h: 6, rot: 0 }), label: 'Aisle 5', color: '', meta: '{}', z_index: 0 });
+    expect(texts(draw([strip], 2.9), 'Aisle 5')).toHaveLength(0);
+    expect(texts(draw([strip], 3), 'Aisle 5')).toHaveLength(1);
   });
 });

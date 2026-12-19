@@ -158,6 +158,26 @@ describe('useCameraCommands — the zoom pad', () => {
     glide();
     expect(distances(moves).at(-1)).toBe(290);
   });
+
+  it('A16: a zoom named by `to` lands where the floor under the eye is that many pixels to a metre, and no nearer than the near stop', () => {
+    // this canvas is 600 px high: twenty pixels to a metre is the eye 32.2 m out
+    const { moves } = commands({ zoomCommand: { to: 20, seq: 1 } });
+    glide();
+    expect(distances(moves).length).toBeGreaterThan(10); // a glide, like the pad's
+    expect(distances(moves).at(-1)).toBeCloseTo(300 / Math.tan((25 * Math.PI) / 180) / 20, 9);
+    expect(moves.mock.lastCall![0]).toEqual({ ...CAM, dist: 300 / Math.tan((25 * Math.PI) / 180) / 20 });
+    const tooNear = commands({ zoomCommand: { to: 10_000, seq: 1 } });
+    glide();
+    expect(distances(tooNear.moves).at(-1)).toBe(DIST_MIN);
+  });
+
+  it('A16: a zoom named under the floor’s fitted view is that view — a small shop is not shrunk to show its aisles', () => {
+    const shop: Floor = { ...floor, width_m: 16, height_m: 13 };
+    const fitted = fitCamera(shop, SIZE.w / SIZE.h).dist;
+    const { moves } = commands({ floor: shop, zoomCommand: { to: 3.6, seq: 1 } }); // the aisles' jump
+    glide();
+    expect(distances(moves).at(-1)).toBeCloseTo(fitted, 9);
+  });
 });
 
 describe('useCameraCommands — a selection made elsewhere', () => {

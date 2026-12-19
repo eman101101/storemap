@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import { drawOverlay, type AisleHit, type Camera3D, type MapTheme, type Pin3D, type PinHit } from '../../lib/render3d';
+import { DEFAULT_FOV } from '../../lib/camera3d';
 import type { AisleSign } from '../../lib/aisleInfo';
 import type { GlScene } from '../../lib/threeScene';
 import type { MapElement } from '../../types';
@@ -14,7 +15,7 @@ import type { MapSize } from './useGlScene';
 
 export function useSceneFrame({
   sceneRef, size, overlayContext, camRef, hitsRef, drawRef, requestDraw,
-  cam, images, elements, route, pins, tripStops, theme, edit, selectedId, hoverPick, ready, failed, aisleSigns,
+  cam, images, elements, route, pins, tripStops, theme, edit, selectedId, hoverPick, ready, failed, aisleSigns, onZoom, zoomHeight,
 }: {
   sceneRef: RefObject<GlScene | null>;
   size: MapSize;
@@ -37,6 +38,12 @@ export function useSceneFrame({
   selectedId?: string | null;
   /** A13: what each aisle's sign says, by element id. */
   aisleSigns?: Map<string, AisleSign>;
+  /** A16: the view's zoom, told as each frame is drawn — pixels to a metre of
+   *  floor where the camera looks. */
+  onZoom?: (ppm: number) => void;
+  /** A16: the canvas height the labels' zoom is judged by, where that is not
+   *  the canvas's own (a map drawn small). */
+  zoomHeight?: number;
   /** edit mode: the element id a click would select — the overlay strokes its preview outline. */
   hoverPick: string | null;
   ready: boolean;
@@ -44,8 +51,10 @@ export function useSceneFrame({
 }) {
   // what a frame shows, read as it is drawn: the drawing keeps one identity,
   // so the effects and listeners that ask for frames need not be bound to a render
-  const latest = useRef({ size, elements, route, pins, tripStops, theme, edit, selectedId, hoverPick, aisleSigns });
-  latest.current = { size, elements, route, pins, tripStops, theme, edit, selectedId, hoverPick, aisleSigns };
+  const latest = useRef({ size, elements, route, pins, tripStops, theme, edit, selectedId, hoverPick, aisleSigns, zoomHeight });
+  latest.current = { size, elements, route, pins, tripStops, theme, edit, selectedId, hoverPick, aisleSigns, zoomHeight };
+  const onZoomRef = useRef(onZoom);
+  onZoomRef.current = onZoom;
 
   /** One frame: the raster, then the overlay over it — labels, markers, hit
    *  positions — on the transparent canvas above. */
@@ -53,10 +62,13 @@ export function useSceneFrame({
     const overlay = overlayContext(latest.current.size);
     if (!overlay) return;
     const { ctx, dpr } = overlay;
-    const { size, elements, route, pins, tripStops, theme, edit, selectedId, hoverPick, aisleSigns } = latest.current;
+    const { size, elements, route, pins, tripStops, theme, edit, selectedId, hoverPick, aisleSigns, zoomHeight } = latest.current;
     const c = camRef.current;
     const scene = sceneRef.current;
     if (scene) scene.render(c, size.w, size.h, dpr);
+    // A16: the zoom where the camera looks, as this frame has it — the parent's
+    // labels key reads it to know which section is open
+    onZoomRef.current?.(size.h / 2 / Math.tan((c.fov ?? DEFAULT_FOV) / 2) / c.dist);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, size.w, size.h);
     hitsRef.current = drawOverlay(ctx, size.w, size.h, c, elements, {
@@ -68,6 +80,7 @@ export function useSceneFrame({
       selectedId: edit ? selectedId : null,
       hoverId: edit ? hoverPick : null,
       aisleSigns,
+      zoomHeight,
     }, theme);
     // photos that arrived are drawn a frame's worth at a time: each frame draws more
     if (scene && scene.setPhotos(images, requestDraw)) requestDraw();

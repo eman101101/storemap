@@ -12,7 +12,8 @@ import { type MapTheme, TYPE_COLOR } from './mapColors';
 import { type WorldPt, polyMidpoint, polyPoints } from './geometry';
 import { placeGlyph, placeMarker } from './placeSymbols';
 import { MARKER_SIZE, strokeIcon } from './markerIcons';
-import { aisleIcon, SIGN_MIN_PPM, type AisleSign } from './aisleInfo';
+import { aisleIcon, type AisleSign } from './aisleInfo';
+import { LABEL_ZOOM } from './labelZoom';
 import { isTextLabel, type MapElement, labelHidden, labelScaleOf } from '../types';
 
 export interface Pin3D {
@@ -65,19 +66,21 @@ export interface SceneInput {
   /** A13: what each aisle's sign says, by element id — its number and what it
    *  holds (aisleSign). Without one an aisle keeps its name. */
   aisleSigns?: Map<string, AisleSign>;
+  /** A16: the canvas height this map's zoom is judged by, where it is not the
+   *  canvas's own. A map drawn small — the homepage's showcase — would open
+   *  its sections a step or three later than the map it shows, at its size. */
+  zoomHeight?: number;
   /** Stroke a selection outline around this element's cap (3D selection). */
   selectedId?: string | null;
   /** Stroke a subtler preview outline around this element (hover picking). */
   hoverId?: string | null;
 }
 
-/** Labels have a nominal size of 260 / depth px (clamped to at least 8.5).
- *  Under these nominal sizes there is no room for them: a shelf's name
- *  (written on the floor along it) appears closer than ~36 m. */
-const SHELF_LABEL_MIN_PX = 7.2;
+/** Labels have a nominal size of 260 / depth px (clamped to at least 8.5) —
+ *  how large each is written, once the zoom has let it in (lib/labelZoom). */
 
-/** An aisle's name is written on the floor along it at any distance — the way
- *  the 2D map has it — and never smaller than this. */
+/** An aisle's name is written on the floor along it — the way the 2D map has
+ *  it — and never smaller than this. */
 const AISLE_NAME_MIN_PX = 10;
 
 /** How much of its font size a name in capitals inks (no descenders). Its box
@@ -120,6 +123,9 @@ export function drawOverlay(
 ): SceneHits {
   const hits: SceneHits = { pins: [], aisles: [] };
   const pitchSin = Math.sin(cam.pitch);
+  // the height the zoom of each label is judged by (A16): the canvas's own, or
+  // the one a map drawn small is judged as if it had
+  const zoomH = input.zoomHeight ?? h;
   // what the markers take on screen — the names written on the floor below
   // yield to them rather than printing over a marker or its label
   const occupied: LabelSpot[] = [];
@@ -218,11 +224,17 @@ export function drawOverlay(
     const top = project(cam, w, h, { x: mid.x, y: mid.y, z: 2.3 });
     if (!base || !top) continue;
     const labelled = !!el.label && !labelHidden(el);
+    // A16: an aisle's name is the AISLES of a floor, and waits for their zoom
+    // — judged where the aisle lies. (On a desktop's canvas a Home Depot's
+    // farthest aisle is past three pixels to a metre at its full view; a
+    // phone's is not, and there a floor of numbered aisles wrote them all
+    // over one another.)
+    const named = labelled && pxPerMetre(zoomH, cam, base.depth) >= LABEL_ZOOM.aisles;
     // a floor of numbered aisles drew a chain of plain discs across itself at
     // every zoom — an aisle with no icon only shows its disc once its name
     // would too; iconned aisles keep theirs as wayfinding at any distance
     const disc = !!aisleIcon(el) || 260 / base.depth >= AISLE_LABEL_MIN_PX * 1.4;
-    if (!disc && !labelled) continue;
+    if (!disc && !named) continue;
     if (disc) {
       ctx.strokeStyle = 'rgba(93, 110, 100, 0.7)';
       ctx.lineWidth = 1.5;
@@ -245,7 +257,7 @@ export function drawOverlay(
       occupied.push(spotOf(top.x, top.y, 22, 22));
       hits.aisles.push({ elementId: el.id, sx: top.x, sy: top.y });
     }
-    if (labelled) aisleAnchors.push({ el, x: top.x, y: top.y, depth: base.depth, disc });
+    if (named) aisleAnchors.push({ el, x: top.x, y: top.y, depth: base.depth, disc });
   }
 
   // numbered trip stop markers (A1) — drawn above the route discs, each with
@@ -318,13 +330,16 @@ export function drawOverlay(
   // rounds, each yielding to what is already written: areas (zones and the
   // rest, in the order the elements list them), then the aisles' names on the
   // floor, then shelf titles — a title that would write over an aisle's name
-  // comes in on zooming, as it does on the 2D map
+  // comes in on zooming, as it does on the 2D map. Which KINDS are in at all
+  // is the labels-by-zoom rule (A16, lib/labelZoom.ts): areas at any zoom, an
+  // aisle from three pixels to a metre where it lies, a shelf's title from
+  // fourteen.
   /** An aisle's text in the two parts it is written in: the number, bold,
-   *  and what follows it. At the zoom that signs an aisle (SIGN_MIN_PPM) and
-   *  with a sign to show, that is the sign; anywhere else, its name. */
+   *  and what follows it. At the zoom that signs an aisle and with a sign to
+   *  show, that is the sign; anywhere else, its name. */
   const aisleText = (el: MapElement, ppm: number): [string, string] => {
     const name = el.label.toUpperCase();
-    const sign = ppm >= SIGN_MIN_PPM ? input.aisleSigns?.get(el.id) : undefined;
+    const sign = ppm >= LABEL_ZOOM.signs ? input.aisleSigns?.get(el.id) : undefined;
     return sign && sign.categories.length ? [sign.head, ` · ${sign.categories.join(' · ')}`] : [name, ''];
   };
 
@@ -380,19 +395,23 @@ export function drawOverlay(
         const pr = project(cam, w, h, { x: c.x, y: c.y, z: onFloor ? 0.05 : topZ + 0.05 });
         // behind the camera, or within its near plane: nothing to draw
         if (!pr) continue;
+        const isAisle = el.type === 'aisle';
         // deep-cull only past 200 — big floors (72×50 m) lost whole sections of
         // labels whenever the camera rotated to the far side. Not an aisle's
         // name: a store the size of a Home Depot is 180–230 m deep at its
         // default view, and its far aisles are as much the wayfinding as its
-        // near ones (only what fits along its strip is written, far or near)
-        if (el.type !== 'aisle' && pr.depth > 200) continue;
+        // near ones (only what fits along its strip is written, far or near —
+        // and whether it is written at all is its zoom's to say, just below)
+        if (!isAisle && pr.depth > 200) continue;
         if (pr.x < -40 || pr.x > w + 40 || pr.y < -20 || pr.y > h + 20) continue;
-        // a shelf's name needs the shelf to be wide enough on screen to hold
-        // it: from far off a floor of a hundred shelves would pile its names
-        // up in the middle. They come in on zooming; department names (not on
-        // the floor) show at any distance, and so do the aisles' — only where
-        // they fit.
-        if (el.type === 'shelf' && 260 / pr.depth < SHELF_LABEL_MIN_PX) continue;
+        // A16: each label is let in by the zoom where IT lies. A shelf's title
+        // comes in from fourteen pixels to a metre of floor at the shelf (from
+        // far off a floor of a hundred shelves would pile its names up in the
+        // middle), an aisle's from three. Department names are not on the
+        // floor and show at any distance.
+        const ppm = pxPerMetre(zoomH, cam, pr.depth);
+        if (el.type === 'shelf' && ppm < LABEL_ZOOM.sections) continue;
+        if (isAisle && ppm < LABEL_ZOOM.aisles) continue;
         // same text projected nearby (e.g. "Aisle 1" on adjacent segments) → draw once
         const key = el.label.trim().toLowerCase();
         const prev = drawnAt.get(key);
@@ -400,7 +419,6 @@ export function drawOverlay(
         drawnAt.set(key, { x: pr.x, y: pr.y });
         let size = Math.max(8.5, Math.min(14, 260 / pr.depth));
         // an aisle's name is the wayfinding: never the smallest print on the floor
-        const isAisle = el.type === 'aisle';
         if (isAisle) size = Math.max(AISLE_NAME_MIN_PX, size);
         size = Math.min(30, size * labelScaleOf(el));
         // an aisle is named in capitals, as the 2D map writes it. A13: one
@@ -408,7 +426,7 @@ export function drawOverlay(
         // what the aisle holds, its name anywhere else — and never a shorter
         // one for a turn of the camera: a strip too short on screen for it is
         // left to hang over the middle of the aisle (after the rounds)
-        const parts = isAisle ? aisleText(el, pxPerMetre(h, cam, pr.depth)) : null;
+        const parts = isAisle ? aisleText(el, ppm) : null;
         const inkH = isAisle ? size * CAP_HEIGHT : size;
         const textPx = parts
           ? labelWidth(ctx, parts[0], size, true) + (parts[1] ? labelWidth(ctx, parts[1], size, false) : 0)
@@ -433,7 +451,7 @@ export function drawOverlay(
     const waiting = aisleAnchors.filter((a) => !namedAisles.has(a.el.id)).sort((a, b) => a.depth - b.depth);
     for (const a of waiting) {
       if (a.x < -40 || a.x > w + 40 || a.y < -20 || a.y > h + 20) continue;
-      const parts = aisleText(a.el, pxPerMetre(h, cam, a.depth));
+      const parts = aisleText(a.el, pxPerMetre(zoomH, cam, a.depth));
       const textPx = labelWidth(ctx, parts[0], HUNG_LABEL_PX, true) + (parts[1] ? labelWidth(ctx, parts[1], HUNG_LABEL_PX, false) : 0);
       for (const row of [0, -1, 1, -2, 2]) {
         const y = a.y - (a.disc ? 17 : 0) + row * HUNG_ROWS_PX;

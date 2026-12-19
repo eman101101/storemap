@@ -214,7 +214,8 @@ describe('the editor page', () => {
     press(16, 8);
     expect(outlineCount()).toBe('Outline · 3 elements');
     expect(outlineItem('Cafe seating label')).toBeNull(); // the group is shut until asked for
-    fireEvent.click(screen.getByRole('button', { name: /Labels/ }));
+    // the outline's own group, "Labels" with its count (not the map's key, "Labels by zoom" — A16)
+    fireEvent.click(screen.getByRole('button', { name: /^Labels(?! by zoom)/ }));
     expect(outlineItem('Cafe seating label')).toBeInTheDocument();
     expect(session.log.map((entry) => entry.label)).toEqual(['edit', 'edit']);
   });

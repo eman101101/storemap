@@ -11,7 +11,8 @@ import { layoutDeptBadges } from '../lib/deptBadges';
 import { HANDLE_HALF_PX, handleReach, zoomAbout } from '../lib/mapGestures';
 import { TYPE_COLOR, TYPE_STROKE, shade, inkOn } from '../lib/mapColors';
 import { productPhoto } from '../lib/productPhoto';
-import { aisleContents, aisleIcon, aisleSign, shelfContents, SIGN_MIN_PPM, type AisleSign } from '../lib/aisleInfo';
+import { aisleContents, aisleIcon, aisleSign, aisleSigned, shelfContents, type AisleSign } from '../lib/aisleInfo';
+import { LABEL_ZOOM } from '../lib/labelZoom';
 import { placeGlyph, placeMarker } from '../lib/placeSymbols';
 import { MARKER_SIZE } from '../lib/markerIcons';
 import { TEXT_LABEL_PX } from '../lib/mapPicking';
@@ -77,7 +78,10 @@ interface Props {
   /** How the fit frames the floor: `pad` is the air around it (default 40px),
    *  `insets` the screen edges kept clear for controls laid over the map. */
   fit?: { pad?: number; insets?: FitInsets };
-  zoomCommand?: { k: number; seq: number };
+  /** A zoom command from the pad buttons (a new seq glides the zoom by `k`),
+   *  or from the labels key (A16): `to` is the zoom to land at — pixels to a
+   *  metre — never below the floor's fitted view. */
+  zoomCommand?: { k?: number; to?: number; seq: number };
   /** centre + zoom on a world point; with `box`, frame that part of the floor instead (a section).
    *  `keepTop` is how much of the canvas under the top edge that framing keeps clear, for the card
    *  naming the section (default 220 px: a card with a list of shelves in it). */
@@ -228,16 +232,24 @@ export default function MapCanvas(props: Props) {
     return () => window.removeEventListener('keydown', onKey);
   }, [edit, selectedId, selectedIds, elements, grid]);
 
-  // Programmatic zoom (pad buttons): one tap glides the zoom over ~0.25 s,
-  // eased, centered on the current view — no jump.
+  // Programmatic zoom (pad buttons, the labels key): one tap glides the zoom
+  // over ~0.25 s, eased, centered on the current view — no jump.
   useEffect(() => {
     // the command, the canvas it glides over and the zoom it uses, as they
     // stand now: this runs for a new seq alone
-    const { zoomCommand, size, zoomAt } = latest.current;
-    if (!zoomCommand || zoomCommand.k === 1) return;
+    const { zoomCommand, size, zoomAt, floor, fitProps } = latest.current;
+    if (!zoomCommand) return;
+    // A16: a command may name the zoom to land at. A floor is never zoomed
+    // out below its own fitted view by one — a small shop is past every
+    // section at its full view, and its "Departments" is that view.
+    const fitted = fitViewport(floor.width_m, floor.height_m, size.w, size.h, fitProps?.pad, fitProps?.insets).scale;
+    const now = viewportRef.current.scale;
+    const target = zoomCommand.to !== undefined ? Math.max(zoomCommand.to, fitted) : now * (zoomCommand.k ?? 1);
+    const k = target / now;
+    if (Math.abs(Math.log(k)) < 1e-3) return;
     const start = performance.now();
     const DUR = 250;
-    const total = Math.log(zoomCommand.k);
+    const total = Math.log(k);
     let done = 0;
     let raf = 0;
     const easeInOut = (t: number) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
@@ -461,9 +473,10 @@ export default function MapCanvas(props: Props) {
   }, [groupOwnerShelf, titleOnShelf]);
   // a group pin's title is set as the shelf's own title is: along a long shelf
   // it shrinks with the shelf's depth on screen and is not written once too
-  // small to read — so a floor zoomed out shows departments, in the editor as
-  // in the viewer, and zooming in brings the groups' names
+  // small to read. A16: it is the ITEMS of a floor, and waits for their zoom —
+  // a floor zoomed out shows departments, zoomed in the groups' names
   const groupPinSpec = useCallback((loc: ProductLocation): { title: string; px: number } | undefined => {
+    if (scale < LABEL_ZOOM.items) return undefined;
     const title = groupPinName(loc);
     if (!title) return undefined;
     const r = groupOwnerShelf(loc)?.geom as RectGeom | undefined;
@@ -500,9 +513,22 @@ export default function MapCanvas(props: Props) {
   const groupPinColor = (loc: ProductLocation): string | undefined => groupOwnerShelf(loc)?.color || undefined;
   // where each of those is written on the map — and which shelves go without
   // a badge — is worked out in lib/deptBadges
+  // A16: the aisles that are signed at this zoom, and what each sign says. A
+  // shelf beside one whose sign names its department goes without its badge:
+  // it was written over the sign, and says nothing the sign has not
+  const signedAisles = useMemo(() => {
+    const out: { el: MapElement; categories: string[] }[] = [];
+    if (!showLabels || scale < LABEL_ZOOM.signs) return out;
+    for (const el of floorEls) {
+      if (el.type !== 'aisle' || labelHidden(el)) continue;
+      const sign = aisleSigns.get(el.id);
+      if (sign && aisleSigned(el, sign, scale, Math.max(labelOptions(el).px, 11))) out.push({ el, categories: sign.categories });
+    }
+    return out;
+  }, [floorEls, aisleSigns, scale, showLabels]);
   const deptBadges = useMemo(
-    () => layoutDeptBadges({ departments, elements: floorEls, scale, showLabels, titleOnShelf }),
-    [departments, floorEls, scale, showLabels, titleOnShelf]
+    () => layoutDeptBadges({ departments, elements: floorEls, scale, showLabels, titleOnShelf, signedAisles }),
+    [departments, floorEls, scale, showLabels, titleOnShelf, signedAisles]
   );
 
   const sel = selectedId ? floorEls.find((el) => el.id === selectedId) : null;
@@ -880,7 +906,9 @@ function ElementNode({
           vectorEffect="non-scaling-stroke"
           rx={shelf ? 0 : Math.min(0.15, r.w / 4)}
         />
-        {label && showLabels && !hidden && (along ? along !== 'hidden' : across) && (() => {
+        {/* an aisle drawn as a strip (a rect) is named like any box, but its
+            name is an aisle's: A16, it waits for the aisles' zoom like a line's */}
+        {label && showLabels && !hidden && !(el.type === 'aisle' && scale < LABEL_ZOOM.aisles) && (along ? along !== 'hidden' : across) && (() => {
           // written along the shelf (a long one) or across its middle (anything else)
           const written = along && along !== 'hidden' ? along : null;
           return (
@@ -974,12 +1002,13 @@ function ElementNode({
       />
       {/* A13: an aisle is signed with what it holds where its strip has room
           for it at this zoom — "7 · Baby · Pet Care", the number in bold — and
-          named anywhere else. The zoom alone decides, as it does in 3D. */}
-      {label && showLabels && !hidden && (() => {
+          named anywhere else. A16: both are the AISLES of a floor and wait for
+          their zoom, the sign for a nearer one. The zoom alone decides, as it
+          does in 3D. */}
+      {label && showLabels && !hidden && (!mid || scale >= LABEL_ZOOM.aisles) && (() => {
         const px = Math.max(fs, 11 / scale) * scale;
         const parts = mid && sign && sign.categories.length ? [sign.head, ` · ${sign.categories.join(' · ')}`] : null;
-        const runPx = pts.reduce((n, p, i) => n + (i ? Math.hypot(p.x - pts[i - 1]!.x, p.y - pts[i - 1]!.y) : 0), 0) * scale;
-        const signed = parts && scale >= SIGN_MIN_PPM && (parts[0].length + parts[1].length) * 0.62 * px <= runPx * 0.92;
+        const signed = parts && aisleSigned(el, sign, scale, px);
         return (
           <text
             x={labelAt.x}

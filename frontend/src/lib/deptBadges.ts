@@ -4,6 +4,7 @@
  */
 import { elementContains, polyMidpoint, polyPoints, rectCorners } from './geometry';
 import { overRect } from './mapLabels';
+import { aisleLining, signWord } from './aisleInfo';
 import { isShelfRect, metaOf, type MapElement, type RectElement } from '../types';
 
 /** A department's name on the map: the shelf it speaks for, where it stands, how it is turned, and how large (px). */
@@ -13,9 +14,10 @@ export interface DeptBadge { id: string; dept: string; x: number; y: number; rot
  * Department badges name the area each shelf belongs to — what a floor shows
  * in place of group titles while it is zoomed out. A shelf gets none when
  * its own title is on the map (that says more than its department), when a
- * zone that names its department covers it, or when it stands directly
- * beside or behind another of its department: a gondola's two faces of one
- * department are named once.
+ * zone that names its department covers it, when an aisle beside it is signed
+ * with that department (A16: the sign says it, and the badge was written over
+ * the sign), or when it stands directly beside or behind another of its
+ * department: a gondola's two faces of one department are named once.
  * Where it is written depends on the shelf. An upright run (a gondola face)
  * carries it ALONG the face — where that face's own title will be once the
  * floor is zoomed in enough for it, turned the same way — set just beside
@@ -26,7 +28,7 @@ export interface DeptBadge { id: string; dept: string; x: number; y: number; rot
  * out.) Any other shelf — a wall run, a table — has it under its run.
  */
 export function layoutDeptBadges({
-  departments, elements, scale, showLabels, titleOnShelf,
+  departments, elements, scale, showLabels, titleOnShelf, signedAisles = [],
 }: {
   /** shelf id → the department its area is named by (shelfDepartments); null while no badges show */
   departments: Map<string, string> | null;
@@ -37,9 +39,23 @@ export function layoutDeptBadges({
   showLabels: boolean;
   /** is the shelf's own title on the map at this zoom? — it says more than its department does */
   titleOnShelf: (el: MapElement) => boolean;
+  /** the aisles whose sign is on the map at this zoom, and the departments each sign names */
+  signedAisles?: { el: MapElement; categories: string[] }[];
 }): DeptBadge[] | null {
   if (!departments) return null;
   const shelfById = new Map(elements.map((el) => [el.id, el]));
+  // what the signed aisles say, shelf by shelf: the words of the shelves each one lines
+  const saidBy = new Map<string, Set<string>>();
+  if (signedAisles.length) {
+    const shelves = elements.filter(isShelfRect);
+    for (const aisle of signedAisles) {
+      for (const shelf of aisleLining(aisle.el, shelves)) {
+        const words = saidBy.get(shelf.id) ?? new Set<string>();
+        for (const word of aisle.categories) words.add(word);
+        saidBy.set(shelf.id, words);
+      }
+    }
+  }
   // every area: one that names a department — by its label or by the department
   // it records — speaks for the shelves inside it. (An area is often two
   // rects, a tint and a named piece on open floor; the tint covers the shelves.)
@@ -53,6 +69,7 @@ export function layoutDeptBadges({
     const r = el.geom;
     const center = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
     if (dept === el.label || titleOnShelf(el)) continue;
+    if (saidBy.get(id)?.has(signWord(dept))) continue;
     if (zones.some((z) => (z.label === dept || zoneDepartment(z) === dept) && elementContains(z, center, 0))) continue;
     const xs = rectCorners(r).map((p) => p.x);
     const ys = rectCorners(r).map((p) => p.y);

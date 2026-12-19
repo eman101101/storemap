@@ -8,6 +8,7 @@ import { distToPolyline, elementContains, polyPoints, type WorldPt } from './geo
 import { worldToShelfLocal } from './shelfLayout';
 import { placeGlyph } from './placeSymbols';
 import { metaOf } from '../types';
+import { LABEL_ZOOM } from './labelZoom';
 
 /** The icon an aisle shows: the editor's own choice (meta.icon) first, then a
  *  glyph its label matches ("Dairy" → 🥛), else null — the plain ≡ disc. One
@@ -59,12 +60,25 @@ export interface AisleSign {
 /** A sign is read from the far end of the aisle: this many characters, and
  *  never more than three departments. */
 export const SIGN_CHARS = 26;
-
-/** A13: from this many pixels to a metre of floor an aisle is signed with what
- *  it holds, as a store hangs it; farther off, its name alone. The zoom alone
- *  decides — never how the map is turned. */
-export const SIGN_MIN_PPM = 4;
 const SIGN_DEPARTMENTS = 3;
+// A13: from how many pixels to a metre of floor an aisle is signed with what
+// it holds — the zoom alone decides, never how the map is turned — is the
+// labels-by-zoom rule (A16, lib/labelZoom.ts), shared with the 2D map.
+
+/** A16: is an aisle's SIGN on the 2D map at this zoom? Past the zoom that
+ *  signs an aisle, it still has to have room: the strip has to be long enough
+ *  on screen to hold the whole of it. One rule for the map's own drawing and
+ *  for the department badges, which stand aside where a sign says their word. */
+export function aisleSigned(aisle: MapElement, sign: AisleSign | null | undefined, scale: number, px: number): boolean {
+  if (!sign || !sign.categories.length || scale < LABEL_ZOOM.signs || aisle.shape !== 'polyline') return false;
+  const pts = polyPoints(aisle);
+  if (pts.length < 2) return false;
+  let runPx = 0;
+  for (let i = 1; i < pts.length; i++) runPx += Math.hypot(pts[i]!.x - pts[i - 1]!.x, pts[i]!.y - pts[i - 1]!.y);
+  runPx *= scale;
+  const text = sign.head.length + sign.categories.join(' · ').length + 3; // the head, " · ", and what it holds
+  return text * 0.62 * px <= runPx * 0.92;
+}
 
 /** A department as a sign writes it: the first of the names it goes by
  *  together — "Breakfast & Coffee" is "Breakfast". */

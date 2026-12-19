@@ -7,6 +7,7 @@ import type { RefObject } from 'react';
 import type { Floor, MapElement } from '../../types';
 import { withGeom } from '../../types';
 import { fitCamera, DIST_MIN, type Camera3D } from '../../lib/render3d';
+import { DEFAULT_FOV } from '../../lib/camera3d';
 import { elementPoints, translateElement } from '../../lib/geometry';
 import type { MapSize } from './useGlScene';
 
@@ -51,8 +52,10 @@ export function useCameraCommands({
   size: MapSize;
   /** When seq changes, refit the camera to the whole floor (the Fit button). */
   fitSignal?: number;
-  /** 2D-parity zoom buttons: a new seq glides the camera distance by k. */
-  zoomCommand?: { k: number; seq: number } | null;
+  /** 2D-parity zoom buttons: a new seq glides the camera distance by k. With
+   *  `to` (A16, the labels key) it is a zoom to land at instead — pixels to a
+   *  metre of floor where the camera looks. */
+  zoomCommand?: { k?: number; to?: number; seq: number } | null;
   /** When seq changes, aim the camera target at this element (outline selection). */
   focusElement?: { id: string; seq: number } | null;
   elements: MapElement[];
@@ -97,7 +100,7 @@ export function useCameraCommands({
   // command glides `dist` by k with the same ease as every other camera move
   const lastZoomSeq = useRef(0);
   useEffect(() => {
-    const { zoomCommand } = latest.current;
+    const { zoomCommand, floor, size } = latest.current;
     if (!zoomCommand || zoomCommand.seq === lastZoomSeq.current) return;
     lastZoomSeq.current = zoomCommand.seq;
     tweenSignal.current.cancelled = true;
@@ -106,7 +109,15 @@ export function useCameraCommands({
     const c = camRef.current;
     // zoomCommand.k follows the 2D convention: k > 1 = zoom IN — in 3D that
     // means a SHORTER camera distance, so divide (multiplying reversed +/−)
-    tweenCamera(c, { dist: Math.min(distMaxRef.current, Math.max(DIST_MIN, c.dist / zoomCommand.k)) }, moveCam, signal);
+    const by = zoomCommand.k ?? 1;
+    // A16: a named zoom is the distance at which the floor under the camera's
+    // eye is that many pixels to a metre — and never farther out than the
+    // floor's own fitted view (a small shop is past every section at it)
+    const at = zoomCommand.to !== undefined
+      ? Math.min(size.h / 2 / Math.tan((c.fov ?? DEFAULT_FOV) / 2) / zoomCommand.to, fitCamera(floor, size.w / size.h).dist)
+      : c.dist / by;
+    const dist = Math.min(distMaxRef.current, Math.max(DIST_MIN, at));
+    tweenCamera(c, { dist }, moveCam, signal);
   }, [zoomCommand?.seq, moveCam, camRef, tweenSignal, distMaxRef]);
 
   // selection made elsewhere (outline/panel) → aim the camera target at it

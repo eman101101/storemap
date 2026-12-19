@@ -778,11 +778,26 @@ describe('aisle names on the 3D floor', () => {
   });
 
   it('the far half of a big store keeps its names — a name is not dropped for distance', () => {
-    // 280 m of aisle, 260 m from the eye: past the 200 m cull every other label has
+    // 280 m of aisle, 205 m from the eye: past the 200 m cull every other label
+    // has, and still three pixels to a metre of floor on this canvas
     const far = along('Aisle 34', [[60, 150], [340, 150]]);
-    const camera: Camera3D = { yaw: 0, pitch: 0.95, dist: 260, tx: 200, ty: 150, tz: 0 };
+    const camera: Camera3D = { yaw: 0, pitch: 0.95, dist: 205, tx: 200, ty: 150, tz: 0 };
     expect(project(camera, W, H, { x: 200, y: 150, z: 0.05 })!.depth).toBeGreaterThan(200);
     expect(overlay([far], camera).written).toContain('AISLE 34');
+  });
+
+  it('A16: under three pixels to a metre where an aisle lies, even its name waits — and nothing hangs over it', () => {
+    // the same aisle from 260 m: 2.5 px to a metre on this canvas, where a floor of
+    // aisles wrote them all over one another
+    const far = along('Aisle 34', [[60, 150], [340, 150]]);
+    const camera: Camera3D = { yaw: 0, pitch: 0.95, dist: 260, tx: 200, ty: 150, tz: 0 };
+    const { written, drawn } = overlay([far, along('Aisle 35', [[200, 140], [200, 160]])], camera);
+    expect(written).toEqual([]); // the long one on the floor, the stub hung: both wait
+    expect(drawn()).toHaveLength(0);
+    // a step in, to three and over, both are back
+    const near = overlay([far, along('Aisle 35', [[200, 140], [200, 160]])], { ...camera, dist: 200 });
+    expect(near.written).toContain('AISLE 34');
+    expect(near.written).toContain('AISLE 35');
   });
 
   it('A13: a strip too short on screen for the whole name is not written shorter — the name hangs whole over the aisle', () => {
@@ -837,9 +852,9 @@ describe('aisle names on the 3D floor', () => {
   });
 
   it('A13: farther off than a sign can be read, the name alone — and never the number by itself', () => {
-    // 280 m of aisle, 260 m from the eye: under four pixels to a metre of floor
+    // 280 m of aisle, 205 m from the eye: three pixels to a metre of floor, under the seven a sign needs
     const far = along('Aisle 34', [[60, 150], [340, 150]]);
-    const camera: Camera3D = { yaw: 0, pitch: 0.95, dist: 260, tx: 200, ty: 150, tz: 0 };
+    const camera: Camera3D = { yaw: 0, pitch: 0.95, dist: 205, tx: 200, ty: 150, tz: 0 };
     expect(overlay([far], camera, signOf(far.id, '34', 'Frozen', 'Ice Cream')).written).toEqual(['AISLE 34']);
     // too short on screen for even the name: it hangs whole, as at any distance
     const stub = along('Aisle 34', [[200, 140], [200, 160]]);
@@ -853,6 +868,49 @@ describe('aisle names on the 3D floor', () => {
     const { written } = overlay([strip], cam(30), signOf(strip.id, '3'));
     expect(written).toContain('AISLE 3');
     expect(written).not.toContain('3');
+  });
+
+  it('A16: a shelf’s title waits for fourteen pixels to a metre at the shelf — not for a distance', () => {
+    // this canvas (800 × 600) has fourteen pixels to a metre 46 m from the eye. The rule
+    // used to be a distance, a name within about 36 m; on a taller canvas that let the
+    // same shelf go unnamed from farther off than a 2D map wrote it
+    const shelf: MapElement = { ...el('shelf', 'rect', { x: 4, y: 6.4, w: 12, h: 1.2, rot: 0 }), label: 'Milk & Cream' };
+    const from = (dist: number): Camera3D => ({ ...cam(dist), tx: 10, ty: 7 });
+    const zoomAtShelf = (dist: number) => {
+      const { depth } = project(from(dist), W, H, { x: 10, y: 7, z: 0.05 })!;
+      return H / 2 / Math.tan((50 * Math.PI) / 360) / depth; // the canvas's own pixels to a metre that far off
+    };
+    expect(zoomAtShelf(47)).toBeLessThan(14);
+    expect(zoomAtShelf(47)).toBeGreaterThan(13);
+    expect(zoomAtShelf(44)).toBeGreaterThan(14);
+    expect(overlay([shelf], from(47)).written).not.toContain('Milk & Cream');
+    expect(overlay([shelf], from(44)).written).toContain('Milk & Cream');
+    // the same shelf at the same distance on a canvas half as high: the floor is half as
+    // many pixels to a metre there, and the title waits
+    const c = recordingCanvas();
+    drawOverlay(c.ctx, W, 300, from(44), [shelf], {}, MODERN_THEME);
+    expect(c.drawn().map((t) => t.text)).not.toContain('Milk & Cream');
+  });
+
+  it('A16: the full view of a Home Depot names its aisles and signs none of them — not forty-three signs over one another', () => {
+    const depot: Floor = { ...floor, width_m: 155, height_m: 73.4 };
+    const aisles = Array.from({ length: 43 }, (_, i) => along(`Aisle ${i + 1}`, [[6 + i * 3.5, 10], [6 + i * 3.5, 60]]));
+    const signs = new Map<string, AisleSign>(aisles.map((a, i) => [a.id, { head: String(i + 1), categories: ['Paint', 'Plumbing', 'Electrical'] }]));
+    const draw = (camera: Camera3D) => {
+      const c = recordingCanvas();
+      drawOverlay(c.ctx, 1440, 900, camera, aisles, { aisleSigns: signs }, MODERN_THEME);
+      return c.drawn().map((t) => t.text);
+    };
+    const names = (texts: string[]) => texts.filter((t) => /^AISLE \d+$/.test(t));
+    const signed = (texts: string[]) => texts.filter((t) => t.startsWith(' · '));
+    // its full view is five pixels to a metre: names, and no sign
+    const full = draw(fitCamera(depot, 1440 / 900));
+    expect(names(full).length).toBeGreaterThan(10);
+    expect(signed(full)).toHaveLength(0);
+    // nearer than seven pixels to a metre where an aisle lies, its sign
+    const near = draw({ ...fitCamera(depot, 1440 / 900), dist: 100 });
+    expect(signed(near).length).toBeGreaterThan(5);
+    expect(names(near).length).toBe(0);
   });
 
   it('a name is measured in its own font — not in the one the last label left on the canvas', () => {
@@ -880,10 +938,10 @@ describe('aisle names on the 3D floor', () => {
   });
 
   it('a name does not print over a marker or its label', () => {
-    // a marker stands on the strip's middle; from 240 m its pole is 3 px long
+    // a marker stands on the strip's middle; from 205 m its pole is 3 px long
     // and its label lies right where the name would
     const strip = along('Aisle 7', [[60, 150], [340, 150]]);
-    const camera: Camera3D = { yaw: 0, pitch: 0.95, dist: 240, tx: 200, ty: 150, tz: 0 };
+    const camera: Camera3D = { yaw: 0, pitch: 0.95, dist: 205, tx: 200, ty: 150, tz: 0 };
     expect(overlay([strip], camera).written).toContain('AISLE 7');
     const { written, drawn } = overlay([place('Photo Center', 200, 150), strip], camera);
     expect(written).toContain('Photo Center');

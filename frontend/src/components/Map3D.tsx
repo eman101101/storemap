@@ -67,8 +67,19 @@ interface Props {
   focusElement?: { id: string; seq: number } | null;
   /** When seq changes, refit the camera to the whole floor (the Fit button). */
   fitSignal?: number;
-  /** 2D-parity zoom buttons: a new seq glides the camera distance by k. */
-  zoomCommand?: { k: number; seq: number } | null;
+  /** 2D-parity zoom buttons: a new seq glides the camera distance by k. A16:
+   *  the labels key names the zoom to land at instead — `to`, pixels to a
+   *  metre of floor where the camera looks — never farther out than the
+   *  floor's fitted view. */
+  zoomCommand?: { k?: number; to?: number; seq: number } | null;
+  /** A16: the view's zoom, reported as each frame is drawn — pixels to a
+   *  metre of floor where the camera looks. (The parent keeps it: a moving
+   *  camera is no reason for it to render.) */
+  onZoom?: (ppm: number) => void;
+  /** A16: the canvas height the labels' zoom is judged by, where that is not
+   *  the canvas's own. A map drawn small — the homepage's showcase — opens
+   *  its sections at the zoom a shopper's map would, standing where it does. */
+  zoomHeight?: number;
   /** Wheel behaviour: 'always' zooms the camera (page scroll is captured);
    *  'ctrl' zooms only with ctrl/⌘ held so embedded maps don't trap scroll. */
   wheelZoom?: 'always' | 'ctrl';
@@ -84,7 +95,7 @@ interface Props {
   onUnavailable?: () => void;
 }
 
-export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, route, onPinClick, stockPins = [], showItems = true, stockFaces = SHELF_STOCKING, fullStocking = false, camera, onCamera, tripStops, theme = MODERN_THEME, onElementClick, edit = false, grid = 0.25, selectedId, onSelectElement, highlightId = null, onElementDrag, onElementsChange, focusElement, fitSignal = 0, zoomCommand = null, wheelZoom = 'always', touchAction = 'none', locked = false, pickFilter = 'all', onUnavailable }: Props) {
+export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, route, onPinClick, stockPins = [], showItems = true, stockFaces = SHELF_STOCKING, fullStocking = false, camera, onCamera, tripStops, theme = MODERN_THEME, onElementClick, edit = false, grid = 0.25, selectedId, onSelectElement, highlightId = null, onElementDrag, onElementsChange, focusElement, fitSignal = 0, zoomCommand = null, onZoom, zoomHeight, wheelZoom = 'always', touchAction = 'none', locked = false, pickFilter = 'all', onUnavailable }: Props) {
   const { canvasRef, glCanvasRef, sceneRef, size, ready, failed, preparing, overlayContext } = useGlScene({ onUnavailable });
   // the camera is fitted to the canvas's SHAPE: a portrait canvas needs the
   // eye farther back to keep the whole floor in its narrow sideways view
@@ -126,7 +137,7 @@ export default function Map3D({ floor, elements, pins, focusPinId, focusPinIds, 
 
   useSceneFrame({
     sceneRef, size, overlayContext, camRef, hitsRef, drawRef, requestDraw,
-    cam, images, elements, route, pins: pins3d, tripStops, theme, edit, selectedId, ready, failed, aisleSigns,
+    cam, images, elements, route, pins: pins3d, tripStops, theme, edit, selectedId, ready, failed, aisleSigns, onZoom, zoomHeight,
     // what a click would select previews first; with the pointer on nothing else, the selected group's shelf holds the outline
     hoverPick: pointer.hoverPick ?? highlightId,
   });

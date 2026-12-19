@@ -88,11 +88,16 @@ then open http://localhost:8787.
 - Multi-floor support, entrance/exit markers, tap a shelf (2D) to see its layout
 - Aisle labels on the map (2D and 3D); hover an aisle's `≡` symbol for what's
   stocked along it
-- **Aisle signs** — zoomed out, an aisle is `AISLE 4`; zoomed in, it reads
-  like the sign over it, `4 · Pantry · Drinks`, and the shelf titles
-  (the sections) come in closer still. What an aisle says depends on the zoom
-  alone — never on how the map is turned — and a sign with no room on its
-  strip is hung whole over the aisle or left out, never cut down.
+- **Labels by zoom** — a floor is read in sections as it is zoomed: its
+  departments first, then its aisles (`AISLE 4`, and nearer, the sign over
+  it, `4 · Pantry · Drinks`), then the shelf titles (the sections), then what
+  is on them. One rule for the 2D and the 3D map — so many screen pixels to a
+  metre of floor at each label's own place — and a phone, whose map is
+  smaller, opens each section a few steps later than a desktop does. What an
+  aisle says depends on the zoom alone, never on how the map is turned, and a
+  sign with no room on its strip is hung whole over the aisle or left out,
+  never cut down. An **Aa** key above the zoom buttons shows which section is
+  open and zooms to any of them, in the shopper's view and in the editor.
 - **On a phone** — the item looked up is one row: its name, **＋** to add it
   to the list, and a turn that opens the rest (photo, where it is, the
   actions). The list is one row too, opened the same way, so the map keeps
@@ -301,7 +306,7 @@ bindings — so they need the SPA built first
 ```bash
 cd frontend
 npm run lint           # ESLint (flat config); react-hooks/exhaustive-deps is an error
-npm test               # 1213 tests in 94 files: coordinate transforms, hit-testing, resize/translate,
+npm test               # 1242 tests in 96 files: coordinate transforms, hit-testing, resize/translate,
                        # the pointer gestures of the 2D map and what it picks up, its place
                        # markers' icons and their reading for the 3D overlay, text labels,
                        # shelf planogram computation, element parse/serialise,
@@ -312,6 +317,7 @@ npm test               # 1213 tests in 94 files: coordinate transforms, hit-test
                        # the WebGL camera, its buffers and its pages of photos,
                        # what stands on a 3D map's shelves and the shelf photos,
                        # the Photos switch, aisle signs and what an aisle holds,
+                       # labels by zoom and the key that shows them,
                        # the shopper's view on a phone, stock and price switched off,
                        # the paged viewer, the CSV import, the error reporter,
                        # the Account menu, the plans dialog and its banner,
@@ -484,7 +490,9 @@ frontend/           React + TypeScript + Vite SPA
                     dialog and the bar over the map
   src/lib/          geometry (2D transforms) · navgrid (A* wayfinding)
                     mapGestures, mapPicking, mapLabels, deptBadges (what the
-                    2D map's gestures run on) · markerIcons (the drawn icons
+                    2D map's gestures run on) · labelZoom (the sections a
+                    floor's labels open at, one rule for both maps) ·
+                    markerIcons (the drawn icons
                     of the map's place markers, for the 2D SVG and the 3D
                     canvas alike) · camera3d (the 3D camera)
                     render3d — the 3D map, one module per concern (camera3d,

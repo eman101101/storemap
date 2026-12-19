@@ -474,4 +474,35 @@ describe('MapCanvas fit and commands', () => {
       caf.mockRestore();
     }
   });
+
+  it('A16: a zoom command naming the zoom to land at glides there about the centre — and never below the floor’s fitted view', async () => {
+    // as the labels key sends one: the sections' zoom for this canvas
+    const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(
+      (cb) => window.setTimeout(() => cb(performance.now()), 16) as unknown as number
+    );
+    const caf = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => window.clearTimeout(id));
+    try {
+      const seen: Viewport[] = [];
+      const Host = ({ zoomCommand }: { zoomCommand: { to: number; seq: number } }) => {
+        const [viewport, setViewport] = useState<Viewport>(fitted);
+        return <MapCanvas {...bare({ viewport, onViewport: (v) => { setViewport(v); seen.push(v); }, zoomCommand })} />;
+      };
+      const view = render(<Host zoomCommand={{ to: 54, seq: 1 }} />);
+      // one and a half times the fit, about the floor's middle
+      await waitFor(() => expect(seen.at(-1)!.scale).toBeCloseTo(54, 9));
+      expect(seen.at(-1)!.tx).toBeCloseTo(-140, 9);
+      expect(seen.at(-1)!.ty).toBeCloseTo(-78, 9);
+      await settle();
+      expect(seen.length).toBeGreaterThan(3); // in frames, not a jump
+      // a zoom under the fit is the fit: a small shop is not shrunk to show its aisles
+      seen.length = 0;
+      view.rerender(<Host zoomCommand={{ to: 5, seq: 2 }} />);
+      await waitFor(() => expect(seen.at(-1)!.scale).toBeCloseTo(fitted.scale, 9));
+      expect(seen.at(-1)!.tx).toBeCloseTo(fitted.tx, 9);
+      expect(seen.at(-1)!.ty).toBeCloseTo(fitted.ty, 9);
+    } finally {
+      raf.mockRestore();
+      caf.mockRestore();
+    }
+  });
 });

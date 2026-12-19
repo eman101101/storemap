@@ -2,8 +2,9 @@
 import { describe, expect, it } from 'vitest';
 import type { MapElement } from '../types';
 import { polyMidpoint, distToPolyline } from './geometry';
-import { aisleContents, aisleNumber, aisleSign, aisleLining, shelfContents, signWord, AISLE_LINING_M, AISLE_REACH_M, SHELF_TOL_M, SIGN_CHARS } from './aisleInfo';
+import { aisleContents, aisleNumber, aisleSign, aisleSigned, aisleLining, shelfContents, signWord, AISLE_LINING_M, AISLE_REACH_M, SHELF_TOL_M, SIGN_CHARS } from './aisleInfo';
 import { shelfDepartments } from './departments';
+import { LABEL_ZOOM } from './labelZoom';
 
 const el = (type: string, shape: string, geom: unknown): MapElement =>
   ({ id: `x-${Math.random().toString(36).slice(2, 7)}`, floor_id: 'f', type, shape, geom, label: '', color: '', meta: '', z_index: 1 }) as MapElement;
@@ -168,5 +169,31 @@ describe('aisleSign — what an aisle’s sign says (A13)', () => {
     expect(signWord('Breakfast & Coffee')).toBe('Breakfast');
     expect(signWord('Frozen')).toBe('Frozen');
     expect(signWord('Home Office')).toBe('Home Office');
+  });
+});
+
+describe('aisleSigned — is an aisle’s sign on the 2D map at this zoom? (A16)', () => {
+  const strip = (pts: number[][]): MapElement => ({ ...el('aisle', 'polyline', pts), label: 'Aisle 2' });
+  const sign = { head: '2', categories: ['Dairy', 'Pet Care'] };
+
+  it('waits for the zoom that signs an aisle — and then for room along its strip', () => {
+    // "2 · Dairy · Pet Care" is 19 characters, 147 px at 12.5; 19 m of strip at 9 px to a metre is 171 px, 157 of them its own
+    expect(aisleSigned(strip([[0, 5], [19, 5]]), sign, LABEL_ZOOM.signs - 0.1, 12.5)).toBe(false);
+    expect(aisleSigned(strip([[0, 5], [19, 5]]), sign, LABEL_ZOOM.signs, 12.5)).toBe(false); // 133 px: no room yet
+    expect(aisleSigned(strip([[0, 5], [19, 5]]), sign, 9, 12.5)).toBe(true);
+    // the same sign on a strip bent in two is measured along both legs
+    expect(aisleSigned(strip([[0, 5], [10, 5], [10, 14]]), sign, 10, 12.5)).toBe(true);
+  });
+
+  it('is no sign where nothing is held, where there is no sign, or on a strip that is not a line', () => {
+    expect(aisleSigned(strip([[0, 5], [40, 5]]), { head: '2', categories: [] }, 40, 12.5)).toBe(false);
+    expect(aisleSigned(strip([[0, 5], [40, 5]]), null, 40, 12.5)).toBe(false);
+    expect(aisleSigned({ ...el('aisle', 'rect', { x: 0, y: 4, w: 40, h: 2, rot: 0 }), label: 'Aisle 2' }, sign, 40, 12.5)).toBe(false);
+  });
+
+  it('a sign drawn larger, as an owner may size a label, needs the more room', () => {
+    // 19 characters at 19 px is 224 px; 19 m of strip at 12 px to a metre is 228, 210 of them its own
+    expect(aisleSigned(strip([[0, 5], [19, 5]]), sign, 12, 19)).toBe(false);
+    expect(aisleSigned(strip([[0, 5], [19, 5]]), sign, 12, 12.5)).toBe(true);
   });
 });

@@ -27,12 +27,12 @@ const titleOnShelf = (scale: number, showLabels: boolean) => (el: MapElement): b
   if (o.hidden) return false;
   return shelfTitle(el.geom, el.label, o.px / scale, scale) !== 'hidden';
 };
-/** The badges for a floor: each shelf in the department `depts` names it by (Drinks unless said), at `scale` px per metre. */
-function badges(elements: MapElement[], depts: Record<string, string> = {}, scale = 10, showLabels = true): DeptBadge[] {
+/** The badges for a floor: each shelf in the department `depts` names it by (Drinks unless said), at `scale` px per metre — beside the aisles whose signs are on the map, if any. */
+function badges(elements: MapElement[], depts: Record<string, string> = {}, scale = 10, showLabels = true, signedAisles: { el: MapElement; categories: string[] }[] = []): DeptBadge[] {
   const departments = new Map(
     elements.filter((el) => el.type === 'shelf').map((el) => [el.id, depts[el.id] ?? 'Drinks'] as [string, string])
   );
-  return layoutDeptBadges({ departments, elements, scale, showLabels, titleOnShelf: titleOnShelf(scale, showLabels) }) ?? [];
+  return layoutDeptBadges({ departments, elements, scale, showLabels, titleOnShelf: titleOnShelf(scale, showLabels), signedAisles }) ?? [];
 }
 /** One badge as it should be: its shelf and department exactly, its place to within rounding. */
 const expectBadge = (b: DeptBadge, id: string, dept: string, x: number, y: number, rotate: number, size: number) => {
@@ -81,6 +81,20 @@ describe('layoutDeptBadges — which shelves get a badge', () => {
     const departments = new Map([['missing', 'Drinks'], ['line', 'Drinks']]);
     const line = parseElement({ id: 'line', floor_id: 'f1', type: 'shelf', shape: 'polyline', geometry: JSON.stringify([[0, 0], [5, 5]]), label: '', color: '', meta: '{}', z_index: 0 });
     expect(layoutDeptBadges({ departments, elements: [line], scale: 10, showLabels: true, titleOnShelf: () => false })).toEqual([]);
+  });
+
+  it('A16: none for a shelf beside an aisle whose sign names its department — the sign says it, where the badge was written over it', () => {
+    const paper = { w: 'Paper & Cleaning', e: 'Paper & Cleaning' };
+    const gondola = [shelf('w', run(10, 5, 8.5), 'Paper Towels'), shelf('e', run(10.65, 5, 8.5), 'Bleach')];
+    expect(ids(badges(gondola, paper))).toEqual(['e']); // the pair named once
+    const beside = aisle('a6', [[12, 0], [12, 24]], 'Aisle 6'); // 1.35 m from the east face: it lines the aisle
+    expect(ids(badges(gondola, paper, 10, true, [{ el: beside, categories: ['Paper'] }]))).toEqual([]);
+    // a sign that says other departments leaves the badge, and so does an aisle further off
+    expect(ids(badges(gondola, paper, 10, true, [{ el: beside, categories: ['Dairy', 'Pet Care'] }]))).toEqual(['e']);
+    const far = aisle('a8', [[16, 0], [16, 24]], 'Aisle 8');
+    expect(ids(badges(gondola, paper, 10, true, [{ el: far, categories: ['Paper'] }]))).toEqual(['e']);
+    // and the shelf's own department is matched by the word a sign writes it with
+    expect(ids(badges(gondola, { w: 'Paper', e: 'Paper' }, 10, true, [{ el: beside, categories: ['Paper & Cleaning'] }]))).toEqual(['e']);
   });
 });
 

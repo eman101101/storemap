@@ -15,6 +15,8 @@ import { bboxOf, elementPoints, oneTurn, translateElement, type Viewport } from 
 import { fitCamera, cameraStep, MODERN_THEME, DARK_THEME, type Camera3D } from '../lib/render3d';
 import { useTheme } from '../theme';
 import { CameraPad, CameraToggle, ZoomPad } from './ui';
+import LabelZoomKey, { sectionsOfFloor, useReportedZoom } from './LabelZoomKey';
+import { sectionAt } from '../lib/labelZoom';
 import { EditorTour, GlossaryModal } from './EditorHelp';
 import { computeShelfLayout, shelfLocalToWorld, worldToShelfLocal } from '../lib/shelfLayout';
 import { EditorApiContext, TOOL_HINTS, type EditMode } from './editor/shared';
@@ -119,7 +121,10 @@ export default function EditorPage({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [viewport, setViewport] = useState<Viewport>({ scale: 20, tx: 0, ty: 0 });
   const [fitSignal, setFitSignal] = useState(0);
-  const [zoomCmd, setZoomCmd] = useState({ k: 1, seq: 0 });
+  // A16: `to` is a zoom to land at, from the labels key (pixels to a metre)
+  const [zoomCmd, setZoomCmd] = useState<{ k?: number; to?: number; seq: number }>({ k: 1, seq: 0 });
+  // …and in 3D the map tells the zoom of each frame; only the section it is in is kept in state
+  const reportedZoom = useReportedZoom();
   const { sideTab, setSideTab, sideOpen, autoShowPanel, switchSide, showTab, pullOutFor } = useSidePanel();
   // "Add as item" from the Store tab's analytics hands a name to the product
   // form; the counter makes a repeated click on the same query re-open the form
@@ -243,6 +248,15 @@ export default function EditorPage({
         ? pins.filter((p) => p.location.floor_id === floor?.id && !movingShelfIds.has(ownerOf(p.location) ?? ''))
         : pins.filter((p) => p.location.floor_id === floor?.id),
     [pins, floor?.id, movingShelfIds, ownerOf]
+  );
+  // A16: the label sections this floor has — the key lists no aisles for a shop with none
+  const labelSections = useMemo(
+    () => sectionsOfFloor({
+      aisles: floorElements.some((e) => e.type === 'aisle' && !!e.label.trim()),
+      sections: floorElements.some((e) => e.type === 'shelf' && !!e.label.trim()),
+      items: pins.some((p) => p.location.floor_id === floor?.id && locationFlags(p.location).groupPin),
+    }),
+    [floorElements, pins, floor?.id]
   );
 
   // ---- preview mode: the real shopper view on this map ----
@@ -735,6 +749,7 @@ export default function EditorPage({
               focusElement={focus3d}
               fitSignal={fitSignal}
               zoomCommand={zoomCmd}
+              onZoom={reportedZoom.report}
               theme={sceneTheme}
               locked={locked}
             />
@@ -842,7 +857,17 @@ export default function EditorPage({
           ) : (
             <CameraToggle onOpen={() => setCamPadOpen(true)} />
           ))}
-          <ZoomPad onZoom={(dir) => setZoomCmd((z) => ({ k: dir > 0 ? 1.3 : 0.77, seq: z.seq + 1 }))} />
+          {/* A16: the labels-by-zoom key over the zoom buttons — an owner steps
+              through the sections to see that each of them reads */}
+          <div className="zoom-stack">
+            <LabelZoomKey
+              current={view3d ? reportedZoom.section : sectionAt(viewport.scale)}
+              sections={labelSections}
+              onZoomTo={(ppm) => setZoomCmd((z) => ({ to: ppm, seq: z.seq + 1 }))}
+              onFit={() => setFitSignal((n) => n + 1)}
+            />
+            <ZoomPad onZoom={(dir) => setZoomCmd((z) => ({ k: dir > 0 ? 1.3 : 0.77, seq: z.seq + 1 }))} />
+          </div>
           {/* the controls card's own button — a desk's: over the map, beside the view switch */}
           <button
             className="btn controls-btn"
