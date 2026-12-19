@@ -101,6 +101,15 @@ then open http://localhost:8787.
   face too thin on screen for a line is named in the aisle it looks onto.
   An **Aa** key above the zoom buttons shows which section is open and zooms
   to any of them, in the shopper's view and in the editor.
+- **Room for a name** — opening a section is one thing; whether a name is
+  written where it stands is another. A name gives way where it would cross
+  one written before it: in 2D every name on the map, the department badges
+  included — an aisle's keeps its place by moving along its strip, and where
+  its neighbours lie closer together than their names are tall every other
+  one stands — and in 3D a place's name beside its marker. What gives way
+  comes back as the floor is zoomed, so a supermarket seen whole on a phone is
+  a map, not a pile of text. The homepage's hero is judged by its own zoom,
+  and its labels open as its camera flies in.
 - **The 3D map's labels are the floor's** — turning or panning the camera
   changes none of them: which are on is settled by the view's zoom and by what
   stands where on the floor. The one thing that hides a label is a shelf in
@@ -316,7 +325,7 @@ bindings — so they need the SPA built first
 ```bash
 cd frontend
 npm run lint           # ESLint (flat config); react-hooks/exhaustive-deps is an error
-npm test               # 1258 tests in 97 files: coordinate transforms, hit-testing, resize/translate,
+npm test               # 1284 tests in 98 files: coordinate transforms, hit-testing, resize/translate,
                        # the pointer gestures of the 2D map and what it picks up, its place
                        # markers' icons and their reading for the 3D overlay, text labels,
                        # shelf planogram computation, element parse/serialise,

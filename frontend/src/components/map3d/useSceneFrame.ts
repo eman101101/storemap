@@ -15,7 +15,7 @@ import type { MapSize } from './useGlScene';
 
 export function useSceneFrame({
   sceneRef, size, overlayContext, camRef, hitsRef, drawRef, requestDraw,
-  cam, images, elements, route, pins, tripStops, theme, edit, selectedId, hoverPick, ready, failed, aisleSigns, onZoom, zoomHeight, labels,
+  cam, images, elements, route, pins, tripStops, theme, edit, selectedId, hoverPick, ready, failed, aisleSigns, onZoom, labels,
 }: {
   sceneRef: RefObject<GlScene | null>;
   size: MapSize;
@@ -41,9 +41,6 @@ export function useSceneFrame({
   /** A16: the view's zoom, told as each frame is drawn — pixels to a metre of
    *  floor where the camera looks. */
   onZoom?: (ppm: number) => void;
-  /** A16: the canvas height the labels' zoom is judged by, where that is not
-   *  the canvas's own (a map drawn small). */
-  zoomHeight?: number;
   /** A17: whether the map's own labels are on (the search's switch). */
   labels?: boolean;
   /** edit mode: the element id a click would select — the overlay strokes its preview outline. */
@@ -53,8 +50,8 @@ export function useSceneFrame({
 }) {
   // what a frame shows, read as it is drawn: the drawing keeps one identity,
   // so the effects and listeners that ask for frames need not be bound to a render
-  const latest = useRef({ size, elements, route, pins, tripStops, theme, edit, selectedId, hoverPick, aisleSigns, zoomHeight, labels });
-  latest.current = { size, elements, route, pins, tripStops, theme, edit, selectedId, hoverPick, aisleSigns, zoomHeight, labels };
+  const latest = useRef({ size, elements, route, pins, tripStops, theme, edit, selectedId, hoverPick, aisleSigns, labels });
+  latest.current = { size, elements, route, pins, tripStops, theme, edit, selectedId, hoverPick, aisleSigns, labels };
   const onZoomRef = useRef(onZoom);
   onZoomRef.current = onZoom;
 
@@ -64,7 +61,7 @@ export function useSceneFrame({
     const overlay = overlayContext(latest.current.size);
     if (!overlay) return;
     const { ctx, dpr } = overlay;
-    const { size, elements, route, pins, tripStops, theme, edit, selectedId, hoverPick, aisleSigns, zoomHeight, labels } = latest.current;
+    const { size, elements, route, pins, tripStops, theme, edit, selectedId, hoverPick, aisleSigns, labels } = latest.current;
     const c = camRef.current;
     const scene = sceneRef.current;
     if (scene) scene.render(c, size.w, size.h, dpr);
@@ -82,7 +79,6 @@ export function useSceneFrame({
       selectedId: edit ? selectedId : null,
       hoverId: edit ? hoverPick : null,
       aisleSigns,
-      zoomHeight,
       labels,
     }, theme);
     // photos that arrived are drawn a frame's worth at a time: each frame draws more

@@ -46,17 +46,35 @@ export const HOLD_MS = 7000;
 const SWING_RAD = 0.5;
 const SWING_MS = 2600;
 /** How much closer than the whole floor the camera goes: to the item, and to its
- *  shelf — which has to stay in view above the shelf's planogram. */
+ *  shelf. The flight is also what opens the map's labels (A19: the map is
+ *  judged by its own zoom) — an aisle's number as the walk starts, what the
+ *  aisle holds as the shelf comes up. */
 const ROUTE_ZOOM = 0.62;
-const SHELF_ZOOM = 0.5;
+const SHELF_ZOOM = 0.4;
 /** Where the item stands on screen while its planogram is up: shares of the
- *  half-height above the centre of the frame. */
-const SHELF_ABOVE = 0.6;
+ *  half-height above the centre of the frame — about the middle of the strip
+ *  of map the sheet leaves, with the item's name still whole above it. */
+const SHELF_ABOVE = 0.75;
+/** About how wide a facing is drawn in the hero's planogram, on screen: the
+ *  board holds as many facings to a row as the frame has room for at that
+ *  width (never under four), so each is large enough to be seen by. */
+const FACING_PX = 62;
+/** What the frame's width loses to the sheet before the board: its insets,
+ *  padding and border (styles.css, `.hero-shelf`) — a few pixels less on a
+ *  phone, not enough to change a row. */
+const SHEET_PAD = 42;
 
 const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
 const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 /** Whether the visitor prefers things not to move (where there is no matchMedia — a test's — they do not). */
 const still = () => typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** How many facings a row of the hero's planogram holds in a frame `width` px
+ *  wide: as many as fit across the sheet at about FACING_PX each — never under
+ *  four, nor over ten. */
+export function facingsPerRow(frameWidth: number): number {
+  return Math.max(4, Math.min(10, Math.round((frameWidth - SHEET_PAD) / FACING_PX)));
+}
 
 /** What the hero shows in an example: an item, the facing it was found at, and
  *  the pin the map routes to (its shelf's, when the item is planogram-only). */
@@ -176,9 +194,16 @@ export default function HeroShowcase({ loads, onRetry }: { loads: Record<string,
     return { points: r?.points ?? null, dist: r ? Math.round(r.distanceM) : 0 };
   }, [item, floor, floorEls, navGrid]);
 
+  // the hero's box, as the camera is fitted to it and the planogram is sized by it
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [box, setBox] = useState<{ w: number; h: number } | null>(null);
+
   /** The shelf the item is on, as a planogram the frame can hold: the compact
    *  board the homepage's cards draw (the same re-grid as the store view),
-   *  stocked the way a real shelf is — the item's own facing first in its run. */
+   *  stocked the way a real shelf is — the item's own facing first in its run.
+   *  The board is sized to the frame: as many facings to a row as fit across
+   *  it at about FACING_PX each, so the planogram fills the sheet it rises in
+   *  instead of shrinking to a line of slivers (A19). */
   const shelfPlan = useMemo(() => {
     if (!item || !groupPins) return null;
     const shelf = shelves.find((s) => s.id === groupPins.shelfIdOf(item.facing));
@@ -187,7 +212,8 @@ export default function HeroShowcase({ loads, onRetry }: { loads: Record<string,
     if (!layout) return null;
     const slots = layout.bays.flatMap((b) => b.slots);
     if (!slots.length) return null;
-    const board = stockedLayout(compactFilledLayout(layout, slots));
+    const perRow = facingsPerRow(box?.w ?? 560);
+    const board = stockedLayout(compactFilledLayout(layout, slots), { perRow });
     const slot = board.bays.flatMap((b) => b.slots).find((s) => s.locationId === item.facing.id) ?? null;
     return {
       board,
@@ -195,7 +221,7 @@ export default function HeroShowcase({ loads, onRetry }: { loads: Record<string,
       group: groupDisplayName(shelf) ?? shelf.label,
       where: slot ? whereOnShelf(slot.u, slot.level, board.levels) : null,
     };
-  }, [item, groupPins, shelves, pins]);
+  }, [item, groupPins, shelves, pins, box?.w]);
 
   // ---- the demo rests when it is not looked at, and while the visitor has the camera ----
   const rootRef = useRef<HTMLDivElement>(null);
@@ -247,8 +273,6 @@ export default function HeroShowcase({ loads, onRetry }: { loads: Record<string,
   // ---- the camera ----
   // the hero's box is wide on a desktop and tall on a phone — the camera is
   // fitted to its shape, or a portrait phone crops the store at both edges
-  const boxRef = useRef<HTMLDivElement>(null);
-  const [box, setBox] = useState<{ w: number; h: number } | null>(null);
   useEffect(() => {
     const el = boxRef.current;
     if (!el) return;
@@ -377,10 +401,9 @@ export default function HeroShowcase({ loads, onRetry }: { loads: Record<string,
             camera={cam}
             onCamera={onCamera}
             theme={sceneTheme}
-            // A16: this canvas is a third of a shopper's map, and its labels
-            // would wait for a zoom it never reaches — they are judged as the
-            // map's are, at the height a shopper's map has
-            zoomHeight={800}
+            // A19: the map is judged by its own zoom, small as it is, so its
+            // labels open as the camera flies in — judged as a taller map's,
+            // every label was on at once, at every distance
             wheelZoom="ctrl"
             touchAction="pan-y"
             onUnavailable={() => setGlFailed(true)}

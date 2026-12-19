@@ -8,6 +8,7 @@ import {
 } from '../lib/geometry';
 import { TITLE_MIN_PX, acrossMiddle, labelOptions, pinTitleBox, readingAngle, shelfTitle, type TitleBox } from '../lib/mapLabels';
 import { layoutDeptBadges } from '../lib/deptBadges';
+import { labelRoom } from '../lib/labelRoom';
 import { HANDLE_HALF_PX, handleReach, zoomAbout } from '../lib/mapGestures';
 import { TYPE_COLOR, TYPE_STROKE, shade, inkOn } from '../lib/mapColors';
 import { productPhoto } from '../lib/productPhoto';
@@ -528,10 +529,18 @@ export default function MapCanvas(props: Props) {
     }
     return out;
   }, [floorEls, aisleSigns, scale, showLabels]);
+  // A20: which of the map's own names have room where they stand, settled
+  // before any is written (lib/labelRoom) — the markers before them all, then
+  // the text labels, the areas', the aisles', the places'. An element whose
+  // name gives way is told so; the badges step round the rest.
+  const room = useMemo(
+    () => labelRoom({ elements: floorEls, scale, showLabels, signOf: (el) => aisleSigns.get(el.id) }),
+    [floorEls, scale, showLabels, aisleSigns]
+  );
   // A17: the badges are labels too — the search's switch for the labels takes them off
   const deptBadges = useMemo(
-    () => (showLabels ? layoutDeptBadges({ departments, elements: floorEls, scale, showLabels, titleOnShelf, signedAisles }) : null),
-    [departments, floorEls, scale, showLabels, titleOnShelf, signedAisles]
+    () => (showLabels ? layoutDeptBadges({ departments, elements: floorEls, scale, titleOnShelf, signedAisles, taken: room.taken }) : null),
+    [departments, floorEls, scale, showLabels, titleOnShelf, signedAisles, room]
   );
 
   const sel = selectedId ? floorEls.find((el) => el.id === selectedId) : null;
@@ -615,6 +624,10 @@ export default function MapCanvas(props: Props) {
             highlighted={highlightElementIds?.has(el.id) || el.id === hoverGroupShelfId}
             showLabels={showLabels}
             sign={aisleSigns.get(el.id)}
+            // the element in hand keeps its name, whatever it would cross: in the editor what is selected is never nameless
+            nameOff={room.off.has(el.id) && el.id !== selectedId && !selectedIds?.has(el.id)}
+            nameAt={room.at.get(el.id)}
+            nameShift={room.shift.get(el.id)}
           />
         ))}
 
@@ -882,8 +895,16 @@ export default function MapCanvas(props: Props) {
 /* ---------------- rendering helpers ---------------- */
 
 function ElementNode({
-  el, scale, selected, highlighted, showLabels = true, sign = null,
-}: { el: MapElement; scale: number; selected: boolean; highlighted?: boolean; showLabels?: boolean; sign?: AisleSign | null }) {
+  el, scale, selected, highlighted, showLabels = true, sign = null, nameOff = false, nameAt, nameShift = 0,
+}: {
+  el: MapElement; scale: number; selected: boolean; highlighted?: boolean; showLabels?: boolean; sign?: AisleSign | null;
+  /** A20: the element's own name gives way — it would cross one written before it (lib/labelRoom) — unless it is the one in hand */
+  nameOff?: boolean;
+  /** A20: an aisle's name is written at this point of its line, not at its middle */
+  nameAt?: WorldPt;
+  /** A20: a box's name is written this far along its own length from its middle, in metres */
+  nameShift?: number;
+}) {
   const fill =
     el.color || (el.type === 'wall' ? 'var(--el-wall-fill)' : TYPE_COLOR[el.type]);
   const stroke =
@@ -920,12 +941,12 @@ function ElementNode({
         />
         {/* an aisle drawn as a strip (a rect) is named like any box, but its
             name is an aisle's: A16, it waits for the aisles' zoom like a line's */}
-        {label && showLabels && !hidden && !(el.type === 'aisle' && scale < LABEL_ZOOM.aisles) && (along ? along !== 'hidden' : across) && (() => {
+        {label && showLabels && !hidden && !nameOff && !(el.type === 'aisle' && scale < LABEL_ZOOM.aisles) && (along ? along !== 'hidden' : across) && (() => {
           // written along the shelf (a long one) or across its middle (anything else)
           const written = along && along !== 'hidden' ? along : null;
           return (
             <text
-              x={cx} y={cy} textAnchor="middle" dominantBaseline="central"
+              x={cx + nameShift} y={cy} textAnchor="middle" dominantBaseline="central"
               fontSize={written ? written.size : fs}
               // a shelf's fill is its department's colour: it picks the ink that reads on it
               className={shelf ? undefined : 'el-label'}
@@ -947,13 +968,14 @@ function ElementNode({
     if (isTextLabel(el)) {
       return (
         <g>
-          <text
-            x={p.x} y={p.y} textAnchor="middle" dominantBaseline="central"
-            fontSize={(TEXT_LABEL_PX * labelScaleOf(el)) / scale} fontWeight={600} opacity={label ? 1 : 0.6}
+        {/* A20: one that would cross a name written before it says nothing (lib/labelRoom) */}
+        {!nameOff && <text
+          x={p.x} y={p.y} textAnchor="middle" dominantBaseline="central"
+          fontSize={(TEXT_LABEL_PX * labelScaleOf(el)) / scale} fontWeight={600} opacity={label ? 1 : 0.6}
             className="el-label" stroke="var(--map-floor)" strokeWidth={3.5 / scale} strokeLinejoin="round" paintOrder="stroke"
           >
             {label || (selected ? 'Label' : '')}
-          </text>
+          </text>}
         </g>
       );
     }
@@ -978,7 +1000,7 @@ function ElementNode({
             {marker.emoji}
           </text>
         )}
-        {label && !placeGlyph(el.type, el.label) && showLabels && !hidden && (
+        {label && !placeGlyph(el.type, el.label) && showLabels && !hidden && !nameOff && (
           <text x={p.x + (size.r + 5) / scale} y={p.y} dominantBaseline="central" fontSize={fs} className="el-label">
             {label}
           </text>
@@ -992,7 +1014,8 @@ function ElementNode({
   // aisle labels sit ON the line (arc-length midpoint), between the shelf rows,
   // rotated to run along the strip's first segment
   const mid = el.type === 'aisle' ? polyMidpoint(pts) : null;
-  const labelAt = mid ?? centroid;
+  // A20: an aisle's name may have been moved along its line to clear a name written before it
+  const labelAt = nameAt ?? mid ?? centroid;
   let labelRot = 0;
   if (mid && pts.length >= 2) {
     const a = pts[0];
@@ -1017,7 +1040,7 @@ function ElementNode({
           named anywhere else. A16: both are the AISLES of a floor and wait for
           their zoom, the sign for a nearer one. The zoom alone decides, as it
           does in 3D. */}
-      {label && showLabels && !hidden && (!mid || scale >= LABEL_ZOOM.aisles) && (() => {
+      {label && showLabels && !hidden && !nameOff && (!mid || scale >= LABEL_ZOOM.aisles) && (() => {
         const px = Math.max(fs, 11 / scale) * scale;
         const parts = mid && sign && sign.categories.length ? [sign.head, ` · ${sign.categories.join(' · ')}`] : null;
         const signed = parts && aisleSigned(el, sign, scale, px);

@@ -361,8 +361,11 @@ test.describe('the membership', () => {
     await expect(dialog.getByText(/Then \$20 a year/)).toHaveCount(0);
     await expect(dialog.getByText('Tax, where it applies, is worked out by Stripe at checkout.')).toBeVisible(); // Stripe is the merchant of record
     // off to "Stripe", which asks for nothing and sends the browser straight back to where it was
+    // the return lands on /dashboard?plan=success… for a moment only — the page strips the query once it has
+    // confirmed the trial — so the wait for it is set up before the click that starts the checkout, not after
+    const returned = page.waitForURL(/\/dashboard\?plan=success&session_id=cs_test_/, { timeout: 15_000 });
     await dialog.getByRole('button', { name: 'Start 30 days free — no card' }).click();
-    await expect(page).toHaveURL(/\/dashboard\?plan=success&session_id=cs_test_/, { timeout: 15_000 });
+    await returned;
     // the membership's product was made in Stripe for it, with a tax code, and the checkout is a Managed Payments one
     expect(stripe.on('/products')[0].body.get('tax_code')).toBe('txcd_10103001');
     const asked = stripe.on('/checkout/sessions')[0];
@@ -399,8 +402,11 @@ test.describe('the membership', () => {
     const dialog = await open();
     await expect(dialog.getByRole('button', { name: 'Join · $20 a year' })).toBeVisible();
     await expect(dialog.getByRole('button', { name: /Start 30 days|Skip/ })).toHaveCount(0);
+    // the return lands on /dashboard?plan=success… for a moment only — the page strips the query once it has
+    // confirmed the trial — so the wait for it is set up before the click that starts the checkout, not after
+    const returned = page.waitForURL(/\/dashboard\?plan=success&session_id=cs_test_/, { timeout: 15_000 });
     await dialog.getByRole('button', { name: 'Join · $20 a year' }).click();
-    await expect(page).toHaveURL(/\/dashboard\?plan=success&session_id=cs_test_/, { timeout: 15_000 });
+    await returned;
     const paid = lastSubscription();
     expect(paid.status).toBe('active');
     expect(paid.items.data[0].price.recurring.interval).toBe('year');
@@ -434,8 +440,11 @@ test.describe('the membership', () => {
     const askedBefore = stripe.on('/checkout/sessions').length;
     const { open } = await openPlans(page, trier);
     const dialog = await open();
+    // the return lands on /dashboard?plan=success… for a moment only — the page strips the query once it has
+    // confirmed the trial — so the wait for it is set up before the click that starts the checkout, not after
+    const returned = page.waitForURL(/\/dashboard\?plan=success&session_id=cs_test_/, { timeout: 15_000 });
     await dialog.getByRole('button', { name: 'Start 30 days free — no card' }).click();
-    await expect(page).toHaveURL(/\/dashboard\?plan=success&session_id=cs_test_/, { timeout: 15_000 });
+    await returned;
     expect(names).toHaveLength(2); // the page asked again…
     expect(names[1]).toBe(names[0]); // …under the same name
     // the first request had completed: the second is answered from the record, and Stripe is asked for nothing again

@@ -69,10 +69,6 @@ export interface SceneInput {
   /** A13: what each aisle's sign says, by element id — its number and what it
    *  holds (aisleSign). Without one an aisle keeps its name. */
   aisleSigns?: Map<string, AisleSign>;
-  /** A16: the canvas height this map's zoom is judged by, where it is not the
-   *  canvas's own. A map drawn small — the homepage's showcase — would open
-   *  its sections a step or three later than the map it shows, at its size. */
-  zoomHeight?: number;
   /** A17: false leaves the map's own labels off — aisle names and signs, shelf
    *  titles, areas' names, place names — as the search's switch asks. What the
    *  search itself puts on the map (the item's name, a list's stops) stays. */
@@ -207,16 +203,17 @@ export function drawOverlay(
 ): SceneHits {
   const hits: SceneHits = { pins: [], aisles: [] };
   const pitchSin = Math.sin(cam.pitch);
-  // the height the zoom of each label is judged by (A16): the canvas's own, or
-  // the one a map drawn small is judged as if it had
-  const zoomH = input.zoomHeight ?? h;
   // A17: the zoom of the VIEW — pixels to a metre of floor where the camera
   // looks. It is the number the labels key marks (onZoom), and it is the same
   // whichever way the camera is turned or where it is panned, so it is what
   // opens the sections for the whole floor at once (A16, lib/labelZoom.ts).
   // Judged at each label's own depth instead, the near half of a store came in
   // before the far half, and a turn of the camera swapped them.
-  const viewPpm = pxPerMetre(zoomH, cam, cam.dist);
+  // It is judged by the canvas's own height, whatever that is (A19): a map
+  // drawn small — the homepage's hero — opens its sections at the zoom it
+  // really has, as its camera flies in. Judged as a taller map's, it had
+  // every label on at once, at every distance.
+  const viewPpm = pxPerMetre(h, cam, cam.dist);
   const labelsOn = input.labels !== false;
   const stops = input.tripStops ?? [];
   const eye = cameraEye(cam);
@@ -280,6 +277,29 @@ export function drawOverlay(
     }
     if (named) anchors.set(el.id, { x: top.x, y: top.y, at: { x: mid.x, y: mid.y }, disc });
   }
+
+  // A20: where each place's marker will stand on screen — its head, what every
+  // later name keeps off — and the list of the names written so far, as they
+  // lie on screen. Markers and their names come after the labels and move none
+  // of them (A17); a marker's NAME is a name like any other, and gives way
+  // where it would cross one written before it, another marker's head or
+  // another's name. It is written again on zooming in, as the floor spreads
+  // out under it: zoomed out far — the homepage's hero on a phone — the places'
+  // names were the pile, every one written whatever lay under it.
+  type ScreenPt = NonNullable<ReturnType<typeof project>>;
+  const heads: LabelSpot[] = [];
+  const markers: { el: MapElement; base: ScreenPt; top: ScreenPt }[] = [];
+  for (const el of elements) {
+    if (el.shape !== 'point' || isTextLabel(el)) continue;
+    const g = el.geom;
+    const base = project(cam, w, h, { x: g.x, y: g.y, z: 0 });
+    const top = project(cam, w, h, { x: g.x, y: g.y, z: el.type === 'entrance' ? 2.7 : 2.0 });
+    if (!base || !top) continue;
+    const r = (el.type === 'entrance' ? MARKER_SIZE.entrance : MARKER_SIZE.place).r;
+    heads.push(spotOf(top.x, top.y, 2 * r, 2 * r));
+    markers.push({ el, base, top });
+  }
+  const inked: LabelSpot[] = [];
 
   // The map's own labels (A17). Which are on is settled before anything is
   // drawn, and by the floor alone — the view's zoom, and what stands where —
@@ -416,6 +436,8 @@ export function drawOverlay(
         }
         if (parts) drawSign(ctx, pr.x, pr.y, parts[0], parts[1], size, theme.dark, rot);
         else drawLabel(ctx, pr.x, pr.y, el.label, size, false, theme.dark, rot);
+        // as it lies on screen, halo and all (A20)
+        inked.push(spotOf(pr.x, pr.y, textPx + size / 2, size * 1.5, rot));
       }
     }
     // A13: the aisles whose text would not lie along their strips keep all of
@@ -423,18 +445,27 @@ export function drawOverlay(
     // (and a hung text with no disc is a hover target, as a disc is). Two that
     // would write over each other stack, in the order the floor lists them,
     // each on the first row no hung text beside it has taken — settled by
-    // where the aisles are, not by which is nearer the camera — and go
+    // where the aisles are, not by which is nearer the camera — past a name
+    // already written where it would hang and a marker's head (A20), and go
     // without rather than written shorter.
     const tiled: { foot: LabelSpot; row: number }[] = [];
     for (const a of hanging) {
       const anchor = anchors.get(a.el.id)!;
       if (offScreen(anchor)) continue;
+      // how wide it is on screen: what a marker's head (A20) is measured against
+      const wide =
+        labelWidth(ctx, a.parts[0], HUNG_LABEL_PX, true) + (a.parts[1] ? labelWidth(ctx, a.parts[1], HUNG_LABEL_PX, false) : 0);
+      const rowY = (row: number) => anchor.y - (anchor.disc ? 17 : 0) - row * HUNG_ROWS_PX;
+      const lies = (row: number) => spotOf(anchor.x, rowY(row), wide, HUNG_LABEL_PX);
+      // a row is taken where a name already written on the screen lies, or a marker's head (A20)
+      const rowTaken = (row: number) => inked.some((b) => !spotClears(lies(row), b)) || heads.some((b) => !spotClears(lies(row), b));
       let row = 0;
-      while (tiled.some((t) => t.row === row && !spotClears(a.foot, t.foot, CLAIM_GAP_M))) row++;
+      while (tiled.some((t) => t.row === row && !spotClears(a.foot, t.foot, CLAIM_GAP_M)) || rowTaken(row)) row++;
       if (row >= HUNG_MAX_ROWS) continue;
       tiled.push({ foot: a.foot, row });
-      const y = anchor.y - (anchor.disc ? 17 : 0) - row * HUNG_ROWS_PX;
+      const y = rowY(row);
       drawSign(ctx, anchor.x, y, a.parts[0], a.parts[1], HUNG_LABEL_PX, theme.dark);
+      inked.push(spotOf(anchor.x, y, wide + 4, HUNG_LABEL_PX * 1.5));
       if (!anchor.disc) hits.aisles.push({ elementId: a.el.id, sx: anchor.x, sy: y });
     }
   }
@@ -445,19 +476,17 @@ export function drawOverlay(
   // Drawn over the floor's labels, never instead of any (A17): the labels
   // were dropped and reshuffled whenever one would have lain under a marker.
   for (const el of elements) {
-    if (el.shape !== 'point') continue;
+    if (el.shape !== 'point' || !isTextLabel(el)) continue;
+    if (!labelsOn || !el.label || labelHidden(el)) continue;
     const g = el.geom;
-    // B13: a label is its name, floating where it stands at eye height — no pole, no disc
-    if (isTextLabel(el)) {
-      if (!labelsOn || !el.label || labelHidden(el)) continue;
-      const at = project(cam, w, h, { x: g.x, y: g.y, z: 1.6 });
-      if (!at || offScreen(at)) continue;
-      drawLabel(ctx, at.x, at.y, el.label, 13, true, theme.dark);
-      continue;
-    }
-    const base = project(cam, w, h, { x: g.x, y: g.y, z: 0 });
-    const top = project(cam, w, h, { x: g.x, y: g.y, z: el.type === 'entrance' ? 2.7 : 2.0 });
-    if (!base || !top) continue;
+    const at = project(cam, w, h, { x: g.x, y: g.y, z: 1.6 });
+    if (!at || offScreen(at)) continue;
+    drawLabel(ctx, at.x, at.y, el.label, 13, true, theme.dark);
+    inked.push(spotOf(at.x, at.y, labelWidth(ctx, el.label, 13, true) + 6, 20));
+  }
+  /** The places' names written so far, as they lie on screen (A20). */
+  const named: LabelSpot[] = [];
+  for (const { el, base, top } of markers) {
     const c = el.color || TYPE_COLOR[el.type];
     // the entrance is the "you are here" marker — a taller pole and bigger head
     const big = el.type === 'entrance';
@@ -507,9 +536,21 @@ export function drawOverlay(
       ctx.textBaseline = 'middle';
       ctx.fillText(marker.emoji, top.x, top.y + 0.5);
     }
-    // a name no symbol stands in for is written beside the head
+    // a name no symbol stands in for is written beside the head, from its
+    // edge — and only where it crosses nothing written before it (A20): a
+    // name on the map, another marker's head, another's name. Else it gives
+    // way, and comes back on zooming in.
     if (labelsOn && el.label && !placeGlyph(el.type, el.label) && !labelHidden(el)) {
-      drawLabel(ctx, top.x + headR + 5, top.y, el.label, 12, true, theme.dark);
+      const width = labelWidth(ctx, el.label, 12, true);
+      // to the right of the head where that is clear, else to its left
+      const beside = (side: 1 | -1) => spotOf(top.x + side * (headR + 5 + width / 2), top.y, width + 4, 16);
+      const clear = (s: LabelSpot) =>
+        s.x - s.hw >= 2 && s.x + s.hw <= w - 2 &&
+        !inked.concat(named).some((b) => !spotClears(s, b)) && !heads.some((b) => !spotClears(s, b));
+      const spot = [beside(1), beside(-1)].find(clear);
+      if (!spot) continue;
+      named.push(spot);
+      drawLabel(ctx, spot.x, top.y, el.label, 12, true, theme.dark);
     }
   }
 

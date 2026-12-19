@@ -4,6 +4,7 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { render } from '@testing-library/react';
 import MapCanvas from './MapCanvas';
 import { readingAngle, shelfTitle } from '../lib/mapLabels';
+import { textPx } from '../lib/labelRoom';
 import { inkOn } from '../lib/mapColors';
 import { parseElement } from '../types';
 import type { Floor, MapElement, Product, ProductLocation } from '../types';
@@ -35,7 +36,7 @@ const run = (cx: number, cy: number, len: number, depth = 0.65): RectGeom =>
 const texts = (container: HTMLElement, content: string) =>
   [...container.querySelectorAll('text')].filter((t) => t.textContent === content);
 
-const draw = (elements: MapElement[], scale: number, extra: { pins?: { location: ProductLocation; product: Product }[]; showLabels?: boolean; focusPinId?: string } = {}) =>
+const draw = (elements: MapElement[], scale: number, extra: { pins?: { location: ProductLocation; product: Product }[]; showLabels?: boolean; focusPinId?: string; selectedId?: string } = {}) =>
   render(
     <MapCanvas
       floor={floor}
@@ -46,6 +47,7 @@ const draw = (elements: MapElement[], scale: number, extra: { pins?: { location:
       showDepartments
       showLabels={extra.showLabels}
       focusPinId={extra.focusPinId}
+      selectedId={extra.selectedId}
     />
   ).container;
 
@@ -172,7 +174,8 @@ describe('MapCanvas names', () => {
         id: 'z', floor_id: 'f1', type: 'zone', shape: 'rect', geometry: JSON.stringify({ x: 0, y: 0, w: 20, h: 14, rot: 0 }),
         label: 'Produce', color: '#55a64f', meta: JSON.stringify({ department: department ?? 'Produce' }), z_index: 0,
       });
-    const table = shelf('t', { x: 2, y: 2, w: 2.9, h: 2.6, rot: 0 }, 'Melons & Citrus', 'Fresh Produce', '#55a64f');
+    // (3.4 m wide: a run has to show half its badge's length — A20 in lib/deptBadges — and 13 letters at 11 px need 43 px)
+    const table = shelf('t', { x: 2, y: 2, w: 3.4, h: 2.6, rot: 0 }, 'Melons & Citrus', 'Fresh Produce', '#55a64f');
     expect(texts(draw([area('Fresh Produce'), table], 14), 'Fresh Produce')).toHaveLength(0);
     expect(texts(draw([area(null), table], 14), 'Fresh Produce')).toHaveLength(1); // an area of another name leaves the badge
     // an area is often a tint and a named piece: the tint alone speaks for the shelves it covers
@@ -209,8 +212,10 @@ describe('MapCanvas names', () => {
     });
     const beside = draw([...gondola, aisle], 10);
     expect(badge(beside, 'Snacks & Candy').getAttribute('y')).toBe('12');
-    // the aisle's name reaches 2.8 m either side of the aisle's middle; the badge 4.5 m either side of its centre
-    expect(Number(badge(beside, 'Breakfast & Coffee').getAttribute('y'))).toBeCloseTo(12 + 4.5 + 2.8 + 0.2, 5);
+    // the aisle's name reaches as far either side of the aisle's middle as the browser sets "AISLE 2" (lib/labelRoom);
+    // the badge 4.5 m either side of its centre, and 2 px between
+    const nameHalf = textPx('AISLE 2', 12.5, true) / 10 / 2;
+    expect(Number(badge(beside, 'Breakfast & Coffee').getAttribute('y'))).toBeCloseTo(12 + 4.5 + nameHalf + 0.2, 5);
 
     // zoomed out further the badges grow no pile: they shrink a little and stay on their runs
     const out = draw(gondola, 8);
@@ -430,5 +435,60 @@ describe('A13: an aisle’s sign in 2D — its number and what it holds, where i
     const strip = parseElement({ id: 'r', floor_id: 'f1', type: 'aisle', shape: 'rect', geometry: JSON.stringify({ x: 0, y: 4, w: 20, h: 6, rot: 0 }), label: 'Aisle 5', color: '', meta: '{}', z_index: 0 });
     expect(texts(draw([strip], 2.9), 'Aisle 5')).toHaveLength(0);
     expect(texts(draw([strip], 3), 'Aisle 5')).toHaveLength(1);
+  });
+});
+
+describe('A20: a name gives way where it would cross one written before it', () => {
+  const zone = (id: string, r: RectGeom, label: string): MapElement =>
+    parseElement({ id, floor_id: 'f1', type: 'zone', shape: 'rect', geometry: JSON.stringify(r), label, color: '', meta: '{}', z_index: 0 });
+  const line = (id: string, pts: number[][], label: string): MapElement =>
+    parseElement({ id, floor_id: 'f1', type: 'aisle', shape: 'polyline', geometry: JSON.stringify(pts), label, color: '', meta: '{}', z_index: 0 });
+
+  it('the smaller of two crossing areas is not named, and an aisle’s name is written clear along its line', () => {
+    const floor = [
+      zone('big', { x: 8, y: 0, w: 24, h: 24, rot: 0 }, 'Storage & Organization'),
+      zone('small', { x: 14, y: 8, w: 12, h: 8, rot: 0 }, 'Eye Wash'), // named where the big one is
+      line('a', [[20, 0], [20, 24]], 'Aisle 2'),
+    ];
+    const c = draw(floor, 10);
+    expect(texts(c, 'Storage & Organization')).toHaveLength(1);
+    expect(texts(c, 'Eye Wash')).toHaveLength(0);
+    // two of its own half-lengths up its line, clear of the area's name — turned as the line is
+    const name = texts(c, 'AISLE 2')[0]!;
+    const half = textPx('AISLE 2', 12.5, true) / 10 / 2;
+    expect(Number(name.getAttribute('x'))).toBe(20);
+    expect(Number(name.getAttribute('y'))).toBeCloseTo(12 + 2 * half, 9);
+    expect(name.getAttribute('transform')).toMatch(/^rotate\(-90 20 /);
+  });
+
+  it('the element in hand keeps its name: in the editor, what is selected is never nameless', () => {
+    const big = zone('big', { x: 8, y: 0, w: 24, h: 24, rot: 0 }, 'Storage & Organization');
+    const small = zone('small', { x: 14, y: 8, w: 12, h: 8, rot: 0 }, 'Eye Wash'); // gives way to the big one
+    expect(texts(draw([big, small], 10), 'Eye Wash')).toHaveLength(0);
+    expect(texts(draw([big, small], 10, { selectedId: 'small' }), 'Eye Wash')).toHaveLength(1);
+    expect(texts(draw([big, small], 10, { selectedId: 'big' }), 'Eye Wash')).toHaveLength(0); // another in hand: as it was
+  });
+
+  it('a department badge is not written over a name that is on the map', () => {
+    // a run with two areas' names under it, two lines apart: each line the badge could step to lies over one of them
+    const w = shelf('w', { x: 4, y: 2, w: 10, h: 1.3, rot: 0 }, 'Paper Towels', 'Drinks', '#5db1ec');
+    const names = [
+      zone('a', { x: -1, y: 1.95, w: 20, h: 6, rot: 0 }, 'Storage & Organization'),
+      zone('b', { x: -1, y: 4.55, w: 20, h: 6, rot: 0 }, 'Dairy & Fresh'),
+    ];
+    expect(texts(draw([w], 10), 'Drinks')).toHaveLength(1);
+    const c = draw([w, ...names], 10);
+    expect(texts(c, 'Drinks')).toHaveLength(0);
+    expect(texts(c, 'Storage & Organization')).toHaveLength(1);
+    expect(texts(c, 'Dairy & Fresh')).toHaveLength(1);
+  });
+
+  it('the owner’s text labels follow the same rule: the one under another says nothing, and keeps its say once it is empty', () => {
+    const tag = (id: string, x: number, label: string): MapElement =>
+      parseElement({ id, floor_id: 'f1', type: 'poi', shape: 'point', geometry: JSON.stringify({ x, y: 5 }), label, color: '', meta: JSON.stringify({ textOnly: true }), z_index: 0 });
+    const c = draw([tag('under', 10, 'Cafe seating'), tag('over', 10.5, 'Cafe seating')], 10);
+    const written = texts(c, 'Cafe seating');
+    expect(written).toHaveLength(1);
+    expect(written[0]!.getAttribute('x')).toBe('10.5');
   });
 });

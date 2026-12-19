@@ -5,7 +5,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import HeroShowcase, { BEAT_MS, FADE_MS, HOLD_MS, nextExample } from './HeroShowcase';
+import HeroShowcase, { BEAT_MS, FADE_MS, HOLD_MS, facingsPerRow, nextExample } from './HeroShowcase';
 import { EXAMPLES } from '../lib/examples';
 import type { ExampleLoad } from './useExamplePayloads';
 import type { PublicStorePayload } from '../types';
@@ -258,3 +258,20 @@ describe('the hero’s showcase', () => {
     expect(gone.onRetry).toHaveBeenCalledOnce();
   });
 });
+
+describe('the shelf’s planogram', () => {
+  it('is sized to the frame: a row holds as many facings as fit across the sheet at about 62 px each — and the board follows', async () => {
+    expect(facingsPerRow(563)).toBe(8); // a desktop’s frame
+    expect(facingsPerRow(342)).toBe(5); // a phone’s
+    expect(facingsPerRow(200)).toBe(4); // never under four…
+    expect(facingsPerRow(1400)).toBe(10); // …nor over ten
+    // the frame the hero measures here is 520 px wide: the shelf beat draws a row of eight
+    const loads = Object.fromEntries(EXAMPLES.map((ex, i) => [ex.slug, i === 0 ? loaded(i) : loading]));
+    const { root } = show(loads);
+    await until(() => root.dataset.phase === 'shelf');
+    const facings = [...document.querySelectorAll('.planogram-svg title')].map((t) => t.textContent);
+    expect(facings).toHaveLength(8);
+    expect(facings.every((name) => name === EXAMPLES[0]!.item.name)).toBe(true);
+  });
+});
+

@@ -1422,7 +1422,10 @@ html[data-mode='dark'] .gh-walker circle { stroke: #131518; }
    search as it is typed, the walk to the item, and the shelf it is on. The
    map is live under all of it; the words come and go, and are not read out. */
 .hero-map { animation: fadeIn 0.45s ease; transition: opacity 0.35s ease; }
-.hero-visual { --sheet-h: 58%; }
+/* the shelf's sheet takes most of the frame while it is up (A19: 58% left
+   the planogram a strip of small facings); the shelf itself stays in view in
+   the strip above it, the item kept there by the camera */
+.hero-visual { --sheet-h: 76%; }
 .hero-top {
   position: absolute; top: 12px; left: 12px; right: 12px; z-index: 4;
   display: flex; flex-direction: column; align-items: center; gap: 6px;
@@ -1515,7 +1518,8 @@ html[data-mode='dark'] .gh-walker circle { stroke: #131518; }
   /* the frame is short here: the shelf takes most of it, and where on the shelf
      the item is gets the whole width, under the button — which keeps to the
      first row alone for it (spanning both, as on a desk, it sat over the words) */
-  .hero-visual { --sheet-h: 60%; }
+  .hero-visual { --sheet-h: 78%; }
+  .hero-shelf { padding: 8px 10px 6px; gap: 2px; }
   .hero-shelf-where { grid-column: 1 / -1; white-space: normal; }
   .hero-shelf-head .btn { grid-row: 1; }
   .hero-view .btn, .hero-shelf-head .btn { padding: 6px 14px; font-size: 12.5px; }

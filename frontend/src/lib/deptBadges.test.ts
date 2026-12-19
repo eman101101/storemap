@@ -3,12 +3,13 @@
 import { describe, it, expect } from 'vitest';
 import { layoutDeptBadges, type DeptBadge } from './deptBadges';
 import { labelOptions, shelfTitle } from './mapLabels';
+import { labelRoom, textPx } from './labelRoom';
 import { parseElement } from '../types';
 import type { MapElement, RectGeom } from '../types';
 
 /** A shelf as the seeders write one: a rect (a vertical run is rot 90). */
-const shelf = (id: string, r: RectGeom, label = ''): MapElement =>
-  parseElement({ id, floor_id: 'f1', type: 'shelf', shape: 'rect', geometry: JSON.stringify(r), label, color: '', meta: '{}', z_index: 1 });
+const shelf = (id: string, r: RectGeom, label = '', meta: Record<string, unknown> = {}): MapElement =>
+  parseElement({ id, floor_id: 'f1', type: 'shelf', shape: 'rect', geometry: JSON.stringify(r), label, color: '', meta: JSON.stringify(meta), z_index: 1 });
 /** A vertical run through (cx, cy), `len` long and `depth` deep. */
 const run = (cx: number, cy: number, len: number, depth = 0.65): RectGeom =>
   ({ x: cx - len / 2, y: cy - depth / 2, w: len, h: depth, rot: 90 });
@@ -32,7 +33,9 @@ function badges(elements: MapElement[], depts: Record<string, string> = {}, scal
   const departments = new Map(
     elements.filter((el) => el.type === 'shelf').map((el) => [el.id, depts[el.id] ?? 'Drinks'] as [string, string])
   );
-  return layoutDeptBadges({ departments, elements, scale, showLabels, titleOnShelf: titleOnShelf(scale, showLabels), signedAisles }) ?? [];
+  // as the canvas does: the names the map writes at this zoom are worked out first, and the badges step round them
+  const room = labelRoom({ elements, scale, showLabels, signOf: () => undefined });
+  return layoutDeptBadges({ departments, elements, scale, titleOnShelf: titleOnShelf(scale, showLabels), signedAisles, taken: room.taken }) ?? [];
 }
 /** One badge as it should be: its shelf and department exactly, its place to within rounding. */
 const expectBadge = (b: DeptBadge, id: string, dept: string, x: number, y: number, rotate: number, size: number) => {
@@ -49,7 +52,7 @@ const WALL_RUN = { x: 5.75, y: 12, w: 8.5, h: 0.65, rot: 0 };
 describe('layoutDeptBadges — which shelves get a badge', () => {
   it('none while the floor shows no departments', () => {
     const w = shelf('w', WALL_RUN, 'Water & Sports Drinks');
-    expect(layoutDeptBadges({ departments: null, elements: [w], scale: 10, showLabels: true, titleOnShelf: () => false })).toBeNull();
+    expect(layoutDeptBadges({ departments: null, elements: [w], scale: 10, titleOnShelf: () => false })).toBeNull();
   });
 
   it('none for a shelf whose own name already says its department', () => {
@@ -80,7 +83,7 @@ describe('layoutDeptBadges — which shelves get a badge', () => {
   it('none for a department whose shelf is not on the floor, or is not a rectangle', () => {
     const departments = new Map([['missing', 'Drinks'], ['line', 'Drinks']]);
     const line = parseElement({ id: 'line', floor_id: 'f1', type: 'shelf', shape: 'polyline', geometry: JSON.stringify([[0, 0], [5, 5]]), label: '', color: '', meta: '{}', z_index: 0 });
-    expect(layoutDeptBadges({ departments, elements: [line], scale: 10, showLabels: true, titleOnShelf: () => false })).toEqual([]);
+    expect(layoutDeptBadges({ departments, elements: [line], scale: 10, titleOnShelf: () => false })).toEqual([]);
   });
 
   it('A16: none for a shelf beside an aisle whose sign names its department — the sign says it, where the badge was written over it', () => {
@@ -147,13 +150,63 @@ describe('layoutDeptBadges — where the badge is written', () => {
     expect(plain.e!.y).toBeCloseTo(12, 9);
 
     // an aisle's name stands in the aisle the east badge reaches into: the badge slides along its run, away from it.
-    // The badge reaches 4.5 m either side of its centre, the aisle's name 2.8 m, and 0.2 m is left between.
+    // The badge reaches 4.5 m either side of its centre; the aisle's name — "AISLE 2", 46 px in the map's bold —
+    // as far as the browser sets it (lib/labelRoom); and 0.2 m is left between.
+    const nameHalf = textPx('AISLE 2', 12.5, true) / 10 / 2;
     const withAisle = byId(badges([...gondola, aisle('a2', [[12, 0], [12, 24]], 'Aisle 2')], two));
-    expect(withAisle.e!.y).toBeCloseTo(12 + 4.5 + 2.8 + 0.2, 9);
+    expect(withAisle.e!.y).toBeCloseTo(12 + 4.5 + nameHalf + 0.2, 9);
     expect(withAisle.w!.y).toBeCloseTo(12, 9); // the west badge, clear of the aisle, stays put
     // …only while names are on the map
     const noLabels = byId(badges([...gondola, aisle('a2', [[12, 0], [12, 24]], 'Aisle 2')], two, 10, false));
     expect(noLabels.e!.y).toBeCloseTo(12, 9);
+  });
+
+  it('A20: an upright badge that would lie over a name that is written gives way where its run has no room to slide', () => {
+    // an 8 m gondola of two departments, and an aisle's name lying across the aisle the east badge reaches into
+    const gondola = [shelf('w', run(10, 6, 8), 'Chips & Pretzels'), shelf('e', run(10.65, 6, 8), 'Cereal')];
+    const two = { w: 'Snacks & Candy', e: 'Breakfast & Coffee' };
+    expect(ids(badges(gondola, two))).toEqual(['w', 'e']);
+    const across = aisle('a9', [[10.5, 7], [14, 7]], 'Aisle 9');
+    // the east badge would lie over it at every place its run allows: it is not written. The west badge, clear of it, stays.
+    const out = badges([...gondola, across], two);
+    expect(ids(out)).toEqual(['w']);
+    expectBadge(out[0]!, 'w', 'Snacks & Candy', 10 - 0.325 - (8.333333333 / 2 + 0.5) / 10, 6, -90, 11 * 10 / 13.2);
+    // the name gone from the map, it is written again
+    expect(ids(badges([...gondola, across], two, 10, false))).toEqual(['w', 'e']);
+  });
+
+  it('A20: in an aisle too narrow for two badges, only the first is written', () => {
+    const near = [shelf('aw', run(10, 5, 12), 'Chips & Pretzels'), shelf('ae', run(10.65, 5, 12), 'Cereal')];
+    const far = (west: number) => [shelf('bw', run(west, 5, 12), 'Paper Towels'), shelf('be', run(west + 0.65, 5, 12), 'Bleach')];
+    const four = { aw: 'Snacks & Candy', ae: 'Breakfast & Coffee', bw: 'Paper & Cleaning', be: 'Household' };
+    // 0.7 m between the gondolas — 7 px at this zoom: one column of text fits, and the badge placed first keeps it
+    expect(ids(badges([...near, ...far(12)], four))).toEqual(['aw', 'ae', 'be']);
+    // 2 m between them: both are written
+    expect(ids(badges([...near, ...far(13.3)], four))).toEqual(['aw', 'ae', 'bw', 'be']);
+  });
+
+  it('A20: a badge with nowhere under its run clear of the names written there is not written at all', () => {
+    const under = () => shelf('w', { x: 4, y: 2, w: 10, h: 1.3, rot: 0 }, 'Paper Towels');
+    // two areas' names under the run, two lines apart: each of the four lines the badge could step to lies over one of them
+    const names = [
+      zone('a', { x: -1, y: 1.95, w: 20, h: 6, rot: 0 }, 'Storage & Organization'),
+      zone('b', { x: -1, y: 4.55, w: 20, h: 6, rot: 0 }, 'Dairy & Fresh'),
+    ];
+    expectBadge(badges([under()], {}, 10)[0]!, 'w', 'Drinks', 9, 4.3, 0, 11);
+    expect(badges([under(), ...names], {}, 10)).toEqual([]);
+  });
+
+  it('A20: a badge waits for a nearer zoom while its run is shorter on screen than half its name', () => {
+    // the shelves' own titles are hidden, so the badge stands in for them at any zoom
+    const table = shelf('t', { x: 4, y: 2, w: 2.4, h: 1.3, rot: 0 }, 'Melons & Citrus', { labelHidden: true });
+    const stores = { t: 'Storage & Organization' }; // 22 letters: 145 px at 11 px
+    expect(badges([table], stores, 10)).toEqual([]); // the run is 24 px on screen
+    expect(badges([table], stores, 30)).toEqual([]); // 72 px: still under half the name
+    expectBadge(badges([table], stores, 40)[0]!, 't', 'Storage & Organization', 5.2, 3.3 + 10 / 40, 0, 11); // 96 px
+    // the same rule along an upright run
+    const upright = shelf('u', run(10, 5, 3), 'Cereal', { labelHidden: true });
+    expect(badges([upright], { u: 'Breakfast & Coffee' }, 10)).toEqual([]); // 30 px, for a name of 81
+    expect(badges([upright], { u: 'Breakfast & Coffee' }, 40)).toHaveLength(1);
   });
 
   it('one department in rows one behind another is named once: under the back row, in the aisle between them', () => {

@@ -16,6 +16,7 @@ import {
 import { pickFixture } from './pickFixture';
 import { drawOverlay, sightCovered, standersOf } from './overlay';
 import { type LabelSpot, floorLine, labelSpan, spotOf, spotClears } from './labels';
+import { MARKER_SIZE } from './markerIcons';
 import { aisleNumber, type AisleSign } from './aisleInfo';
 import { scaleColor, MODERN_THEME, DARK_THEME } from './mapColors';
 import { makeElement } from '../types';
@@ -941,17 +942,51 @@ describe('aisle names on the 3D floor', () => {
     }
   });
 
-  it('A17: a marker moves no label — the aisle keeps its name on the floor, and the marker writes its own over it', () => {
+  it('A17: a marker moves no label — the aisle keeps its name on the floor; A20: the marker’s own name gives way where it would lie over it', () => {
     // a marker stands on the strip's middle; from 205 m its pole is 3 px long
-    // and its label lies right where the name does
+    // and its name would lie right where the aisle's does, to either side of its head
     const strip = along('Aisle 7', [[60, 150], [340, 150]]);
     const camera: Camera3D = { yaw: 0, pitch: 0.95, dist: 205, tx: 200, ty: 150, tz: 0 };
     expect(overlay([strip], camera).onFloor).toEqual(['AISLE 7']);
-    const { written, onFloor } = overlay([place('Photo Center', 200, 150), strip], camera);
-    expect(onFloor).toEqual(['AISLE 7', 'Photo Center']); // the name where it was, the marker’s label after it
-    // the marker’s label is written after the name: over it, not instead of it
-    expect(written).toContain('Photo Center');
-    expect(written.indexOf('Photo Center')).toBeGreaterThan(written.indexOf('AISLE 7'));
+    const over = overlay([place('Photo Center', 200, 150), strip], camera);
+    expect(over.onFloor).toEqual(['AISLE 7']); // the name where it was: the marker moved nothing
+    expect(over.written).not.toContain('Photo Center'); // …and the marker's own name gives way to it
+    // clear of the strip, the place is named — from the head's edge, over none of its own head
+    const aside = overlay([place('Photo Center', 200, 168), strip], camera);
+    const name = aside.drawn().find((t) => t.text === 'Photo Center')!;
+    const head = project(camera, W, H, { x: 200, y: 168, z: 2 })!;
+    expect(name.x - ('Photo Center'.length * 12 * 0.6) / 2).toBeGreaterThanOrEqual(head.x + MARKER_SIZE.place.r + 5 - 1e-6);
+  });
+
+  it('A20: a place’s name gives way where it would cross another’s — going to the other side of its head where it may — and a hung sign steps past a marker’s head', () => {
+    // two places a metre apart, neither with a symbol to stand in for its name: at this zoom the first's name would lie over the second's head
+    const two = overlay([place('Photo Center', 9.5, 12), place('Vision Center', 10.5, 12)], cam(30)).drawn();
+    const first = two.find((t) => t.text === 'Photo Center')!;
+    const second = two.find((t) => t.text === 'Vision Center')!;
+    // the first is named on the left of its head, the second on the right: both are written, neither over the other
+    expect(first).toBeDefined();
+    expect(second).toBeDefined();
+    const headOf = (x: number) => project(cam(30), W, H, { x, y: 12, z: 2 })!.x;
+    expect(first.x + ('Photo Center'.length * 12 * 0.6) / 2).toBeLessThan(headOf(9.5) - MARKER_SIZE.place.r - 5 + 1e-6);
+    expect(second.x - ('Vision Center'.length * 12 * 0.6) / 2).toBeGreaterThanOrEqual(headOf(10.5) + MARKER_SIZE.place.r + 5 - 1e-6);
+    // the labels off: no place is named
+    const off = (elements: MapElement[]) => {
+      const c = recordingCanvas();
+      drawOverlay(c.ctx, W, H, cam(30), elements, { labels: false }, MODERN_THEME);
+      return c.drawn().map((t) => t.text);
+    };
+    expect(off([place('Photo Center', 9.5, 12)])).not.toContain('Photo Center');
+    // a sign hung over a stub of an aisle, and a marker on the stub's middle: the sign steps one row up, past the head
+    const stub = along('Aisle 3', [[10, 6.6], [10, 7.4]]);
+    const far = cam(60); // far enough that the aisle's disc is not up
+    const signAt = (elements: MapElement[]) => overlay(elements, far, signOf(stub.id, '3', 'Dairy', 'Cheese')).drawn().find((t) => t.text === '3')!.y;
+    const alone = signAt([stub]);
+    expect(signAt([stub, place('Photo Center', 10, 7)])).toBeCloseTo(alone - 19, 6); // one row of the hung
+    // …and past a name written on the floor where it would hang — an area's, named at the stub's middle
+    const deli = { ...el('zone', 'rect', { x: 8, y: 6, w: 4, h: 2, rot: 0 }), label: 'Deli' };
+    const past = overlay([stub, deli], far, signOf(stub.id, '3', 'Dairy', 'Cheese'));
+    expect(past.drawn().find((t) => t.text === '3')!.y).toBeCloseTo(alone - 19, 6);
+    expect(past.written).toContain('Deli'); // the area keeps its name: the sign is what moves
   });
 
   it('areas are named first, aisles next, shelf titles last — as they stand on the floor, not as they land on the screen', () => {
