@@ -223,15 +223,18 @@ export default function EditorPage({
       .catch((e) => setLoadError(e.message || 'Failed to load store'));
   }, [storeId, session, deriveOwners, setLocations]);
 
+  // an item by its id, looked up once: the pins pair every facing with its item, and on a store with a generated
+  // catalogue that is a hundred thousand facings against as many items — searched for one by one, it was minutes
+  // of an editor that drew its map and then answered nothing (the sandbox never met it: it is handed the store's
+  // own items only)
+  const productsById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
   const pins = useMemo(
     () =>
-      locations
-        .map((location) => {
-          const product = products.find((p) => p.id === location.product_id);
-          return product ? { location, product } : null;
-        })
-        .filter(Boolean) as { location: ProductLocation; product: Product }[],
-    [locations, products]
+      locations.flatMap((location) => {
+        const product = productsById.get(location.product_id);
+        return product ? [{ location, product }] : [];
+      }),
+    [locations, productsById]
   );
 
   // which group (shelf label) an item lives in — its group pin's owning shelf
@@ -1105,7 +1108,7 @@ export default function EditorPage({
                     setItemPickerFor(null);
                     const merged = [...locations.filter((l) => !added.some((a) => a.id === l.id)), ...added];
                     const facings = merged
-                      .map((location) => ({ location, product: products.find((p) => p.id === location.product_id) }))
+                      .map((location) => ({ location, product: productsById.get(location.product_id) }))
                       .filter((x): x is { location: ProductLocation; product: Product } => !!x.product);
                     const layout = computeShelfLayout(pickShelf, facings, { fitRows: false });
                     if (layout) arrangeFacings(layout, merged);
@@ -1212,7 +1215,7 @@ export default function EditorPage({
                     selected.type === 'shelf'
                       ? locations
                           .filter((l) => l.floor_id === floor.id && ownerOf(l) === selected.id)
-                          .map((l) => products.find((pr) => pr.id === l.product_id))
+                          .map((l) => productsById.get(l.product_id))
                           .filter(Boolean as unknown as (p: Product | undefined) => p is Product)
                       : undefined
                   }
