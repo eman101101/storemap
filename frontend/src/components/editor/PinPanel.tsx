@@ -7,16 +7,21 @@ import { groupDisplayName, groupLabelHidden as groupNameHidden, locationFlags, m
 import { MAX_PIN_LENGTH } from '../../lib/shelfLayout';
 
 function ItemsOnShelf({
-  items, onSelect,
+  items, onSelect, onEditItem, onRemoveItem,
 }: {
   items: { id: string; label: string; hint: string }[];
   onSelect: (id: string) => void;
+  /** B18: open the item's own form — the one the Items tab's ✎ opens */
+  onEditItem?: (id: string) => void;
+  /** B18: take it off this shelf; it stays among the store's items */
+  onRemoveItem?: (id: string) => void;
 }) {
   const [q, setQ] = useState('');
   const needle = q.trim().toLowerCase();
   const filtered = needle
     ? items.filter((it) => `${it.label} ${it.hint}`.toLowerCase().includes(needle))
     : items;
+  const acts = !!onEditItem || !!onRemoveItem;
   return (
     <div>
       <input
@@ -37,28 +42,41 @@ function ItemsOnShelf({
           </p>
         ) : (
           filtered.map((it) => (
-            <button
-              key={it.id}
-              type="button"
-              role="option"
-              aria-selected={false}
-              className="shelf-picker-row"
-              style={{ fontSize: 12.5, padding: '5px 8px' }}
-              onClick={() => onSelect(it.id)}
-              title={`Select ${it.label} on the map`}
-            >
-              <span className="shelf-picker-name">{it.label}</span>
-              <span className="shelf-picker-go" aria-hidden>◎</span>
-            </button>
+            <div key={it.id} className="pin-item-row">
+              <button
+                type="button"
+                role="option"
+                aria-selected={false}
+                className="shelf-picker-row"
+                style={{ fontSize: 12.5, padding: '5px 8px', flex: 1, minWidth: 0 }}
+                onClick={() => onSelect(it.id)}
+                title={`Select ${it.label} on the map`}
+              >
+                <span className="shelf-picker-name">{it.label}</span>
+                <span className="shelf-picker-go" aria-hidden>◎</span>
+              </button>
+              {/* B18: each item can be dealt with where it stands — the item itself, or its place on this shelf */}
+              {onEditItem && (
+                <button type="button" className="pin-item-act" aria-label={`Edit ${it.label}`} title="Edit the item itself — its name, brand, photo" onClick={() => onEditItem(it.id)}>
+                  ✎
+                </button>
+              )}
+              {onRemoveItem && (
+                <button type="button" className="pin-item-act" aria-label={`Take ${it.label} off this shelf`} title="Take it off this shelf — it stays among the store’s items" onClick={() => onRemoveItem(it.id)}>
+                  ✕
+                </button>
+              )}
+            </div>
           ))
         )}
       </div>
+      {acts && filtered.length > 0 && <span className="muted" style={{ display: 'block', fontSize: 11, marginTop: 3 }}>✎ edits the item itself · ✕ takes it off this shelf</span>}
     </div>
   );
 }
 
 export function PinPanel({
-  location, product, ownerShelf, groupChips, groupFacings, onSelectMember, onRenameGroup, onHideLabel, onGroupColor, onSize, onEditPlanogram, onAddAnother, onClose,
+  location, product, ownerShelf, groupChips, groupFacings, onSelectMember, onRenameGroup, onHideLabel, onGroupColor, onSize, onEditPlanogram, onAddAnother, onAddExisting, onEditItem, onRemoveItem, onClose,
 }: {
   location: ProductLocation;
   product: Product | null;
@@ -74,8 +92,13 @@ export function PinPanel({
   onGroupColor?: (color: string) => void;
   onSize: (w: number, h: number) => void;
   onEditPlanogram?: () => void;
-  /** singular-item shelf: create the next product straight into this area */
+  /** create the next product straight into this area */
   onAddAnother?: () => void;
+  /** B18: put an item the store already has on this shelf — the picker the planogram uses */
+  onAddExisting?: () => void;
+  /** B18: an item on the shelf — edit the item itself, or take it off this shelf */
+  onEditItem?: (productId: string) => void;
+  onRemoveItem?: (productId: string) => void;
   onClose: () => void;
 }) {
   const m = metaOf(location);
@@ -109,13 +132,17 @@ export function PinPanel({
               hint: p.category_name ?? '',
             }))}
             onSelect={(id) => onSelectMember(id)}
+            onEditItem={onEditItem}
+            onRemoveItem={onRemoveItem}
           />
         </div>
       )}
-      {onAddAnother && (
-        <button className="btn sm" style={{ marginBottom: 8 }} onClick={onAddAnother}>
-          ＋ Add another item to this shelf
-        </button>
+      {(onAddExisting || onAddAnother) && (
+        <div className="multi-row" style={{ marginTop: 0, marginBottom: 8 }}>
+          {/* B18: one of the store's own items, or a new one */}
+          {onAddExisting && <button className="btn sm" onClick={onAddExisting}>＋ Item already in this store</button>}
+          {onAddAnother && <button className="btn sm" onClick={onAddAnother}>＋ New item</button>}
+        </div>
       )}
       {ownerShelf && onRenameGroup && (
         <label className="field" style={{ margin: '0 0 8px' }}>

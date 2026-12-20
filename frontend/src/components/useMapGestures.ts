@@ -10,7 +10,7 @@ import { locationFlags, withGeom } from '../types';
 import { elementContains, resizeRect, snapPt, translateElement, type ShelfAnchor, type Viewport, type WorldPt } from '../lib/geometry';
 import { hitElement, nearestPin, snapToShelves } from '../lib/mapPicking';
 import {
-  committedRect, draggedOffset, handleInteraction, movedVertex, panDrag, pinchViewport,
+  committedRect, draggedOffset, handleInteraction, marqueeHits, movedVertex, panDrag, pinchViewport,
   rectBetween, resizePointer, rotatedPoly, rotatedRect, startPinch, type Interaction, type Pinch,
 } from '../lib/mapGestures';
 import type { EditorTool } from './MapCanvas';
@@ -51,6 +51,10 @@ export interface GestureInput {
   showItems: boolean;
   selectedId: string | null | undefined;
   selectedIds: Set<string> | undefined;
+  /** B17: the Select-multiple switch is on — for a finger, what Shift is for a
+   *  mouse: a press on a fixture adds it to the selection or takes it off, a
+   *  drag on the open floor draws a box over what joins it. */
+  multiSelect?: boolean;
   /** the rect a drawing gesture has drafted so far */
   draftRect: RectGeom | null;
   /** the shelf the product tool would add to: the one hovered, or the group owning the nearest pin */
@@ -84,7 +88,7 @@ export interface GestureInput {
 export function useMapGestures(input: GestureInput) {
   const {
     svgRef, toWorld, viewport, onViewport, edit, locked, tool, grid, pickFilter, placeMode, floorId, elements, pins, pinAnchors,
-    showItems, selectedId, selectedIds, draftRect, placeHoverShelfId, hoverGroupShelfId, ownerOfPin, groupOwnerShelf,
+    showItems, selectedId, selectedIds, multiSelect, draftRect, placeHoverShelfId, hoverGroupShelfId, ownerOfPin, groupOwnerShelf,
     onSelect, onMultiSelect, onElementsChange, onAddElement, onPlaceProduct, onPinMove, onPinSelect, onElementClick,
     setHoverShelf, setHoverAisle, setHoverGroupShelfId, setPlaceHoverShelfId, setSelectedPinId, setDraftRect, setCursorWorld,
   } = input;
@@ -176,7 +180,8 @@ export function useMapGestures(input: GestureInput) {
     }
 
     const w = toWorld(e);
-    const isPanButton = e.button === 1 || e.shiftKey;
+    // the middle button pans; in the items filter a Shift press pans too — B17's picking is of fixtures
+    const isPanButton = e.button === 1 || (e.shiftKey && pickFilter === 'products');
 
     // products pick filter: grab the nearest VISIBLE pin, never the fixtures
     // under it — and never a hidden groupOnly facing (items have no pins).
@@ -211,12 +216,37 @@ export function useMapGestures(input: GestureInput) {
         interaction.current = { kind: 'pan', start: pt, vp: viewport, moved: false };
         return;
       }
+      // B17: a press picks up several things with Shift held, with Ctrl or ⌘, or — for a finger — with the
+      // Select-multiple switch on. On a fixture it lets that one into the selection or out of it: B2's
+      // rule, which no press reached while every Shift press panned. On the open floor it draws a box,
+      // and what the box crosses joins the selection the box began with.
+      const picking = e.button === 0 && pickFilter !== 'products' && (e.shiftKey || e.metaKey || e.ctrlKey || !!multiSelect);
+      if (picking) {
+        const hit = hitElement(elements, w, viewport.scale);
+        if (hit && onMultiSelect) {
+          const next = new Set(selectedIds ?? []);
+          if (selectedId) next.add(selectedId); // what was selected on its own is one of them now
+          if (next.has(hit.id)) next.delete(hit.id);
+          else next.add(hit.id);
+          onMultiSelect(next);
+          return;
+        }
+        if (!hit) {
+          pendingPin.current = null;
+          interaction.current = {
+            kind: 'marquee', anchor: w, start: pt, moved: false,
+            keep: new Set([...(selectedIds ?? []), ...(selectedId ? [selectedId] : [])]),
+          };
+          setDraftRect({ x: w.x, y: w.y, w: 0.01, h: 0.01, rot: 0 });
+          return;
+        }
+      }
       // a click (no drag) straight on a product pin selects the product — even
       // in the default Fixtures filter. Recorded as PENDING: if the pointer
       // turns into a real element drag, the shelf wins and the pin selection
       // is dropped.
       pendingPin.current = null;
-      if (e.button === 0 && !isPanButton) {
+      if (e.button === 0) {
         // only pins that actually render — a hidden groupOnly facing must
         // never swallow the click that was meant for the group pin.
         // Measured against the rendered bar: a group pin is metres long and
@@ -225,14 +255,6 @@ export function useMapGestures(input: GestureInput) {
         if (bestPin) pendingPin.current = bestPin.product.id;
       }
       const hit = hitElement(elements, w, viewport.scale);
-      if (hit && e.button === 0 && e.shiftKey && onMultiSelect) {
-        // B2: shift-click toggles membership in the multi-selection
-        const next = new Set(selectedIds ?? []);
-        if (next.has(hit.id)) next.delete(hit.id);
-        else next.add(hit.id);
-        onMultiSelect(next);
-        return;
-      }
       if (hit && e.button === 0) {
         onSelect?.(hit.id);
         const group = (selectedIds?.size ?? 0) > 1 && selectedIds!.has(hit.id) ? selectedIds! : null;
@@ -373,6 +395,12 @@ export function useMapGestures(input: GestureInput) {
       it.began = true;
     } else if (it.kind === 'draw-rect') {
       setDraftRect(rectBetween(it.anchor, snapPt(w, grid)));
+    } else if (it.kind === 'marquee') {
+      // B17: the box follows the pointer, and once it is a drag — not a click — what it crosses is the
+      // selection as it goes, reported every frame so the fixtures light up under it before it is let go
+      if (!it.moved && Math.abs(pt.x - it.start.x) + Math.abs(pt.y - it.start.y) > 4) it.moved = true;
+      setDraftRect(rectBetween(it.anchor, w));
+      if (it.moved) onMultiSelect?.(new Set([...it.keep, ...marqueeHits(elements, it.anchor, w, viewport.scale)]));
     }
   };
 
@@ -390,6 +418,17 @@ export function useMapGestures(input: GestureInput) {
     if (it.kind === 'draw-rect' && draftRect) {
       commitRect(it.anchor, snapPt(toWorld(e), grid));
       setDraftRect(null);
+    } else if (it.kind === 'marquee') {
+      // B17: a click on the open floor lets the selection go, as a click there always did, and so does a
+      // box that crossed nothing; what a box crossed stays selected, with what was selected before it
+      setDraftRect(null);
+      const crossed = it.moved ? marqueeHits(elements, it.anchor, toWorld(e), viewport.scale) : [];
+      if (!crossed.length) {
+        onSelect?.(null);
+        onMultiSelect?.(new Set());
+      } else {
+        onMultiSelect?.(new Set([...it.keep, ...crossed]));
+      }
     } else if (it.kind === 'move-pin') {
       if (it.moved) {
         const snapped = snapPt(toWorld(e), grid);

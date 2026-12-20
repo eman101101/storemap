@@ -107,6 +107,20 @@ describe('catalogue routes — who may do what', () => {
     expect(layoutAdds.status).toBe(404); // a 404, never a 403: the store is not theirs to know about
     expect(await layoutAdds.json()).toEqual({ error: 'Store not found' });
     expect(await rows(api.env, 'SELECT name FROM categories WHERE store_id = ?', store.id)).toEqual([{ name: 'Snacks' }]);
+
+    // a pin is the catalogue’s too: Stock takes one off, Layout is told nothing is there — as it is of the
+    // product itself, which it may not change row by row either
+    const { product } = await owner.post(`/api/stores/${store.id}/products`, { name: 'Milk' });
+    const layoutEdits = await layout.fetch(`/api/products/${product.id}`, { method: 'PATCH', headers: JSONH, body: JSON.stringify({ name: 'X' }) });
+    expect(layoutEdits.status).toBe(404);
+    expect(await layoutEdits.json()).toEqual({ error: 'Product not found' });
+    expect((await stock.patch(`/api/products/${product.id}`, { name: 'Buttermilk' })).product.name).toBe('Buttermilk');
+    const { location } = await owner.post(`/api/products/${product.id}/locations`, { floor_id: floorId, x: 1, y: 1 });
+    const takeOff = (who: Caller) => who.fetch(`/api/locations/${location.id}`, { method: 'DELETE' });
+    const layoutTakes = await takeOff(layout);
+    expect(layoutTakes.status).toBe(404);
+    expect(await layoutTakes.json()).toEqual({ error: 'Location not found' });
+    expect((await takeOff(stock)).status).toBe(200);
   });
 });
 
@@ -233,5 +247,33 @@ describe('pins', () => {
     expect(JSON.parse(location.meta)).toEqual({ shelfId: 'shelf-1', shelf_level: 2, w: 0.4, pinW: 0.8, imgRot: 90, groupOnly: 1 });
     expect(location.shelfId).toBe('shelf-1');
     expect(pinMetaJson({ pinW: 99 })).toBe(JSON.stringify({ pinW: 40 }));
+  });
+
+  it('are the store’s own to place, move and take off — and each of those stamps the store as changed', async () => {
+    const { store, floorId } = await makeStore(owner);
+    const { product } = await owner.post(`/api/stores/${store.id}/products`, { name: 'Milk' });
+    const stale = '2000-01-01 00:00:00';
+    const stamp = async () =>
+      String((await api.env.DB.prepare('SELECT updated_at FROM stores WHERE id = ?').bind(store.id).first<{ updated_at: string }>())!.updated_at);
+    const age = () => api.env.DB.prepare('UPDATE stores SET updated_at = ? WHERE id = ?').bind(stale, store.id).run();
+
+    // this used to answer 404 to the owner as readily as to a stranger: the row came back without its store,
+    // so nothing on the site could take a facing off. A pin is a change shoppers see, so the map’s cached
+    // copy goes with each of the three, as it does for a product.
+    await age();
+    const { location } = await owner.post(`/api/products/${product.id}/locations`, { floor_id: floorId, x: 6, y: 6 });
+    expect((await stamp()) > stale, 'placed').toBe(true);
+    await age();
+    await owner.post(`/api/products/${product.id}/locations`, { floor_id: floorId, x: 7, y: 6, locationId: location.id });
+    expect((await stamp()) > stale, 'moved').toBe(true);
+    await age();
+    const taken = await owner.fetch(`/api/locations/${location.id}`, { method: 'DELETE' });
+    expect(taken.status).toBe(200);
+    expect(await taken.json()).toEqual({ ok: true });
+    expect((await stamp()) > stale, 'taken off').toBe(true);
+    expect(await rows(api.env, 'SELECT id FROM product_locations WHERE product_id = ?', product.id)).toEqual([]);
+    const gone = await owner.fetch(`/api/locations/${location.id}`, { method: 'DELETE' });
+    expect(gone.status).toBe(404);
+    expect(await gone.json()).toEqual({ error: 'Location not found' });
   });
 });

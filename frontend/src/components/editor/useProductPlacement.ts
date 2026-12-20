@@ -219,7 +219,7 @@ export function useProductPlacement({
 
   /** Place an existing store product onto this shelf: first FREE spot on the
    *  bottom row, shelf-default facing width. */
-  const addExistingToShelf = useCallback((productId: string, shelf: MapElement) => {
+  const addExistingToShelf = useCallback((productId: string, shelf: MapElement, keepSelection = false) => {
     if (!floor || shelf.shape !== 'rect') return;
     const r = shelf.geom;
     const smeta = metaOf(shelf);
@@ -240,7 +240,9 @@ export function useProductPlacement({
       .then(({ location }) => {
         setLocations((prev) => [...prev, location]);
         stampOwner(location.id, shelf.id);
-        selectPin(productId);
+        // B18: from the group panel the group stays in hand — the item joined it — where the planogram's own
+        // picking goes on to select what was added
+        if (!keepSelection) selectPin(productId);
       })
       .catch(() => { /* surface via save state */ });
   }, [floor, locations, ownerOf, shelfHasGroupPin, apix, setLocations, stampOwner, selectPin]);

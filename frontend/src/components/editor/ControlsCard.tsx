@@ -8,7 +8,7 @@ const CONTROLS_2D: [string, string][] = [
   ['Del · arrows', 'delete · nudge (Shift = 1 m)'],
   ['Cmd/Ctrl+Z', 'undo · Shift+Z redo'],
   ['Drag empty space', 'pan · wheel zooms'],
-  ['Shift-click', 'multi-select'],
+  ['Shift-click · Shift-drag', 'take several in hand · box on open floor'],
 ];
 
 const CONTROLS_3D: [string, string][] = [

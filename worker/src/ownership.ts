@@ -35,12 +35,16 @@ export async function ownedFloor<E extends AuthedEnv>(c: Context<E>, env: Env, f
 
 /**
  * A row that belongs to a store — a category, a product, a pin — for a caller
- * with edit access (the `stock` role) on that store. `sql` takes the row's id
- * and selects its `store_id`; `what` names the row in the 404.
+ * with the catalogue power (catalogCap) on that store. `sql` takes the row's
+ * id and selects its `store_id`; `what` names the row in the 404.
+ *
+ * The power, not the rank: this used to ask for `stock`, which Layout
+ * outranks, so a Layout member — whose catalogue is read-only — could change
+ * or delete a category, a product or a pin by asking the API directly.
  */
 export async function ownedRow<E extends AuthedEnv>(c: Context<E>, env: Env, sql: string, id: unknown, what: string): Promise<D1Row> {
   const row = await first(env, sql, String(id));
-  if (!row || !(await callerHolds(c, env, row.store_id, 'stock'))) throw new HTTPException(404, { message: `${what} not found` });
+  if (!row || !(await callerHolds(c, env, row.store_id, catalogCap))) throw new HTTPException(404, { message: `${what} not found` });
   return row;
 }
 

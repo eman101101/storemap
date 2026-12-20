@@ -5,8 +5,11 @@
  * without a DOM. What the pointer handlers do with the results is the
  * canvas's (components/useMapGestures).
  */
-import { isPolyElement, withGeom, type MapElement, type PolyGeom, type RectGeom } from '../types';
-import { rotateRectTo, snap, snapPt, type HandleType, type Viewport, type WorldPt } from './geometry';
+import { elementLocked, isPolyElement, isTextLabel, withGeom, type MapElement, type PolyGeom, type RectGeom } from '../types';
+import {
+  elementContains, elementPoints, rectCorners, rotateRectTo, snap, snapPt, type HandleType, type Viewport, type WorldPt,
+} from './geometry';
+import { textLabelBox } from './mapPicking';
 
 /** What the pointer set out to do when it went down: the state one gesture
  *  carries from its press to its release. */
@@ -17,6 +20,10 @@ export type Interaction =
   | { kind: 'resize'; id: string; handle: HandleType; orig: RectGeom; began: boolean }
   | { kind: 'rotate'; id: string; orig: RectGeom; began: boolean }
   | { kind: 'draw-rect'; anchor: WorldPt }
+  // B17: a box drawn on the open floor. `anchor` is where it began (metres),
+  // `start` where the pointer began (canvas px), `keep` the selection as it
+  // stood — what the box crosses is added to it
+  | { kind: 'marquee'; anchor: WorldPt; start: WorldPt; keep: Set<string>; moved: boolean }
   | { kind: 'move-pin'; locationId: string; productId: string; moved: boolean; origX: number; origY: number }
   // split-wall segment handles: drag an endpoint to reshape, drag the
   // mid-handle to rotate the segment around its centre
@@ -75,6 +82,48 @@ export function draggedOffset(start: WorldPt, w: WorldPt, grid: number | null): 
 /** The rect a drag has drawn from `a` to `b`, as the editor previews it while the pointer is down. */
 export function rectBetween(a: WorldPt, b: WorldPt): RectGeom {
   return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y), rot: 0 };
+}
+
+/** Whether two line segments cross — properly, or with an end of one lying on the other. Two that only lie
+ *  along one line, apart, do not. */
+function segmentsCross(a: WorldPt, b: WorldPt, c: WorldPt, d: WorldPt): boolean {
+  const turn = (p: WorldPt, q: WorldPt, r: WorldPt) => Math.sign((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x));
+  if (turn(a, b, c) !== turn(a, b, d) && turn(c, d, a) !== turn(c, d, b)) return true;
+  const endsOn = (p: WorldPt, q: WorldPt, r: WorldPt) =>
+    turn(p, q, r) === 0 && r.x >= Math.min(p.x, q.x) && r.x <= Math.max(p.x, q.x) && r.y >= Math.min(p.y, q.y) && r.y <= Math.max(p.y, q.y);
+  return endsOn(a, b, c) || endsOn(a, b, d) || endsOn(c, d, a) || endsOn(c, d, b);
+}
+
+/** B17: the fixtures a box drawn from `a` to `b` crosses — one any part of whose outline lies in the box,
+ *  a point that lies in it, a label any of whose letters do — as a press there could take hold of it. A
+ *  locked fixture is left out (B4), as it is by a press. */
+export function marqueeHits(elements: MapElement[], a: WorldPt, b: WorldPt, scale: number): string[] {
+  const box = rectBetween(a, b);
+  const x1 = box.x + box.w;
+  const y1 = box.y + box.h;
+  const inside = (p: WorldPt) => p.x >= box.x && p.x <= x1 && p.y >= box.y && p.y <= y1;
+  const corners = rectCorners(box);
+  const crossed = elements.filter((el) => {
+    if (elementLocked(el)) return false;
+    // B13: a label is taken hold of by its letters, wherever they reach
+    const written = isTextLabel(el) ? textLabelBox(el, scale) : null;
+    if (written) return written.x1 >= box.x && written.x0 <= x1 && written.y1 >= box.y && written.y0 <= y1;
+    const pts = elementPoints(el);
+    if (pts.length === 1) return inside(pts[0]!);
+    // a corner of the fixture in the box, or a corner of the box on the fixture
+    if (pts.some(inside) || corners.some((c) => elementContains(el, c, 0))) return true;
+    // or an edge of one crossing an edge of the other: a long turned shelf through a small box
+    const edges = el.shape === 'polyline' ? pts.length - 1 : pts.length;
+    for (let i = 0; i < edges; i++) {
+      const p = pts[i]!;
+      const q = pts[(i + 1) % pts.length]!;
+      for (let j = 0; j < 4; j++) {
+        if (segmentsCross(p, q, corners[j]!, corners[(j + 1) % 4]!)) return true;
+      }
+    }
+    return false;
+  });
+  return crossed.map((el) => el.id);
 }
 
 /** The fixture a drawn rect becomes. A quick click — both sides under 0.15 m —

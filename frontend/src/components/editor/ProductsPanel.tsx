@@ -15,11 +15,14 @@ import { useEditorApi } from './shared';
 
 export function ProductsPanel({
   storeId, products, categories, locations, onData, placingId, onStartPlacing, flashId, onQueueMany, groupFilter, onClearGroup,
-  groupOfProduct, onSelectProduct, newProductName,
+  groupOfProduct, onSelectProduct, newProductName, openEdit,
 }: {
   storeId: string;
   /** when set (from the Analytics tab), the add form opens with this name */
   newProductName?: { name: string; n: number } | null;
+  /** B18: an item handed over to be edited (from the group panel) — its own form opens; `n` makes a second
+   *  handing-over of the same item fire again */
+  openEdit?: { product: Product; n: number } | null;
   products: Product[];
   categories: Category[];
   locations: ProductLocation[];
@@ -49,6 +52,9 @@ export function ProductsPanel({
       setEditing('new');
     }
   }, [newProductName]); // the counter re-fires the effect for a repeated name
+  useEffect(() => {
+    if (openEdit) setEditing(openEdit.product);
+  }, [openEdit]);
   const [newCat, setNewCat] = useState('');
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const flashRef = useRef<HTMLDivElement | null>(null);

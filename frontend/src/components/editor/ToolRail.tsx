@@ -1,5 +1,6 @@
 /** The rail of map tools beside the canvas: the editor's tools, delete, the
- *  lock toggle and — under Select — what a click picks up. In 3D only Select
+ *  lock toggle and — under Select — what a click picks up, and (B17, in 2D)
+ *  the switch that lets a finger pick up several things. In 3D only Select
  *  stays (placement tools draw in 2D), with the transform toggle in its
  *  place. */
 import { t as tv } from '../../lib/vocab';
@@ -17,7 +18,7 @@ const PICK_FILTERS = [
 
 export function EditorToolRail({
   store, tool, onTool, view3d, canMap, hasSelection, transform3d, onTransform3d,
-  locked, onLocked, pickFilter, onPickFilter, onDelete,
+  locked, onLocked, pickFilter, onPickFilter, onDelete, multiSelect, onMultiSelect,
 }: {
   /** its kind names the tools ("shelf" or the store's own word for one) */
   store: Store;
@@ -37,6 +38,9 @@ export function EditorToolRail({
   onPickFilter: (filter: 'all' | 'products') => void;
   /** takes the selected element off the map */
   onDelete: () => void;
+  /** B17: the Select-multiple switch — on, a press on a fixture adds it to the selection or takes it off */
+  multiSelect: boolean;
+  onMultiSelect: (on: boolean) => void;
 }) {
   const tools = toolsFor(store).filter((t) => (!view3d || t.id === 'select') && (canMap || t.id === 'select'));
   return (
@@ -88,6 +92,17 @@ export function EditorToolRail({
           <span aria-hidden>{pick.glyph}</span>
         </button>
       ))}
+      {tool === 'select' && !view3d && (
+        <button
+          className={`tool-btn ${multiSelect ? 'active' : ''}`}
+          aria-pressed={multiSelect}
+          aria-label="Select multiple"
+          data-tip="Select multiple: tap fixtures to add or remove, drag on open floor for a box"
+          onClick={() => onMultiSelect(!multiSelect)}
+        >
+          <span aria-hidden>⬚</span>
+        </button>
+      )}
     </div>
   );
 }

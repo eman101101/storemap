@@ -36,6 +36,9 @@ interface Props {
   /** B2: multi-select set (shift-click). Drag/arrows/Delete act on the group. */
   selectedIds?: Set<string>;
   onMultiSelect?: (ids: Set<string>) => void;
+  /** B17: the Select-multiple switch is on — a press on a fixture adds it to the selection or takes it
+   *  off, and a drag on the open floor draws a box over what joins it, as Shift does for a mouse. */
+  multiSelect?: boolean;
   /** B7: floor-plan tracing image opacity (0..1). */
   bgOpacity?: number;
   onSelect?: (id: string | null) => void;
@@ -99,7 +102,7 @@ const isTypingTarget = (t: EventTarget | null) =>
 export default function MapCanvas(props: Props) {
   const {
     floor, elements, pins, viewport, onViewport, edit = false, tool = 'select', grid = 0.25,
-    selectedId, selectedIds, onMultiSelect, bgOpacity = 0.95, onSelect, onElementsChange, onAddElement, showLabels = true, locked = false, onMapContextMenu,
+    selectedId, selectedIds, onMultiSelect, multiSelect = false, bgOpacity = 0.95, onSelect, onElementsChange, onAddElement, showLabels = true, locked = false, onMapContextMenu,
     onPlaceProduct, placeMode = 'group', ownerOfPin, onPinClick, onElementClick,
     focusPinId, highlightElementIds, fitSignal = 0, zoomCommand, focus, route = null, fit: fitProps,
     pickFilter = 'all', onPinMove, onPinSelect, tripStops, stockPins = [],
@@ -449,7 +452,7 @@ export default function MapCanvas(props: Props) {
     edit, locked, tool, grid, pickFilter, placeMode,
     floorId: floor.id,
     elements, pins, pinAnchors, showItems,
-    selectedId, selectedIds,
+    selectedId, selectedIds, multiSelect,
     draftRect, placeHoverShelfId, hoverGroupShelfId,
     ownerOfPin, groupOwnerShelf,
     onSelect, onMultiSelect, onElementsChange, onAddElement, onPlaceProduct, onPinMove, onPinSelect, onElementClick,
@@ -678,7 +681,13 @@ export default function MapCanvas(props: Props) {
             );
           })}
 
-        {draftRect && <RectPreview r={draftRect} type={TOOL_DEF[tool as keyof typeof TOOL_DEF]?.type ?? 'shelf'} />}
+        {draftRect && (
+          <RectPreview
+            r={draftRect}
+            type={TOOL_DEF[tool as keyof typeof TOOL_DEF]?.type ?? 'shelf'}
+            selecting={interaction.current?.kind === 'marquee'}
+          />
+        )}
 
         {route && route.length > 1 && (
           <g pointerEvents="none">
@@ -1081,18 +1090,21 @@ function ElementNode({
   );
 }
 
-function RectPreview({ r, type }: { r: RectGeom; type: MapElement['type'] }) {
+/** The rect a gesture is drawing: a fixture in its tool's colour — or, with `selecting`, B17's box on the
+ *  open floor, dashed in the selection's colour with a light fill, as the outlines of a multi-selection are. */
+function RectPreview({ r, type, selecting = false }: { r: RectGeom; type: MapElement['type']; selecting?: boolean }) {
   return (
     <rect
       x={r.x}
       y={r.y}
       width={Math.max(r.w, 0.01)}
       height={Math.max(r.h, 0.01)}
-      fill={TYPE_COLOR[type]}
-      fillOpacity={0.55}
-      stroke={TYPE_STROKE[type]}
-      strokeWidth={1.6}
-      strokeDasharray="6 4"
+      fill={selecting ? '#e4572e' : TYPE_COLOR[type]}
+      fillOpacity={selecting ? 0.08 : 0.55}
+      stroke={selecting ? '#e4572e' : TYPE_STROKE[type]}
+      strokeWidth={selecting ? 1.5 : 1.6}
+      strokeDasharray={selecting ? '4 3' : '6 4'}
+      data-marquee={selecting || undefined}
       vectorEffect="non-scaling-stroke"
       pointerEvents="none"
     />

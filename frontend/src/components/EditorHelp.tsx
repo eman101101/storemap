@@ -171,6 +171,8 @@ export function GlossaryModal({ onClose }: { onClose: () => void }) {
       <dl className="glossary">
         <dt>Select ⬚</dt>
         <dd>Click to pick a shelf, wall, zone or pin · drag to move it · drag the round handles to resize or rotate · lock items or drag empty space to pan the map.</dd>
+        <dt>Select several ⬚</dt>
+        <dd>Take several shelves or walls in hand at once: Shift-click each to add it or take it off, or Shift-drag a box on open floor over them — on a phone, turn ⬚ on first and tap or drag instead. What is in hand moves, lines up or deletes together.</dd>
         <dt>Shelf ▬</dt>
         <dd>Draw a shelf rectangle: press and drag on the map (or just click for a default-sized shelf). Shelves hold product pins.</dd>
         <dt>Wall ▥</dt>

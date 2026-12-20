@@ -1934,6 +1934,16 @@ kbd {
 .shelf-picker-name b { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .shelf-picker-name span { font-size: 11.5px; }
 .shelf-picker-go { color: var(--green); font-weight: 700; }
+/* B18: an item's row on a shelf — its name selects it on the map; beside it the item itself (✎) and its place
+   on this shelf (✕), each a quiet button until the pointer is on it */
+.pin-item-row { display: flex; align-items: center; gap: 3px; padding: 2px 4px; }
+.pin-item-row + .pin-item-row { border-top: 1px solid var(--line); }
+.pin-item-row .shelf-picker-row { border: 0; border-radius: 6px; padding: 5px 6px; }
+.pin-item-act {
+  flex-shrink: 0; width: 28px; height: 28px; border-radius: 7px; border: 1px solid transparent;
+  background: transparent; color: var(--ink-soft); font-size: 13px; cursor: pointer; font-family: var(--font);
+}
+.pin-item-act:hover { background: var(--hover); color: var(--ink); border-color: var(--line); }
 
 /* group creator — the Add-item-group dialog (name the group + its items) */
 .group-items-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }

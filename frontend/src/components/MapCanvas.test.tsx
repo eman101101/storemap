@@ -88,7 +88,7 @@ describe('MapCanvas keyboard (multi-select)', () => {
 // (jsdom's PointerEvent carries what the canvas reads; it has no
 // setPointerCapture, which the canvas takes as best-effort.)
 const S = 10;
-const at = (x: number, y: number, extra: { button?: number; shiftKey?: boolean; pointerId?: number } = {}) => ({
+const at = (x: number, y: number, extra: { button?: number; shiftKey?: boolean; metaKey?: boolean; ctrlKey?: boolean; pointerId?: number } = {}) => ({
   pointerId: 1, clientX: x * S, clientY: y * S, button: 0, ...extra,
 });
 
@@ -218,11 +218,11 @@ describe('MapCanvas pointer (editor)', () => {
     expect(phases(drag.onElementsChange)).toEqual(['begin', 'live', 'push']);
   });
 
-  it('shift makes a drag on an element a pan, as the middle button does', () => {
+  it('the middle button pans wherever the drag begins — on a fixture as on the open floor', () => {
     const { svg, onViewport, onElementsChange, onMultiSelect } = setup([shelf]);
-    fireEvent.pointerDown(body(svg), at(3, 4.5, { shiftKey: true }));
-    fireEvent.pointerMove(svg, at(4, 4.5, { shiftKey: true }));
-    fireEvent.pointerUp(svg, at(4, 4.5, { shiftKey: true }));
+    fireEvent.pointerDown(body(svg), at(3, 4.5, { button: 1 }));
+    fireEvent.pointerMove(svg, at(4, 4.5, { button: 1 }));
+    fireEvent.pointerUp(svg, at(4, 4.5, { button: 1 }));
     expect(onViewport).toHaveBeenCalledWith({ scale: S, tx: 10, ty: 0 });
     expect(onElementsChange).not.toHaveBeenCalled();
     expect(onMultiSelect).not.toHaveBeenCalled();
@@ -260,6 +260,110 @@ describe('MapCanvas pointer (the editor’s other gestures)', () => {
     expect(places(onElementsChange.mock.calls[0]!)).toEqual([[2.5, 4], [6.5, 4]]);
     expect(places(onElementsChange.mock.calls[1]!)).toEqual([[3, 4], [7, 4]]);
     expect(onElementsChange.mock.calls[2]!.slice(1)).toEqual(['push', 'move']);
+  });
+
+  describe('B17: several things in hand', () => {
+    const a = shelf('a', 2), b = shelf('b', 6); // 2–4 m and 6–8 m along the floor, both 4–5 m down it
+    const ids = (...calls: unknown[][]) => calls.map((c) => [...(c[0] as Set<string>)]);
+    /** The pan the canvas was asked for: none — its one report on mounting is the floor's own fit. */
+    const panned = (onViewport: { mock: { calls: unknown[][] } }) => onViewport.mock.calls.filter(([v]) => (v as Viewport).scale === S);
+
+    it('Shift on a fixture lets it into the selection, and out again — the rule no press could reach while Shift panned', () => {
+      const one = setup([a, b]);
+      fireEvent.pointerDown(body(one.svg), at(3, 4.5, { shiftKey: true }));
+      fireEvent.pointerUp(one.svg, at(3, 4.5, { shiftKey: true }));
+      expect(ids(...one.onMultiSelect.mock.calls)).toEqual([['a']]);
+      expect(one.onSelect).not.toHaveBeenCalled(); // it is not selected on its own: it is one of several
+      expect(panned(one.onViewport)).toEqual([]); // and nothing is dragged — the press is no pan
+      expect(one.onElementsChange).not.toHaveBeenCalled();
+
+      const two = setup([a, b], { selectedIds: new Set(['a']) });
+      fireEvent.pointerDown(body(two.svg, 6), at(7, 4.5, { shiftKey: true }));
+      expect(ids(...two.onMultiSelect.mock.calls)).toEqual([['a', 'b']]);
+      // what was selected on its own is one of them now
+      const alone = setup([a, b], { selectedId: 'a' });
+      fireEvent.pointerDown(body(alone.svg, 6), at(7, 4.5, { shiftKey: true }));
+      expect(ids(...alone.onMultiSelect.mock.calls)).toEqual([['a', 'b']]);
+      const off = setup([a, b], { selectedIds: new Set(['a', 'b']) });
+      fireEvent.pointerDown(body(off.svg), at(3, 4.5, { shiftKey: true }));
+      expect(ids(...off.onMultiSelect.mock.calls)).toEqual([['b']]);
+    });
+
+    it('Ctrl and ⌘ do what Shift does', () => {
+      for (const key of ['ctrlKey', 'metaKey'] as const) {
+        const { svg, onMultiSelect } = setup([a, b]);
+        fireEvent.pointerDown(body(svg, 6), at(7, 4.5, { [key]: true }));
+        expect(ids(...onMultiSelect.mock.calls)).toEqual([['b']]);
+      }
+    });
+
+    it('a Shift-drag on the open floor draws a box; what it crosses is the selection as it goes, and nothing pans', () => {
+      const { svg, onMultiSelect, onViewport, onSelect } = setup([a, b]);
+      fireEvent.pointerDown(svg, at(1, 3.5, { shiftKey: true }));
+      expect(onMultiSelect).not.toHaveBeenCalled(); // not yet a drag: the selection waits
+      fireEvent.pointerMove(svg, at(5, 6, { shiftKey: true })); // a box across the first shelf alone
+      expect(onMultiSelect).toHaveBeenLastCalledWith(new Set(['a']));
+      expect(svg.querySelector('[data-marquee]')).toHaveAttribute('width', '4'); // the box is on the map while the pointer is down
+      fireEvent.pointerMove(svg, at(11, 6, { shiftKey: true })); // grown across the second
+      expect(onMultiSelect).toHaveBeenLastCalledWith(new Set(['a', 'b']));
+      fireEvent.pointerUp(svg, at(11, 6, { shiftKey: true }));
+      expect(svg.querySelector('[data-marquee]')).toBeNull();
+      expect(panned(onViewport)).toEqual([]);
+      expect(onSelect).not.toHaveBeenCalled();
+      // a box adds to what was in hand
+      const more = setup([a, b], { selectedIds: new Set(['b']) });
+      fireEvent.pointerDown(more.svg, at(1, 3.5, { shiftKey: true }));
+      fireEvent.pointerMove(more.svg, at(5, 6, { shiftKey: true }));
+      fireEvent.pointerUp(more.svg, at(5, 6, { shiftKey: true }));
+      expect(more.onMultiSelect).toHaveBeenLastCalledWith(new Set(['a', 'b']));
+    });
+
+    it('a box that crosses nothing, or a Shift-click on the open floor, lets the selection go', () => {
+      const box = setup([a, b], { selectedIds: new Set(['a']) });
+      fireEvent.pointerDown(box.svg, at(12, 10, { shiftKey: true }));
+      fireEvent.pointerMove(box.svg, at(13, 11, { shiftKey: true }));
+      fireEvent.pointerUp(box.svg, at(13, 11, { shiftKey: true }));
+      expect(box.onMultiSelect).toHaveBeenLastCalledWith(new Set());
+      expect(box.onSelect).toHaveBeenLastCalledWith(null);
+      const click = setup([a, b], { selectedIds: new Set(['a']) });
+      fireEvent.pointerDown(click.svg, at(12, 10, { shiftKey: true }));
+      fireEvent.pointerUp(click.svg, at(12, 10, { shiftKey: true }));
+      expect(click.onMultiSelect.mock.calls).toEqual([[new Set()]]);
+      expect(click.onSelect).toHaveBeenLastCalledWith(null);
+    });
+
+    it('a locked fixture is left out of the box, as a press leaves it alone', () => {
+      const c = rect('c', 'shelf', { x: 10, y: 4, w: 2, h: 1, rot: 0 }, '', '{"locked":true}');
+      const { svg, onMultiSelect } = setup([a, b, c]);
+      fireEvent.pointerDown(svg, at(1, 3.5, { shiftKey: true }));
+      fireEvent.pointerMove(svg, at(13, 6, { shiftKey: true }));
+      fireEvent.pointerUp(svg, at(13, 6, { shiftKey: true }));
+      expect(onMultiSelect).toHaveBeenLastCalledWith(new Set(['a', 'b']));
+    });
+
+    it('with the Select-multiple switch on, a finger does the same with no Shift: a press lets a fixture in or out, a drag on the floor draws the box', () => {
+      const tap = setup([a, b], { multiSelect: true });
+      fireEvent.pointerDown(body(tap.svg), at(3, 4.5));
+      fireEvent.pointerUp(tap.svg, at(3, 4.5));
+      expect(ids(...tap.onMultiSelect.mock.calls)).toEqual([['a']]);
+      expect(tap.onSelect).not.toHaveBeenCalled();
+      expect(tap.onElementsChange).not.toHaveBeenCalled(); // a press on a fixture in hand is no drag of it
+      const box = setup([a, b], { multiSelect: true });
+      fireEvent.pointerDown(box.svg, at(1, 3.5));
+      fireEvent.pointerMove(box.svg, at(11, 6));
+      fireEvent.pointerUp(box.svg, at(11, 6));
+      expect(box.onMultiSelect).toHaveBeenLastCalledWith(new Set(['a', 'b']));
+      expect(panned(box.onViewport)).toEqual([]);
+    });
+
+    it('in the items filter Shift pans, as it always did — several are taken in hand among the fixtures alone', () => {
+      const { svg, onViewport, onMultiSelect } = setup([a, b], { pickFilter: 'products' });
+      fireEvent.pointerDown(body(svg), at(3, 4.5, { shiftKey: true }));
+      fireEvent.pointerMove(svg, at(4, 4.5, { shiftKey: true }));
+      fireEvent.pointerUp(svg, at(4, 4.5, { shiftKey: true }));
+      expect(onViewport).toHaveBeenCalledWith({ scale: S, tx: 10, ty: 0 });
+      expect(onMultiSelect).not.toHaveBeenCalled();
+    });
   });
 
   it('dragging an edge handle resizes the selected shelf, its other edge staying put', () => {

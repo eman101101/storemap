@@ -158,6 +158,16 @@ then open http://localhost:8787.
 - **Automatic planograms** — **✨ Auto arrange** orders a shelf's facings by
   category, then brand, then name, from the bottom row up; adding a whole
   category to a shelf arranges it as it goes.
+- **Take several in hand** — Shift-click shelves, walls or labels to add them
+  or take them off (⌘/Ctrl-click too), or Shift-drag a box on open floor over
+  them; on a phone the **Select multiple** switch (⬚) in the tool rail lets a
+  finger do both. What is in hand moves, lines up or deletes together, one
+  Undo for the lot — and **Select all** takes the whole floor.
+- **Deal with a shelf's items where they stand** — the group's panel lists
+  what the shelf holds: **✎** opens an item's own form, **✕** takes it off
+  this shelf (it stays among the store's items), and an item already in the
+  store goes on the shelf from the planogram's picker — or a new one is made
+  straight into the group.
 - **Stock and price are off for now** in the interface — the alerts, feeds,
   orders, connectors and the Shopify sync below are all built and tested, and
   come back with their switch (`FEATURES` in `frontend/src/lib/features.ts`).
@@ -304,7 +314,7 @@ from its own folder once that package's dependencies are installed:
 cd worker
 npm run typecheck     # tsc --noEmit
 npm run lint          # ESLint (flat config)
-npm test              # 720 tests in 59 files
+npm test              # 721 tests in 59 files
 ```
 
 648 unit tests in 48 files run over a SQLite-backed D1 double
@@ -332,7 +342,7 @@ bindings — so they need the SPA built first
 ```bash
 cd frontend
 npm run lint           # ESLint (flat config); react-hooks/exhaustive-deps is an error
-npm test               # 1286 tests in 98 files: coordinate transforms, hit-testing, resize/translate,
+npm test               # 1306 tests in 99 files: coordinate transforms, hit-testing, resize/translate,
                        # the pointer gestures of the 2D map and what it picks up, its place
                        # markers' icons and their reading for the 3D overlay, text labels,
                        # shelf planogram computation, element parse/serialise,

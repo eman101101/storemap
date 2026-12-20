@@ -17,7 +17,7 @@ type RailProps = Parameters<typeof EditorToolRail>[0];
 
 /** The rail as the editor stands in 2D with nothing selected, `over` on top of that. */
 function rail(over: Partial<RailProps> = {}) {
-  const calls = { onTool: vi.fn(), onTransform3d: vi.fn(), onLocked: vi.fn(), onPickFilter: vi.fn(), onDelete: vi.fn() };
+  const calls = { onTool: vi.fn(), onTransform3d: vi.fn(), onLocked: vi.fn(), onPickFilter: vi.fn(), onDelete: vi.fn(), onMultiSelect: vi.fn(), multiSelect: false };
   const view = render(<EditorToolRail
     store={store} tool="select" view3d={false} canMap hasSelection={false} transform3d={false}
     locked={false} pickFilter="all" {...calls} {...over}
@@ -33,10 +33,27 @@ describe('the tool rail', () => {
   it('in 2D it offers every tool, in the store\'s own words, and choosing one says which', () => {
     const { onTool } = rail({ store: { ...store, kind: 'library' } });
     const names = screen.getAllByRole('button').map((b) => b.getAttribute('aria-label'));
-    expect(names).toEqual(['Select', 'Stack', 'Wall', 'Aisle / Zone', 'Entrance', 'Interest points', 'Add label', expect.stringContaining('Add item group'), 'Delete the selected element', 'Lock', 'Select structures and labels', 'Select items']);
+    expect(names).toEqual(['Select', 'Stack', 'Wall', 'Aisle / Zone', 'Entrance', 'Interest points', 'Add label', expect.stringContaining('Add item group'), 'Delete the selected element', 'Lock', 'Select structures and labels', 'Select items', 'Select multiple']);
     fireEvent.click(screen.getByRole('button', { name: 'Stack' }));
     fireEvent.click(screen.getByRole('button', { name: 'Add label' }));
     expect(onTool.mock.calls).toEqual([['shelf'], ['label']]);
+  });
+
+  it('B17: Select multiple is offered in 2D alone, under Select — and pressing it says which way it goes', () => {
+    const off = rail();
+    expect(screen.getByRole('button', { name: 'Select multiple' })).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(screen.getByRole('button', { name: 'Select multiple' }));
+    expect(off.onMultiSelect).toHaveBeenCalledWith(true);
+    cleanup();
+    const on = rail({ multiSelect: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Select multiple' }));
+    expect(on.onMultiSelect).toHaveBeenCalledWith(false);
+    cleanup();
+    rail({ view3d: true, multiSelect: true });
+    expect(screen.queryByRole('button', { name: 'Select multiple' })).toBeNull();
+    cleanup();
+    rail({ tool: 'shelf' });
+    expect(screen.queryByRole('button', { name: 'Select multiple' })).toBeNull();
   });
 
   it('the add-item tool says what it asks for: a click on a fixture of this kind of place', () => {

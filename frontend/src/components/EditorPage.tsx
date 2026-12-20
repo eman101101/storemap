@@ -108,7 +108,7 @@ export default function EditorPage({
 
   // ---- the pins and the write-back (see editor/usePinStore, editor/useAutosave) ----
   const pinStore = usePinStore({ apix, floor, floorElements });
-  const { locations, setLocations, ownerOf, stampOwner, deriveOwners, settleGroupFlags, schedulePinSaves, movePin, setPinSize } = pinStore;
+  const { locations, setLocations, ownerOf, stampOwner, deriveOwners, settleGroupFlags, promoteGroupPin, forgetOwner, schedulePinSaves, movePin, setPinSize } = pinStore;
   const { saveState, saveNow, markDirty } = useAutosave({ apix, floor, floorElements });
   // ---- undo history, and the one way the floor's elements change
   // (see editor/useEditHistory, editor/useElementEdits) ----
@@ -168,6 +168,8 @@ export default function EditorPage({
   const [shelfPreviewId, setShelfPreviewId] = useState<string | null>(null);
   /** shelf whose "＋ Add item" picker is open (renders in front of the planogram modal) */
   const [itemPickerFor, setItemPickerFor] = useState<string | null>(null);
+  // B18: whether that picker was opened from a group's panel, where the group stays in hand after a pick
+  const [pickerForGroup, setPickerForGroup] = useState(false);
   // a whole category is on its way onto the shelf: the picker waits for it
   const [stockingCategory, setStockingCategory] = useState(false);
   // a product pin selected on the map — shows the pin card (size + planogram)
@@ -183,6 +185,11 @@ export default function EditorPage({
     setSelectedId(null); // the pin card wins over any selected fixture
   };
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  // B17: the Select-multiple switch — for a finger, what Shift is for a mouse. It goes off again
+  // whenever another tool is taken up: a placement tool has no use for a box on the floor.
+  const [multiSelect, setMultiSelect] = useState(false);
+  // B18: an item of a group handed over to the Items tab — its own form opens there
+  const [editItem, setEditItem] = useState<{ product: Product; n: number } | null>(null);
   const [bgOpacity, setBgOpacity] = useState(0.95);
   // B16: a phone lays the editor out its own way (the bar, the rail — see the
   // stylesheet): its fitted floor sits between the tool rail and the panel's
@@ -594,11 +601,48 @@ export default function EditorPage({
     skipFocus.current = true; // duplicating must not fly the camera
     setSelectedId(copy.id);
   };
-  /** Take the selected element off the map. */
+  /** Take the selection off the map: the one fixture selected, or every one of a multi-selection — the
+   *  whole group in one step, so one Undo brings them all back (B17). */
   const deleteSelected = () => {
+    if (selectedIds.size > 1) {
+      changeElements(floorElements.filter((e) => !selectedIds.has(e.id)), 'push');
+      setSelectedIds(new Set());
+      setSelectedId(null);
+      return;
+    }
     if (!selected) return;
     changeElements(floorElements.filter((e) => e.id !== selected.id), 'push');
     setSelectedId(null);
+  };
+  /** B17: the whole floor in hand — every fixture of it, as one group. */
+  const selectAll = () => {
+    const ids = floorElements.map((e) => e.id);
+    setSelectedIds(ids.length > 1 ? new Set(ids) : new Set());
+    setSelectedId(ids.length === 1 ? ids[0]! : null);
+    setSelectedPinProductId(null);
+  };
+  /** B18: take an item off the shelf its group is on — every facing of it there — and leave it among the
+   *  store's items. A group keeps one map pin: when this item carried it, it goes on to another member of
+   *  the group, and with the last item the group goes too. The panel stays on the group either way — by
+   *  that member, or, on a shelf whose facings carry no group pin, by whichever other item was on it. */
+  const takeOffShelf = async (productId: string, shelf: MapElement) => {
+    const doomed = locations.filter((l) => l.product_id === productId && l.floor_id === floor?.id && ownerOf(l) === shelf.id);
+    if (!doomed.length) return;
+    // what the server took off is off; one it kept — offline, or refused — stays on the shelf here
+    // too, rather than vanish until the next load
+    const taken = await Promise.all(doomed.map(async (l) => {
+      try { await apix.deleteLocation(l.id); return true; } catch { return false; }
+    }));
+    const gone = doomed.filter((_, i) => taken[i]);
+    if (!gone.length) return;
+    const pin = gone.find((l) => locationFlags(l).groupPin);
+    if (pin || selectedPinProductId === productId) {
+      const heir = locations.find((l) => l.product_id !== productId && l.floor_id === floor?.id && ownerOf(l) === shelf.id && !locationFlags(l).groupPin);
+      setSelectedPinProductId(heir ? heir.product_id : null);
+      if (pin) promoteGroupPin(pin);
+    }
+    gone.forEach((l) => forgetOwner(l.id));
+    setLocations((prev) => prev.filter((l) => !gone.some((d) => d.id === l.id)));
   };
   /** Turn the selected fixture to `rot` degrees. The transform card's slider
    *  files a drag as a gesture (begin, live… push at release); a quarter-turn
@@ -783,10 +827,13 @@ export default function EditorPage({
                 return loc ? ownerOf(loc) : null;
               }}
               selectedIds={selectedIds}
+              multiSelect={multiSelect}
               onMultiSelect={(ids) => {
                 setSelectedIds(ids);
                 if (ids.size === 1) setSelectedId([...ids][0]);
                 if (ids.size === 0) setSelectedId(null);
+                // B17: several in hand — the panel says how many, and offers what can be done with them
+                if (ids.size > 1) { setSelectedPinProductId(null); autoShowPanel(); }
               }}
               bgOpacity={bgOpacity}
               pickFilter={pickFilter}
@@ -806,10 +853,10 @@ export default function EditorPage({
           <EditorToolRail
             store={store}
             tool={tool}
-            onTool={(next) => { setTool(next); setSelectedId(next === 'select' ? selectedId : null); }}
+            onTool={(next) => { setTool(next); setSelectedId(next === 'select' ? selectedId : null); if (next !== tool) setMultiSelect(false); }}
             view3d={view3d}
             canMap={canMap}
-            hasSelection={!!selected}
+            hasSelection={!!selected || selectedIds.size > 1}
             transform3d={transform3d}
             onTransform3d={() => setTransform3d((v) => !v)}
             locked={locked}
@@ -817,6 +864,8 @@ export default function EditorPage({
             pickFilter={pickFilter}
             onPickFilter={setPickFilter}
             onDelete={deleteSelected}
+            multiSelect={multiSelect}
+            onMultiSelect={setMultiSelect}
           />
           {/* over a floor plan photo (B11): how much of it shows. The photo is
               drawn under the 2D map alone, so in 3D there is nothing to control */}
@@ -1041,8 +1090,10 @@ export default function EditorPage({
                   )
                 }
                 onPick={(productId) => {
-                  addExistingToShelf(productId, pickShelf);
+                  // B18: opened from the group panel, the group stays in hand — the item joined it
+                  addExistingToShelf(productId, pickShelf, pickerForGroup);
                   setItemPickerFor(null);
+                  setPickerForGroup(false);
                 }}
                 busy={stockingCategory}
                 onPickMany={(ids) => {
@@ -1064,7 +1115,7 @@ export default function EditorPage({
                   setItemPickerFor(null);
                   openNewItemFor(pickShelf);
                 }}
-                onClose={() => setItemPickerFor(null)}
+                onClose={() => { setItemPickerFor(null); setPickerForGroup(false); }}
               />
             );
           })()}
@@ -1115,9 +1166,14 @@ export default function EditorPage({
         </div>
 
         <aside className={`editor-side ${sideOpen ? "open" : ""}`}>
-          {(selectedIds?.size ?? 0) > 1 && (
+          {selectedIds.size > 1 && (
             <div className="panel-section" style={{ borderBottom: '1px solid var(--line)' }}>
-              <b style={{ fontSize: 13 }}>{selectedIds.size} selected</b>
+              {/* B17: several in hand can go together, and the whole floor can be taken in hand */}
+              <div className="multi-row" style={{ marginTop: 0 }}>
+                <b style={{ fontSize: 13 }}>{selectedIds.size} selected</b>
+                <button className="btn sm" onClick={selectAll}>Select all</button>
+                <button className="btn sm danger" onClick={deleteSelected}>Delete</button>
+              </div>
               <div className="multi-row">
                 {(
                   [
@@ -1133,7 +1189,8 @@ export default function EditorPage({
                 ))}
               </div>
               <p className="muted" style={{ fontSize: 11.5, margin: '4px 0 0' }}>
-                Shift-click the map to add/remove. Drag or arrow-key moves the group.
+                Shift-click a fixture to add or remove it, Shift-drag the open floor for a box — or turn on
+                Select multiple (⬚) to do both with a finger. Drag or arrow-key moves the group.
               </p>
             </div>
           )}
@@ -1197,6 +1254,15 @@ export default function EditorPage({
                     const p = shelfLocalToWorld(r, Math.min(0.95, curU + 0.12) * r.w, r.h / 2);
                     setNewItemAt({ x: p.x, y: p.y, shelfId: selectedPinShelf.id });
                   } : undefined}
+                  // B18: one of the store's own items goes on the shelf through the picker the planogram uses
+                  onAddExisting={() => { setPickerForGroup(true); setItemPickerFor(selectedPinShelf!.id); }}
+                  onEditItem={(productId) => {
+                    const p = products.find((x) => x.id === productId);
+                    if (!p) return;
+                    setEditItem({ product: p, n: Date.now() });
+                    showTab('products');
+                  }}
+                  onRemoveItem={(productId) => { if (selectedPinShelf) void takeOffShelf(productId, selectedPinShelf); }}
                   onClose={() => setSelectedPinProductId(null)}
                 />
               ) : (
@@ -1244,6 +1310,7 @@ export default function EditorPage({
               <ProductsPanel
                 storeId={store.id}
                 newProductName={newProductName}
+                openEdit={editItem}
                 products={products}
                 categories={categories}
                 locations={locations}

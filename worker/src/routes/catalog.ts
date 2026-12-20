@@ -64,13 +64,14 @@ const PRODUCT_JOIN = `SELECT p.*, c.name AS category_name, c.color AS category_c
 const ownedCategory = <E extends AuthedEnv>(c: Context<E>, env: Env, id: unknown) =>
   ownedRow(c, env, 'SELECT c.*, s.owner_id FROM categories c JOIN stores s ON s.id = c.store_id WHERE c.id = ?', id, 'Category');
 
+/** A pin has no store of its own — it is its product's — so the query names the product's store as the row's:
+ *  ownedRow checks the caller against `store_id`, and without it every delete was a 404, the owner's too. */
 const ownedLocation = <E extends AuthedEnv>(c: Context<E>, env: Env, id: unknown) =>
   ownedRow(
     c,
     env,
-    `SELECT l.*, s.owner_id FROM product_locations l
-     JOIN products p ON p.id = l.product_id
-     JOIN stores s ON s.id = p.store_id WHERE l.id = ?`,
+    `SELECT l.*, p.store_id FROM product_locations l
+     JOIN products p ON p.id = l.product_id WHERE l.id = ?`,
     id,
     'Location'
   );
@@ -443,6 +444,8 @@ products.post('/:id/locations', requireAuth, productOf, async (c) => {
       if (body?.groupOnly === false) delete merged.groupOnly;
       if (body?.groupPin === false) delete merged.groupPin;
       await run(env, 'UPDATE product_locations SET x = ?, y = ?, rot = ?, meta = ? WHERE id = ?', x, y, rot, JSON.stringify(merged), relocateId);
+      // a pin moved is a change shoppers see — where it stands, the shelf it is on — so the map's cached copy goes
+      await touchStore(c, env, String(product.store_id));
       return json(c, 201, { location: locationJson((await first(env, 'SELECT * FROM product_locations WHERE id = ?', relocateId))!) });
     }
   }
@@ -452,6 +455,7 @@ products.post('/:id/locations', requireAuth, productOf, async (c) => {
     'INSERT INTO product_locations (id, product_id, floor_id, x, y, rot, meta) VALUES (?, ?, ?, ?, ?, ?, ?)',
     id, product.id, floor.id, x, y, rot, meta
   );
+  await touchStore(c, env, String(product.store_id));
   return json(c, 201, { location: locationJson((await first(env, 'SELECT * FROM product_locations WHERE id = ?', id))!) });
 });
 
@@ -461,6 +465,7 @@ app.delete('/locations/:id', requireAuth, async (c) => {
   const env = c.env;
   const row = await ownedLocation(c, env, c.req.param('id'));
   await run(env, 'DELETE FROM product_locations WHERE id = ?', row.id);
+  await touchStore(c, env, String(row.store_id));
   return json(c, 200, { ok: true });
 });
 

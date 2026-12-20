@@ -172,12 +172,11 @@ describe('ownedFloor', () => {
 });
 
 describe('ownedRow', () => {
-  // Layout is not in these tables. As written, ownedRow lets it through — it
-  // asks for the rank `stock`, which Layout outranks — though the catalogue is
-  // not that role's to touch (catalogCap, above). Whether that is meant is for
-  // the module to say; nothing here pins it either way.
+  // The catalogue’s power, not a rank on the ladder: Layout outranks Stock, and still a category, a
+  // product or a pin is not that role’s to touch (catalogCap, above). This guard used to ask for the
+  // rank, and so let Layout through to every row of the catalogue.
   const EDITORS = ['owner', 'manager', 'stock'];
-  const OTHERS = ['viewer', 'stranger', 'other'];
+  const OTHERS = ['layout', 'viewer', 'stranger', 'other'];
 
   it('hands back the row its SQL selects — with the store’s owner on it — to a caller who may edit', async () => {
     const { env, close } = await fresh();

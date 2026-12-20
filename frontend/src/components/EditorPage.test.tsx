@@ -3,7 +3,7 @@
  *  own tests; this is the wiring — the tools, the way back, the preview, and a
  *  floor plan as a photo. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import EditorPage from './EditorPage';
 import { api } from '../api';
@@ -34,15 +34,19 @@ const shop = (): PublicStorePayload => ({
   locations: [{ id: 'milk-pin', product_id: 'milk', floor_id: 'f1', x: 1, y: 2.5, rot: 0, meta: '{}' }],
 });
 
-/** The sandbox editor on a fresh copy of the shop above. */
-async function open() {
-  const session = LocalSession.fromPublic(shop());
+/** The sandbox editor on a fresh copy of `from` — the shop above, unless another is given. */
+async function open(from: PublicStorePayload = shop()) {
+  const session = LocalSession.fromPublic(from);
   const view = render(
     <MemoryRouter>
       <EditorPage tryMode session={session} />
     </MemoryRouter>
   );
   await screen.findByRole('toolbar', { name: 'Map editing tools' });
+  // The tools come up with the store, a moment before the map fits its floor: the fit is an effect of the
+  // map's own and can still be pending here — under load it lands with the next event instead, and a test
+  // that had read the view by then reads the unfitted one and draws somewhere else. Flush it first.
+  await act(async () => {});
   return { session, ...view };
 }
 
@@ -105,6 +109,43 @@ describe('the editor page', () => {
     findInOutline('Bread');
     expect(outlineItem('Bread shelf')).toBeInTheDocument();
     expect(outlineItem('Dairy shelf')).toBeNull();
+  });
+
+  it('B17: a box over both shelves takes them together; Delete takes them all off, and one Undo brings them back', async () => {
+    aDesktop();
+    await open();
+    const svg = document.querySelector('.map-wrap > svg')!;
+    // where a point of the floor is on the canvas — read from the view the editor has fitted (it keeps edges
+    // clear for its controls, so the plain fit is not it)
+    const view = /translate\(([-\d.]+) ([-\d.]+)\) scale\(([-\d.]+)\)/.exec(svg.querySelector('g[transform]')!.getAttribute('transform')!)!;
+    const at = (x: number, y: number) => ({ clientX: Number(view![1]) + x * Number(view![3]), clientY: Number(view![2]) + y * Number(view![3]), pointerId: 1, button: 0, shiftKey: true });
+    // a Shift-drag across the front of both shelves
+    fireEvent.pointerDown(svg, at(-1, 1));
+    fireEvent.pointerMove(svg, at(5, 3.5));
+    fireEvent.pointerMove(svg, at(11, 3.5));
+    expect(svg.querySelector('[data-marquee]')).not.toBeNull(); // the box is on the map while the pointer is down
+    fireEvent.pointerUp(svg, at(11, 3.5));
+    expect(screen.getByText('2 selected')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' })); // the card's — the rail's is named in full
+    expect(outlineCount()).toBe('Outline · 0 elements');
+    expect(screen.queryByText('2 selected')).toBeNull();
+    fireEvent.click(undoButton());
+    expect(outlineCount()).toBe('Outline · 2 elements');
+    findInOutline('Dair');
+    expect(outlineItem('Dairy shelf')).toBeInTheDocument();
+  });
+
+  it('B17: the Select-multiple switch is a finger’s Shift — offered under Select alone, and off again when another tool is taken up', async () => {
+    aDesktop();
+    await open();
+    const toggle = () => screen.getByRole('button', { name: 'Select multiple' });
+    expect(toggle()).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(toggle());
+    expect(toggle()).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Add label' }));
+    expect(screen.queryByRole('button', { name: 'Select multiple' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+    expect(toggle()).toHaveAttribute('aria-pressed', 'false');
   });
 
   it('Duplicate adds a copy beside the selected element and lands on the copy', async () => {
@@ -178,6 +219,96 @@ describe('the editor page', () => {
     expect(outlined()).toBe(1); // Dairy — the shelf Milk's group is on
     fireEvent.click(screen.getByRole('button', { name: 'Close pin panel' }));
     expect(outlined()).toBe(0);
+  });
+
+  /** The shop with Cheddar beside the Milk on Dairy — a facing of Milk's group, not a pin of its own — and
+   *  a loaf among the store's items that is on no shelf. */
+  const withCheddar = (): PublicStorePayload => {
+    const s = shop();
+    s.products.push(product('cheese', 'Cheddar'), product('loaf', 'Bread Loaf'));
+    s.locations = [
+      { ...s.locations[0]!, meta: JSON.stringify({ shelfId: 'dairy', groupPin: true, pinW: 3, pinH: 0.3 }) },
+      { id: 'cheese-facing', product_id: 'cheese', floor_id: 'f1', x: 2, y: 2.5, rot: 0, meta: JSON.stringify({ shelfId: 'dairy', groupOnly: true }) },
+    ];
+    return s;
+  };
+  /** Milk's group in hand on the Map tab, its panel open. */
+  const openGroup = async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Items' }));
+    fireEvent.click(within(screen.getByRole('complementary')).getAllByTitle('Select — shows the group this item is in')[0]!);
+    fireEvent.click(screen.getByRole('button', { name: 'Map' }));
+    return screen.findByRole('listbox', { name: 'Items on this shelf' });
+  };
+  const groupRows = () => within(screen.getByRole('listbox', { name: 'Items on this shelf' })).getAllByRole('option').map((o) => o.textContent);
+
+  it('B18: an item is taken off its shelf from the group panel — its facings there go, it stays an item of the store, and the group’s pin goes on to another member', async () => {
+    aDesktop();
+    const { session } = await open(withCheddar());
+    await openGroup();
+    expect(groupRows()).toEqual(['Milk◎', 'Cheddar◎']);
+    fireEvent.click(screen.getByRole('button', { name: 'Take Milk off this shelf' }));
+    await waitFor(async () => {
+      const { products, locations } = await session.storeFull();
+      expect(locations.map((l) => l.product_id)).toEqual(['cheese']);
+      expect(products.map((p) => p.name).sort()).toEqual(['Bread Loaf', 'Cheddar', 'Milk']); // Milk is still an item of the store
+    });
+    // the panel stays on the group, by its other member now: the pin went on to Cheddar
+    expect(screen.getByRole('button', { name: 'Close pin panel' })).toBeInTheDocument();
+    await waitFor(() => expect(groupRows()).toEqual(['Cheddar◎']));
+    fireEvent.click(screen.getByRole('button', { name: 'Take Cheddar off this shelf' }));
+    await waitFor(async () => expect((await session.storeFull()).locations).toEqual([]));
+    expect(screen.queryByRole('button', { name: 'Close pin panel' })).toBeNull(); // the group went with its last item
+    expect((await session.storeFull()).products.map((p) => p.name).sort()).toEqual(['Bread Loaf', 'Cheddar', 'Milk']); // the items all remain
+  });
+
+  it('B18: a facing the server keeps stays on the shelf — the panel does not lose what is still there', async () => {
+    aDesktop();
+    const { session } = await open(withCheddar());
+    vi.spyOn(session, 'deleteLocation').mockRejectedValue(new Error('Location not found'));
+    await openGroup();
+    fireEvent.click(screen.getByRole('button', { name: 'Take Cheddar off this shelf' }));
+    await waitFor(() => expect(session.deleteLocation).toHaveBeenCalledWith('cheese-facing'));
+    expect(groupRows()).toEqual(['Milk◎', 'Cheddar◎']);
+  });
+
+  it('B18: on a shelf whose facings carry no group pin, the panel still stays on the shelf — by its other item', async () => {
+    aDesktop();
+    const plain = withCheddar();
+    // neither facing is flagged as the group's pin: they are two facings that share a shelf
+    plain.locations = plain.locations.map((l) => ({ ...l, meta: JSON.stringify({ shelfId: 'dairy' }) }));
+    const { session } = await open(plain);
+    await openGroup();
+    expect(groupRows()).toEqual(['Milk◎', 'Cheddar◎']);
+    fireEvent.click(screen.getByRole('button', { name: 'Take Milk off this shelf' }));
+    await waitFor(async () => expect((await session.storeFull()).locations.map((l) => l.product_id)).toEqual(['cheese']));
+    await waitFor(() => expect(groupRows()).toEqual(['Cheddar◎']));
+    expect(screen.getByRole('heading', { name: /Cheddar/ })).toBeInTheDocument(); // the panel is on the shelf's other item now
+  });
+
+  it('B18: “Item already in this store” puts one of the store’s own items on the shelf, through the picker the planogram uses', async () => {
+    aDesktop();
+    const { session } = await open(withCheddar());
+    await openGroup();
+    fireEvent.click(screen.getByRole('button', { name: '＋ Item already in this store' }));
+    const picker = within(await screen.findByRole('dialog', { name: 'Add item to this shelf' }));
+    expect(picker.queryByRole('option', { name: 'Milk' })).toBeNull(); // what the shelf already holds is not offered again
+    fireEvent.click(picker.getByRole('option', { name: 'Bread Loaf' }));
+    await waitFor(async () => {
+      const { locations } = await session.storeFull();
+      expect(locations.map((l) => l.product_id).sort()).toEqual(['cheese', 'loaf', 'milk']);
+    });
+    expect(screen.queryByRole('dialog', { name: 'Add item to this shelf' })).toBeNull();
+    // the group stays in hand, the item now among those it lists
+    await waitFor(() => expect(groupRows()).toEqual(['Milk◎', 'Cheddar◎', 'Bread Loaf◎']));
+  });
+
+  it('B18: editing an item from the group panel opens that item’s own form in the Items tab', async () => {
+    aDesktop();
+    await open(withCheddar());
+    await openGroup();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Cheddar' }));
+    expect(await screen.findByRole('dialog', { name: 'Edit product' })).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Organic Whole Milk 1L')).toHaveValue('Cheddar'); // the item itself, not a new one
   });
 
   it('Add label puts words on the map: the label lands selected, its text field ready for them, and it is listed under Labels', async () => {
