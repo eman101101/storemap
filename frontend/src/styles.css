@@ -2061,6 +2061,10 @@ kbd {
   .group-sheet { grid-template-columns: auto minmax(0, 1fr) auto auto; }
   .group-sheet .sheet-info span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .group-sheet .sheet-actions { grid-column: auto; order: 3; flex-wrap: nowrap; }
+  .product-sheet.group-sheet:not(.section-sheet) .sheet-actions { display: flex; }
+  /* a tapped shelf's sheet has no turn to unfold behind: its one way in stays on the row. From the day the
+     sheets were folded until 2026-12-20 the rule above hid it with a folded sheet's rest, and a phone could not
+     open the planogram of a shelf it had tapped */
   .group-sheet > .route-badge-x { order: 4; }
   .powered-by { right: 8px; bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
 }

@@ -2,7 +2,10 @@
  *  opens as one row (its name, ＋ onto the list, the rest behind a turn), the
  *  list of stops is one row too, and each unfolds on request. The stylesheet
  *  folds them on a phone; what it reads is tested here. With prices off for
- *  now (A14), the sheet and the search carry none. */
+ *  now (A14), the sheet and the search carry none. A tapped shelf's sheet has no turn
+ *  (A23): its way into the planogram stays on the row. */
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -129,5 +132,28 @@ describe('the shopper view on a phone (A15)', () => {
     await waitFor(() => expect(trip().querySelectorAll('.trip-steps li')).toHaveLength(1));
     fireEvent.click(trip().querySelector('button[aria-label="Clear trip"]')!);
     await waitFor(() => expect(trip()).toBeNull());
+  });
+
+  it('a tapped shelf keeps its one way in on the row — its sheet has no turn for the action to wait behind', async () => {
+    await openView();
+    fireEvent.focus(search());
+    fireEvent.change(search(), { target: { value: 'Aisle' } });
+    fireEvent.click(await screen.findByRole('option', { name: /Aisle 1/i }));
+    // a place picked in the search lists its shelves behind a turn; one of them, tapped, is a shelf's own sheet
+    await waitFor(() => expect(sheet()).toBeTruthy());
+    const inside = sheet().querySelector('.sheet-groups button');
+    if (inside) fireEvent.click(inside);
+    const shelf = document.querySelector('.product-sheet.group-sheet:not(.section-sheet)') as HTMLElement;
+    expect(shelf).toBeTruthy();
+    expect(shelf.querySelector('.sheet-toggle')).toBeNull();
+    expect([...shelf.querySelectorAll('.sheet-actions button')].map((b) => b.textContent?.trim())).toEqual(['▦ View shelf']);
+    // the stylesheet folds what waits behind a turn; the rule that hides it is not to reach this sheet's action,
+    // which stays on the row (from the folding of the sheets until 2026-12-20 it did, and a phone could not open
+    // the planogram of a shelf it had tapped)
+    const css = fs.readFileSync(path.join(process.cwd(), 'src', 'styles.css'), 'utf8');
+    const hidden = css.indexOf('.product-sheet:not(.open) .sheet-actions');
+    const kept = css.indexOf('.product-sheet.group-sheet:not(.section-sheet) .sheet-actions { display: flex; }');
+    expect(hidden).toBeGreaterThan(-1);
+    expect(kept).toBeGreaterThan(hidden);
   });
 });
