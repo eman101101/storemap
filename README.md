@@ -499,7 +499,8 @@ worker/            the only engine — a Cloudflare Worker (Hono + D1 + R2)
                    Stripe's and Resend's APIs, shared with e2e/)
   scripts/         deploy.mjs — the deploy chain  ·  restore-drill.mjs — restore a backup
                    upload-sourcemaps.mjs — give a release its source maps
-  credits/         the example stores' photo credits (ODbL, CC BY, CC BY-SA)
+  credits/         the example stores' photo credits (ODbL, CC BY, CC BY-SA; the
+                   catalogue lines' photos among them — ATTRIBUTION-CAT.md)
 frontend/           React + TypeScript + Vite SPA
   src/App.tsx       routes, each page lazy-loaded behind an ErrorBoundary
   src/contexts.ts   the shared React contexts  ·  src/types.ts  rows, elements, meta
@@ -549,8 +550,10 @@ e2e/                Playwright journeys against the real Worker
 
 The three example stores (`walmart-example`, `home-depot-example`,
 `convenience-store-example`) are ordinary stores owned by an account: nothing
-is seeded. Their photos are rows of the database's `media` table — the photo
-files are not in the repository, only their credits are.
+is seeded. Their photos are rows of the database's `media` table — the stores'
+own items' photos and, since 2026-12-19, a photo for every generated item whose
+product line an open source has one — and the photo files are not in the
+repository, only their credits are.
 
 The longer documents — the architecture and code references, the deploy
 runbook, the infrastructure plan, the review and the improvement backlog —
