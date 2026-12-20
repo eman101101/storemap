@@ -1167,7 +1167,8 @@ export default function EditorPage({
 
         <aside className={`editor-side ${sideOpen ? "open" : ""}`}>
           {selectedIds.size > 1 && (
-            <div className="panel-section" style={{ borderBottom: '1px solid var(--line)' }}>
+            // above the tabs, outside the padded body every other section sits in — so it carries that padding itself
+            <div className="panel-section" style={{ padding: '12px 14px', borderBottom: '1px solid var(--line)' }}>
               {/* B17: several in hand can go together, and the whole floor can be taken in hand */}
               <div className="multi-row" style={{ marginTop: 0 }}>
                 <b style={{ fontSize: 13 }}>{selectedIds.size} selected</b>
