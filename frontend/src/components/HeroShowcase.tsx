@@ -1,9 +1,11 @@
 /**
- * The homepage's hero: the three example stores one after another, each shown
- * the way a shopper uses it — its map, a search, the walk from the door to the
+ * The homepage's hero: the example stores one after another, each shown the
+ * way a shopper uses it — its map, a search, the walk from the door to the
  * item, and then the shelf the item is on, its planogram with the item lit.
- * Then on to one of the other two, for as long as the page is open. Nothing
- * names the store: what is shown is the product, not the example.
+ * Then on to the other, for as long as the page is open. Nothing names the
+ * store: what is shown is the product, not the example. (Until 2026-12-29 there
+ * were three, the Convenience Store first of them; lib/examples.ts says which
+ * are the site's.)
  *
  * The demo is a live map. A drag or a zoom is the visitor's: the demo holds
  * while they have the camera, and goes on from the next example once they have
@@ -373,7 +375,7 @@ export default function HeroShowcase({ loads, onRetry }: { loads: Record<string,
   // the shelf is up it sits in the sheet's own header, and in the frame's
   // corner the rest of the time
   const examples = (
-    <Link className="btn primary sm" to="/examples" title="Pick one of the three example stores and open it as its shoppers see it: search, routes, shelf planograms">
+    <Link className="btn primary sm" to="/examples" title="Pick one of the example stores and open it as its shoppers see it: search, routes, shelf planograms">
       See the examples
     </Link>
   );
@@ -406,6 +408,8 @@ export default function HeroShowcase({ loads, onRetry }: { loads: Record<string,
             // every label was on at once, at every distance
             wheelZoom="ctrl"
             touchAction="pan-y"
+            // A24: the ways in alone among the floating icons, as a shopper's map has them
+            floatingIcons="entrances"
             onUnavailable={() => setGlFailed(true)}
           />
         )}

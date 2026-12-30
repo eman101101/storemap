@@ -1197,6 +1197,8 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
               fitSignal={fitSignal}
               onZoom={reportedZoom.report}
               showLabels={!labelsHidden}
+              // A24: the ways in alone among the floating icons — an aisle keeps its name or its sign
+              floatingIcons="entrances"
               onUnavailable={glUnavailable}
               onElementClick={(el) => el.type === 'shelf' && tapShelf(el.id)}
               onPinClick={onPinTap}
@@ -1582,9 +1584,11 @@ export default function ViewerPage({ preview }: { preview?: ViewerPreview }) {
 
           {!activeRoute && !searchOpen && (
             <div className="map-hint map-hint-center">
+              {/* A24: in 3D the aisle marks that were hovered to peek inside are gone from a shopper's map, so
+                  the fine pointer is told what the coarse one always was: the search is the way in */}
               <span className="hint-fine">
                 {view3d
-                  ? `Hover ${withArticle(tv(data?.store, 'aisle'))} to peek inside · search for ${withArticle(tv(data?.store, 'item'))} to see the route`
+                  ? `Search for ${withArticle(tv(data?.store, 'item'))} to see the route`
                   : `Hover or tap ${withArticle(tv(data?.store, 'shelf'))} to see what's on it · pinch or scroll to zoom`}
               </span>
               <span className="hint-coarse">

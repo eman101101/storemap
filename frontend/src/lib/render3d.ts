@@ -19,5 +19,5 @@ export {
 export { groundFaces, fixtureParts } from './sceneBuild';
 export { type Face, type StockItem, routeFaces, stockFaces } from './faces';
 export { pickFixture } from './pickFixture';
-export { drawOverlay, type Pin3D, type PinHit, type AisleHit } from './overlay';
+export { drawOverlay, type Pin3D, type PinHit, type AisleHit, type FloatingIcons } from './overlay';
 export { scaleColor, MODERN_THEME, DARK_THEME, type MapTheme } from './mapColors';

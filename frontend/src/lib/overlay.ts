@@ -11,7 +11,7 @@ import { type LabelSpot, drawLabel, drawSign, drawTag, floorLine, labelSpan, lab
 import { type MapTheme, TYPE_COLOR } from './mapColors';
 import { type WorldPt, polyMidpoint, polyPoints } from './geometry';
 import { placeGlyph, placeMarker } from './placeSymbols';
-import { MARKER_SIZE, strokeIcon } from './markerIcons';
+import { MARKER_ICONS, MARKER_SIZE, strokeIcon } from './markerIcons';
 import { aisleIcon, type AisleSign } from './aisleInfo';
 import { LABEL_ZOOM } from './labelZoom';
 import { isTextLabel, type MapElement, labelHidden, labelScaleOf } from '../types';
@@ -47,6 +47,18 @@ export interface AisleHit {
   sy: number;
 }
 
+/**
+ * A24: which of the floating icons a map draws over its floor. 'all': every
+ * aisle's disc on its pole and every place's marker — what the editor has,
+ * since there they are what is being edited. 'entrances': the ways in alone,
+ * as a shopper's map and the homepage's hero have them — a round mark above
+ * every aisle, and a head over every till, cash point and way out, were the
+ * clutter of a first look, and the way in is the one thing on a floor a
+ * shopper starts from. Nothing else changes: an aisle keeps its name or its
+ * sign, and a place its label, as before.
+ */
+export type FloatingIcons = 'all' | 'entrances';
+
 /** Everything the caller needs for hit-testing after a frame. */
 export interface SceneHits {
   pins: PinHit[];
@@ -62,6 +74,8 @@ export interface SceneInput {
    *  titles, areas' and places' names — as the search's switch asks. What the
    *  search itself puts on the map (the item's name, a list's stops) stays. */
   labels?: boolean;
+  /** A24: which floating icons are drawn — every one ('all', the default) or the ways in alone ('entrances'). */
+  floatingIcons?: FloatingIcons;
   /** Multi-stop trip: numbered markers drawn in the overlay pass. */
   tripStops?: { productId: string; name: string; point: WorldPt }[];
   /** Visual theme — LIGHT (default) or DARK, following the app appearance. */
@@ -215,6 +229,8 @@ export function drawOverlay(
   // every label on at once, at every distance.
   const viewPpm = pxPerMetre(h, cam, cam.dist);
   const labelsOn = input.labels !== false;
+  // A24: a shopper's map draws the ways in alone among its floating icons
+  const entrancesOnly = input.floatingIcons === 'entrances';
   const stops = input.tripStops ?? [];
   const eye = cameraEye(cam);
   const offScreen = (p: { x: number; y: number }) => p.x < -40 || p.x > w + 40 || p.y < -20 || p.y > h + 20;
@@ -251,8 +267,9 @@ export function drawOverlay(
     // every zoom — an aisle with no icon only shows its disc once its name
     // would too; iconned aisles keep theirs as wayfinding at any distance.
     // Judged by the view, as the names are (A17): near aisles had theirs and
-    // far ones not, and a turn of the camera dealt them out again
-    const disc = !!aisleIcon(el) || 260 / cam.dist >= AISLE_LABEL_MIN_PX * 1.4;
+    // far ones not, and a turn of the camera dealt them out again. A24: a
+    // shopper's map has none of them, however near it is
+    const disc = !entrancesOnly && (!!aisleIcon(el) || 260 / cam.dist >= AISLE_LABEL_MIN_PX * 1.4);
     if (!disc && !named) continue;
     if (disc) {
       ctx.strokeStyle = 'rgba(93, 110, 100, 0.7)';
@@ -291,6 +308,12 @@ export function drawOverlay(
   const markers: { el: MapElement; base: ScreenPt; top: ScreenPt }[] = [];
   for (const el of elements) {
     if (el.shape !== 'point' || isTextLabel(el)) continue;
+    // A24: only the way in is a marker on a shopper's map — whatever a marker's type, if it is drawn as one
+    // (a marker named for its entrance is; the ways out are not)
+    if (entrancesOnly) {
+      const drawn = placeMarker(el.type, el.label);
+      if (drawn.kind !== 'icon' || drawn.icon !== MARKER_ICONS.entrance) continue;
+    }
     const g = el.geom;
     const base = project(cam, w, h, { x: g.x, y: g.y, z: 0 });
     const top = project(cam, w, h, { x: g.x, y: g.y, z: el.type === 'entrance' ? 2.7 : 2.0 });

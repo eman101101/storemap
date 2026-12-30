@@ -1,5 +1,5 @@
-/** The examples page: the three stores the homepage shows, each a card — its
- *  plan drawn from its map, and the way into the map itself. */
+/** The examples page: the stores the homepage shows, each a card — its plan
+ *  drawn from its map, and the way into the map itself. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -42,25 +42,28 @@ function renderPage() {
 }
 
 describe('the examples page', () => {
-  it('has a card for each of the three — named as the site names them, without "Example" — and the card goes to the map', () => {
+  it('has a card for each — named as the site names them, without "Example" — and the card goes to the map', () => {
     fetched.loads = Object.fromEntries(EXAMPLES.map((ex, i) => [ex.slug, loaded(i)]));
     renderPage();
     const cards = [...document.querySelectorAll<HTMLAnchorElement>('.example-card')];
-    expect(cards.map((c) => c.querySelector('h2')?.textContent)).toEqual(['Convenience Store', 'Walmart', 'Home Depot']);
-    expect(cards.map((c) => c.getAttribute('href'))).toEqual(EXAMPLES.map((ex) => `/s/${ex.slug}`));
+    expect(cards.map((c) => c.querySelector('h2')?.textContent)).toEqual(['Walmart', 'Home Depot']);
+    expect(cards.map((c) => c.getAttribute('href'))).toEqual(['/s/walmart-example', '/s/home-depot-example']);
     expect(cards[0]).toHaveTextContent('1,000 products');
-    expect(cards[2]).toHaveTextContent('3,000 products');
-    expect(screen.getAllByText('Open the map →')).toHaveLength(3);
+    expect(cards[1]).toHaveTextContent('2,000 products');
+    expect(screen.getAllByText('Open the map →')).toHaveLength(2);
+    // A24: the Convenience Store left the examples on 2026-12-29 — the page offers two, and never it
+    expect(screen.getByText(/^Two example stores, drawn shelf by shelf\./)).toBeInTheDocument();
+    expect(document.querySelector('.examples')!.textContent).not.toMatch(/Convenience/i);
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('See it on a real map');
     expect(screen.getByRole('link', { name: '← Back to the start' })).toHaveAttribute('href', '/');
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
   });
 
   it('draws each plan from the store’s own map', () => {
-    fetched.loads = { [EXAMPLES[0]!.slug]: loaded(0), [EXAMPLES[1]!.slug]: loaded(1), [EXAMPLES[2]!.slug]: loaded(2) };
+    fetched.loads = Object.fromEntries(EXAMPLES.map((ex, i) => [ex.slug, loaded(i)]));
     renderPage();
     const plans = [...document.querySelectorAll('.mini-plan')];
-    expect(plans).toHaveLength(3);
+    expect(plans).toHaveLength(EXAMPLES.length);
     // the shelf is a filled polygon in its colour; the wall a line over everything
     const shelf = plans[0]!.querySelector('polygon[fill="#c8b08a"]');
     expect(shelf).toBeInTheDocument();
@@ -72,16 +75,24 @@ describe('the examples page', () => {
   });
 
   it('says so while an example loads, and offers another go when one fails', () => {
-    fetched.loads = { [EXAMPLES[0]!.slug]: { status: 'loading' }, [EXAMPLES[1]!.slug]: { status: 'failed' }, [EXAMPLES[2]!.slug]: loaded(2) };
+    fetched.loads = { [EXAMPLES[0]!.slug]: { status: 'loading' }, [EXAMPLES[1]!.slug]: { status: 'failed' } };
     renderPage();
     const cards = [...document.querySelectorAll('.example-card')];
     expect(cards[0]).toHaveTextContent('Loading…');
     expect(cards[1]).toHaveTextContent('Its map didn’t load');
     // a card is named all the same — from the list, where the map is not there to name it
-    expect(cards[1]!.querySelector('h2')?.textContent).toBe('Walmart');
-    expect(cards[2]!.querySelector('.mini-plan')).toBeInTheDocument();
+    expect(cards[1]!.querySelector('h2')?.textContent).toBe('Home Depot');
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(fetched.retry).toHaveBeenCalledOnce();
+    // and one that failed keeps the others from nothing: a map that loads is drawn beside it
+    cleanup();
+    fetched.retry.mockReset();
+    fetched.loads = { [EXAMPLES[0]!.slug]: { status: 'failed' }, [EXAMPLES[1]!.slug]: loaded(1) };
+    renderPage();
+    const again = [...document.querySelectorAll('.example-card')];
+    expect(again[0]).toHaveTextContent('Its map didn’t load');
+    expect(again[0]!.querySelector('h2')?.textContent).toBe('Walmart');
+    expect(again[1]!.querySelector('.mini-plan')).toBeInTheDocument();
   });
 });
 

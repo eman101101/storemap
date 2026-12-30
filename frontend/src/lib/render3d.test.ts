@@ -1176,6 +1176,54 @@ describe('aisle names on the 3D floor', () => {
       expect(order.indexOf('Deli')).toBeLessThan(order.indexOf('Cola, Root Beer & Soda'));
     });
   });
+
+  describe('A24: the floating icons — every one, or the ways in alone', () => {
+    // every circle the overlay draws, by its radius: an aisle's disc is 11, a place's head 11.5 and the way in's
+    // 13.5 (lib/markerIcons); an icon's own arcs inside a head are a unit or three
+    const circles = (c: ReturnType<typeof recordingCanvas>) => {
+      const radii: number[] = [];
+      c.ctx.arc = ((_x: number, _y: number, r: number) => { radii.push(r); }) as CanvasRenderingContext2D['arc'];
+      return radii;
+    };
+    // a head is filled under its shadow and then ringed in white — two circles of its radius — while an aisle's
+    // disc is one
+    const discs = (radii: number[]) => radii.filter((x) => x === 11).length;
+    const heads = (radii: number[], r: number) => radii.filter((x) => x === r).length / 2;
+    const aisle = along('Aisle 3', [[4, 7], [16, 7]]);
+    const tills = { ...el('poi', 'point', { x: 17, y: 12 }), label: 'Checkout' };
+    const wayOut = { ...el('exit', 'point', { x: 14, y: 13.5 }), label: 'Exit' };
+    const wayIn = { ...el('entrance', 'point', { x: 10, y: 13.5 }), label: 'Entrance' };
+    // a marker of another kind, named for the way it is: drawn as an entrance, and so one to the eye
+    const sideDoor = { ...el('poi', 'point', { x: 6, y: 13.5 }), label: 'Side Entrance' };
+    const floor = [aisle, tills, wayOut, wayIn, sideDoor];
+
+    it('every one, by default and as asked: the aisle’s disc on its pole, a head over the tills, the ways out and in', () => {
+      for (const input of [{}, { floatingIcons: 'all' as const }]) {
+        const c = recordingCanvas();
+        const radii = circles(c);
+        const hits = drawOverlay(c.ctx, W, H, cam(30), floor, input, MODERN_THEME);
+        expect(discs(radii)).toBe(1);
+        expect(heads(radii, 11.5)).toBe(3); // the tills, the way out, the side door
+        expect(heads(radii, 13.5)).toBe(1); // the way in — a step larger than the rest
+        expect(c.drawn().some((t) => t.text === '≡')).toBe(true);
+        // the disc is what is hovered to peek inside the aisle
+        expect(hits.aisles.map((h) => h.elementId)).toEqual([aisle.id]);
+      }
+    });
+
+    it('the ways in alone, as a shopper’s map has them — and nothing else of the floor changes', () => {
+      const c = recordingCanvas();
+      const radii = circles(c);
+      const hits = drawOverlay(c.ctx, W, H, cam(30), floor, { floatingIcons: 'entrances' }, MODERN_THEME);
+      expect(discs(radii)).toBe(0); // no disc over any aisle, however near
+      expect(heads(radii, 11.5)).toBe(1); // of all the places' heads, only the side door — drawn as an entrance
+      expect(heads(radii, 13.5)).toBe(1); // the way in
+      expect(c.drawn().some((t) => t.text === '≡')).toBe(false);
+      // the aisle is still named along its strip, as it was — and nothing hangs over it to hover
+      expect(c.drawn().map((t) => t.text)).toContain('AISLE 3');
+      expect(hits.aisles).toEqual([]);
+    });
+  });
 });
 
 describe('photos on the 3D facings', () => {

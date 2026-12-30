@@ -1,7 +1,7 @@
 /** The homepage's hero: one example store after another — its map, the search
- *  as it is typed, the walk to the item, the shelf it is on — then one of the
- *  other two. What a visitor's touch does to it, what it says while the
- *  examples load, and that it never names a store. */
+ *  as it is typed, the walk to the item, the shelf it is on — then the other.
+ *  What a visitor's touch does to it, what it says while the examples load,
+ *  and that it never names a store. */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -11,10 +11,10 @@ import type { ExampleLoad } from './useExamplePayloads';
 import type { PublicStorePayload } from '../types';
 
 // jsdom has no WebGL: a stand-in for the map — one button, and a press on it is a
-// visitor's hand on the camera
+// visitor's hand on the camera. It says what it was asked to draw (A24)
 vi.mock('./Map3D', () => ({
-  default: ({ camera, onCamera }: { camera: { yaw: number } | null; onCamera: (c: unknown) => void }) => (
-    <button type="button" onClick={() => camera && onCamera({ ...camera, yaw: camera.yaw + 0.1 })}>
+  default: ({ camera, onCamera, floatingIcons }: { camera: { yaw: number } | null; onCamera: (c: unknown) => void; floatingIcons?: string }) => (
+    <button type="button" data-floating-icons={floatingIcons} onClick={() => camera && onCamera({ ...camera, yaw: camera.yaw + 0.1 })}>
       drive the camera
     </button>
   ),
@@ -244,9 +244,16 @@ describe('the hero’s showcase', () => {
     }
   });
 
+  it('shows its map the way a shopper’s map is shown — the ways in alone among the floating icons (A24)', async () => {
+    const { root } = show(allLoaded());
+    await until(() => root.dataset.phase === 'type');
+    expect(root.querySelector('[data-floating-icons="entrances"]')).toBeInTheDocument();
+    expect(root.querySelectorAll('[data-floating-icons]')).toHaveLength(1);
+  });
+
   it('looks for another item when the one it knows is gone from the example', async () => {
     const other = { id: 'another', name: 'Torch Batteries' };
-    const { root } = show({ [EXAMPLES[0]!.slug]: loaded(0, other), [EXAMPLES[1]!.slug]: loading, [EXAMPLES[2]!.slug]: loading });
+    const { root } = show({ [EXAMPLES[0]!.slug]: loaded(0, other), [EXAMPLES[1]!.slug]: loading });
     await until(() => root.dataset.phase === 'pick');
     expect(document.querySelector('.hero-result')).toHaveTextContent('Torch Batteries');
   });

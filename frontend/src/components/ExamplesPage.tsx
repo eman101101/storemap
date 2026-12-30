@@ -1,8 +1,8 @@
 /**
- * The examples — the three stores the homepage's hero shows, each opened as
- * its shoppers see it: search, routes, shelf planograms. The hero's button
- * ends here. A card is a small plan of the store, drawn from its own map, and
- * goes to the map itself.
+ * The examples — the stores the homepage's hero shows, each opened as its
+ * shoppers see it: search, routes, shelf planograms. The hero's button ends
+ * here. A card is a small plan of the store, drawn from its own map, and goes
+ * to the map itself.
  */
 import { useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
@@ -94,7 +94,7 @@ export default function ExamplesPage() {
     <main className="container examples">
       <header className="examples-head">
         <h1>See it on a real map</h1>
-        <p>Three example stores, drawn shelf by shelf. Open one and look for something — the map shows the way, and the shelf it is on.</p>
+        <p>Two example stores, drawn shelf by shelf. Open one and look for something — the map shows the way, and the shelf it is on.</p>
       </header>
       <div className="examples-grid">
         {EXAMPLES.map((example) => (

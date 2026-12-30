@@ -467,23 +467,27 @@ test.describe('the membership', () => {
 
   test('the case for mapping a shop is one paragraph on the homepage — no page and no link of its own — and the hero’s button goes to the examples', async ({ page }) => {
     await page.goto(at('/'));
+    // A24: the first screen says its tagline, its title and its two actions — no line under the title
+    await expect(page.locator('.hero-pitch > p')).toHaveCount(1);
+    await expect(page.locator('.hero')).not.toContainText('Draw it yourself in an afternoon');
     // no link to a Why page anywhere on the homepage, the top bar included; the case is the one paragraph
     await expect(page.getByRole('link', { name: 'Why map a Store?' })).toHaveCount(0);
     const why = page.locator('.home-why');
     await expect(why.getByRole('heading', { level: 2, name: 'Why map a store?' })).toBeVisible();
     await expect(why.locator('p')).toHaveCount(1);
     await expect(why.locator('a, button')).toHaveCount(0);
-    // the hero's one way out of its demo: the examples — a card for each of the three
+    // the hero's one way out of its demo: the examples — a card for each of the two (A24: the Convenience
+    // Store left them on 2026-12-29, and nothing on the page offers it)
     await page.locator('.hero-visual').getByRole('link', { name: 'See the examples' }).click();
     await expect(page).toHaveURL(/\/examples$/);
     await expect(page.getByRole('heading', { level: 1, name: 'See it on a real map' })).toBeVisible();
     const cards = page.locator('.example-card');
-    await expect(cards).toHaveCount(3);
-    await expect(cards.nth(0)).toHaveAttribute('href', '/s/convenience-store-example');
-    await expect(cards.nth(1)).toHaveAttribute('href', '/s/walmart-example');
-    await expect(cards.nth(2)).toHaveAttribute('href', '/s/home-depot-example');
-    // named as the site names them outside their own maps — without "Example"
-    await expect(cards.nth(0).getByRole('heading', { level: 2 })).toHaveText('Convenience Store');
+    await expect(cards).toHaveCount(2);
+    await expect(cards.nth(0)).toHaveAttribute('href', '/s/walmart-example');
+    await expect(cards.nth(1)).toHaveAttribute('href', '/s/home-depot-example');
+    // named as the site names them outside its own maps — without "Example"
+    await expect(cards.nth(0).getByRole('heading', { level: 2 })).toHaveText('Walmart');
+    await expect(page.locator('.examples')).not.toContainText('Convenience');
     // an old link to the page the case used to have lands on the paragraph
     await page.goto(at('/why'));
     await expect(page).toHaveURL(/\/#why$/);

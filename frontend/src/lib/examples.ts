@@ -1,8 +1,13 @@
 /**
- * The three example stores on item.place. The homepage's hero shows them one
- * after another, each the way a shopper uses it (components/HeroShowcase.tsx),
- * and the examples page opens one as its shoppers see it. A database without
- * them (a fresh local one) shows the homepage without its demo.
+ * The example stores on item.place. The homepage's hero shows them one after
+ * another, each the way a shopper uses it (components/HeroShowcase.tsx), and
+ * the examples page opens one as its shoppers see it. A database without them
+ * (a fresh local one) shows the homepage without its demo.
+ *
+ * Until 2026-12-29 the Convenience Store was the first of three. It left the
+ * list at the site owner's word: nothing on the site offers it now. The store
+ * itself is as it was — it opens at its own address — only the site no longer
+ * points the way.
  */
 export interface Example {
   slug: string;
@@ -15,12 +20,6 @@ export interface Example {
 }
 
 export const EXAMPLES: readonly Example[] = [
-  {
-    slug: 'convenience-store-example',
-    name: 'Convenience Store',
-    line: 'A corner shop — one way in, a cooler wall, three gondolas.',
-    item: { id: '394f0e22-1eca-4b95-a6da-230094327be9', name: 'Cola 500ml' },
-  },
   {
     slug: 'walmart-example',
     name: 'Walmart',

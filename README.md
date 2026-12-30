@@ -145,15 +145,15 @@ then open http://localhost:8787.
 - **Why map a store?** — the case in one paragraph on the homepage, under the
   hero. (An old link to `/why` lands on it.)
 - **Homepage** — the animated wordmark; then a first screen that holds the
-  pitch, the hero's **showcase** and the actions — **Create a Map** is above
-  the fold on every screen. The showcase takes the three example stores one
-  after another, each the way a shopper uses it: its map, a search typed out,
-  the walk to the item, and the shelf it is on — its planogram with the item
-  lit — then one of the other two. It rests while the hero is off the screen,
-  and while the visitor has the camera. Below: the paragraph, two example
+  tagline, the title, the hero's **showcase** and the actions — **Create a
+  Map** is above the fold on every screen. The showcase takes the example
+  stores one after another, each the way a shopper uses it: its map, a search
+  typed out, the walk to the item, and the shelf it is on — its planogram with
+  the item lit — then the other. It rests while the hero is off the screen, and
+  while the visitor has the camera. Below: the paragraph, two example
   planograms, and the way to the store directory.
 - **The examples** — `/examples`, where the hero's **See the examples** goes: a
-  card for each of the three stores, its plan drawn from its own map, and the
+  card for each of the two stores, its plan drawn from its own map, and the
   way into the map as its shoppers see it.
 - **Automatic planograms** — **✨ Auto arrange** orders a shelf's facings by
   category, then brand, then name, from the bottom row up; adding a whole
@@ -548,12 +548,13 @@ shared/             read by both: the error reporter, the audit-action list,
 e2e/                Playwright journeys against the real Worker
 ```
 
-The three example stores (`walmart-example`, `home-depot-example`,
-`convenience-store-example`) are ordinary stores owned by an account: nothing
-is seeded. Their photos are rows of the database's `media` table — the stores'
-own items' photos and, since 2026-12-19, a photo for every generated item whose
-product line an open source has one — and the photo files are not in the
-repository, only their credits are.
+The example stores (`walmart-example` and `home-depot-example`, and
+`convenience-store-example`, which the site stopped offering as an example on
+2026-12-29) are ordinary stores owned by an account: nothing is seeded. Their
+photos are rows of the database's `media` table — the stores' own items'
+photos and, since 2026-12-19, a photo for every generated item whose product
+line an open source has one — and the photo files are not in the repository,
+only their credits are.
 
 The longer documents — the architecture and code references, the deploy
 runbook, the infrastructure plan, the review and the improvement backlog —

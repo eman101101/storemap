@@ -272,10 +272,9 @@ export default function Landing() {
         <div className="hero-pitch">
           <p className="hero-tagline">Customer facing maps and planograms.</p>
           <h1>Put your store on a map your customers can search.</h1>
-          <p className="hero-lede">
-            Draw it yourself in an afternoon — from a photo of your floor plan. Shoppers type what they need and see
-            the shelf it&rsquo;s on and the way there. Every shelf has its planogram.
-          </p>
+          {/* A24: a paragraph under the title used to say how a map is drawn and what a shopper sees on it. It is
+              gone: the demo beside it shows that, and the tagline, the title and the two actions are all the first
+              screen says */}
         </div>
         <HeroShowcase loads={loads} onRetry={retry} />
         <div className="hero-side">

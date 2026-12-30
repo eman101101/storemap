@@ -229,9 +229,12 @@ label.field > span { display: block; font-size: 13px; font-weight: 600; color: v
 @media (min-width: 900px) {
   .hero {
     grid-template-columns: minmax(0, 10fr) minmax(0, 13fr);
-    grid-template-areas: "pitch demo" "side demo";
+    /* the tagline, the title and the actions sit together beside the demo, the room to spare split evenly
+       above and below them. (A24: a paragraph under the title used to fill the column; with it gone, two rows
+       that shared the demo's height left a hole between the title and the actions) */
+    grid-template-areas: ". demo" "pitch demo" "side demo" ". demo";
+    grid-template-rows: 1fr auto auto 1fr;
     column-gap: 36px; row-gap: 22px;
-    align-content: center;
     padding-top: 18px;
   }
 }
@@ -242,7 +245,6 @@ label.field > span { display: block; font-size: 13px; font-weight: 600; color: v
 .hero-pitch { grid-area: pitch; min-width: 0; }
 .hero-pitch .hero-tagline { margin: 0 0 8px; }
 .hero h1 { margin: 0; font-size: clamp(27px, 3.4vw, 42px); line-height: 1.05; letter-spacing: -0.025em; }
-.hero-lede { margin: 12px 0 0; max-width: 46ch; font-size: 16px; line-height: 1.55; color: var(--ink-soft); }
 .hero-side { grid-area: side; min-width: 0; }
 .hero-cta { display: flex; flex-wrap: wrap; gap: 10px; }
 .hero-cta .btn { padding: 11px 20px; font-size: 15px; }
