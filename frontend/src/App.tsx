@@ -174,9 +174,9 @@ export default function App() {
                 <Route path="/reset" element={<SetPasswordPage />} />
                 <Route path="/examples" element={<ExamplesPage />} />
                 <Route path="/stores" element={<StoreDirectory />} />
-                {/* the case for mapping a shop is one paragraph on the homepage now: an old
-                    link to the page it used to have lands on it */}
-                <Route path="/why" element={<Navigate to="/#why" replace />} />
+                {/* the case for mapping a shop is off the homepage altogether now (A25): an old link
+                    to the page it used to have lands at the top of the homepage */}
+                <Route path="/why" element={<Navigate to="/" replace />} />
                 <Route path="/dashboard" element={<Dashboard />} />
                 <Route path="/try/:slug" element={<TryEditor />} />
                 <Route path="/dashboard/stores/:storeId" element={<EditorPage />} />

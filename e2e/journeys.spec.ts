@@ -465,17 +465,18 @@ test.describe('the membership', () => {
     await expect(dialog.getByRole('button', { name: /Start 30 days|Join ·/ })).toHaveCount(0);
   });
 
-  test('the case for mapping a shop is one paragraph on the homepage — no page and no link of its own — and the hero’s button goes to the examples', async ({ page }) => {
+  test('the homepage makes no case for a map — no "Why map a store?" section and no link to one — and the hero’s button goes to the examples', async ({ page }) => {
     await page.goto(at('/'));
-    // A24: the first screen says its tagline, its title and its two actions — no line under the title
-    await expect(page.locator('.hero-pitch > p')).toHaveCount(1);
+    // A24 and A25: the first screen says its tagline and its two actions — no title, no line under one
+    await expect(page.locator('.hero-pitch > *')).toHaveCount(1);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Customer facing maps and planograms.');
     await expect(page.locator('.hero')).not.toContainText('Draw it yourself in an afternoon');
-    // no link to a Why page anywhere on the homepage, the top bar included; the case is the one paragraph
+    await expect(page.locator('.hero')).not.toContainText('Put your store on a map');
+    // no case anywhere on the page, and no link to a Why page, the top bar included
+    await expect(page.locator('.home-why')).toHaveCount(0);
+    await expect(page.getByText('Why map a store?')).toHaveCount(0);
+    await expect(page.locator('main')).not.toContainText('is the question a shop answers all day');
     await expect(page.getByRole('link', { name: 'Why map a Store?' })).toHaveCount(0);
-    const why = page.locator('.home-why');
-    await expect(why.getByRole('heading', { level: 2, name: 'Why map a store?' })).toBeVisible();
-    await expect(why.locator('p')).toHaveCount(1);
-    await expect(why.locator('a, button')).toHaveCount(0);
     // the hero's one way out of its demo: the examples — a card for each of the two (A24: the Convenience
     // Store left them on 2026-12-29, and nothing on the page offers it)
     await page.locator('.hero-visual').getByRole('link', { name: 'See the examples' }).click();
@@ -488,11 +489,10 @@ test.describe('the membership', () => {
     // named as the site names them outside its own maps — without "Example"
     await expect(cards.nth(0).getByRole('heading', { level: 2 })).toHaveText('Walmart');
     await expect(page.locator('.examples')).not.toContainText('Convenience');
-    // an old link to the page the case used to have lands on the paragraph
+    // an old link to the page the case used to have lands at the top of the homepage
     await page.goto(at('/why'));
-    await expect(page).toHaveURL(/\/#why$/);
-    await expect(why.getByRole('heading', { level: 2, name: 'Why map a store?' })).toBeVisible();
-    await expect(page.locator('.why-step')).toHaveCount(0);
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Customer facing maps and planograms.');
   });
 });
 

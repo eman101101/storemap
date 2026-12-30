@@ -142,16 +142,15 @@ then open http://localhost:8787.
   hides or deletes anything**: shoppers never see it, and what an account
   already has stays whole and editable when a membership ends. A membership
   can also be given by hand.
-- **Why map a store?** — the case in one paragraph on the homepage, under the
-  hero. (An old link to `/why` lands on it.)
 - **Homepage** — the animated wordmark; then a first screen that holds the
-  tagline, the title, the hero's **showcase** and the actions — **Create a
-  Map** is above the fold on every screen. The showcase takes the example
-  stores one after another, each the way a shopper uses it: its map, a search
-  typed out, the walk to the item, and the shelf it is on — its planogram with
-  the item lit — then the other. It rests while the hero is off the screen, and
-  while the visitor has the camera. Below: the paragraph, two example
-  planograms, and the way to the store directory.
+  tagline (the page's heading), the hero's **showcase** and the actions —
+  **Create a Map** is above the fold on every screen. It makes no case for a
+  map: no title, no paragraph (an old link to `/why` lands at the top). The
+  showcase takes the example stores one after another, each the way a shopper
+  uses it: its map, a search typed out, the walk to the item, and the shelf it
+  is on — its planogram with the item lit — then the other. It rests while the
+  hero is off the screen, and while the visitor has the camera. Below: two
+  example planograms, and the way to the store directory.
 - **The examples** — `/examples`, where the hero's **See the examples** goes: a
   card for each of the two stores, its plan drawn from its own map, and the
   way into the map as its shoppers see it.
@@ -393,7 +392,7 @@ cd e2e && npm ci && npx playwright install chromium && npm test
 # skipped to pay at once, then cancel and resume; a checkout whose answer is
 # lost on the way, asked for again under the same name; the plans without
 # Stripe),
-# the homepage's one paragraph and its examples page, editor draw→autosave→history snapshots, an upload
+# the homepage (which makes no case for a map) and its examples page, editor draw→autosave→history snapshots, an upload
 # (a logo traced to SVG and a photo as AVIF, served back), a floor plan
 # photographed on a desk traced onto a new floor, and the offline
 # service worker (a returning shopper gets the current map; with no signal,

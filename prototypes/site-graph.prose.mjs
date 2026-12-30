@@ -73,7 +73,7 @@ export const layout = {
 
   /* ---------- Pages ---------- */
   pages: [
-    part('frontend/src/components/Landing.tsx', 'The storefront page: the animated wordmark; a first screen that holds the pitch, the hero\'s showcase of the example stores, and the actions — "Create a Map" above the fold on every screen; then the case for a map in one paragraph, two example planograms, and the way to the store directory.', { label: 'Landing', route: '/' }),
+    part('frontend/src/components/Landing.tsx', 'The storefront page: the animated wordmark; a first screen that holds the tagline, the hero\'s showcase of the example stores, and the actions — "Create a Map" above the fold on every screen; then two example planograms, and the way to the store directory. It makes no case for a map: no title, no paragraph (A25).', { label: 'Landing', route: '/' }),
     part('frontend/src/components/ViewerPage.tsx', "The shopper's map: search — or a barcode scanned on the pack — the route, a list trip, 2D and 3D, shelf planograms; on a phone, the item picked and the list of stops each open as one row. The trip is useTrip's, and a shelf's planogram useShelfWindow's. A search the server answers changes its list once for a query: the last answer stays on show until the next one lands (A22). Its 3D map shows the ways in alone among the floating icons (A24).", { label: 'ViewerPage', route: '/s/:slug' }),
     part('frontend/src/components/EditorPage.tsx', "The owner's map editor: draw the floor — or trace it over a photo of the floor plan — stock the shelves, photos, history, store settings — built from its bar, rail, cards, panels and hooks.", { label: 'EditorPage', route: '/dashboard/stores/:storeId' }),
     part('frontend/src/components/TryEditor.tsx', 'The editor without an account: the map never leaves the browser. A new map starts blank, from the shelf template, or from a photo of the floor plan.', { label: 'TryEditor', route: '/try/:slug' }),
@@ -582,7 +582,7 @@ export const edges = [
   { f: 'frontend/src/App.tsx', t: 'frontend/src/components/Team.tsx', k: 'route', l: '/invite/:token' },
   { f: 'frontend/src/App.tsx', t: 'frontend/src/components/ExamplesPage.tsx', k: 'route', l: '/examples' },
   { f: 'frontend/src/App.tsx', t: 'frontend/src/components/EmailLinkPage.tsx', k: 'route', l: '/verify, /reset' },
-  { f: 'frontend/src/App.tsx', t: 'frontend/src/components/Landing.tsx', k: 'route', l: '/why → /#why' },
+  { f: 'frontend/src/App.tsx', t: 'frontend/src/components/Landing.tsx', k: 'route', l: '/why → /' },
   { f: 'frontend/src/App.tsx', t: 'frontend/src/components/PrintPage.tsx', k: 'route', l: '/dashboard/stores/:storeId/prints' },
 
   /* ---------- build ---------- */

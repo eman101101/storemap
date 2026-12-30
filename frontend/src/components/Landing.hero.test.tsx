@@ -1,10 +1,10 @@
-/** The homepage's first screen and its case: what the product is for, the demo
- *  of it, the two actions — and the case in one paragraph under them, with
- *  nothing to click. The demo itself has its own file (HeroShowcase.test.tsx). */
+/** The homepage's first screen: what the product is for, the demo of it, the
+ *  two actions — and no case for it anywhere (A25). The demo itself has its
+ *  own file (HeroShowcase.test.tsx). */
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import Landing, { WHY_PARAGRAPH } from './Landing';
+import Landing from './Landing';
 import { AuthContext } from '../contexts';
 import type { ExampleLoad } from './useExamplePayloads';
 import type { PublicStorePayload, User } from '../types';
@@ -59,20 +59,21 @@ afterEach(() => {
 });
 
 describe('the homepage hero', () => {
-  it('says what the product is for before it asks for anything: a headline, and the two actions', () => {
+  it('says what the product is for before it asks for anything: the tagline, and the two actions', () => {
     fetched.loads = { 'walmart-example': loading };
     renderPage();
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Put your store on a map your customers can search.');
+    // A24 took the paragraph under the title and A25 the title itself: the tagline is the first screen's heading
+    // and all that the pitch says — the demo beside it shows the rest
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Customer facing maps and planograms.');
     expect(document.querySelector('.hero-pitch .hero-tagline')).toHaveTextContent('Customer facing maps and planograms.');
-    // A24: the tagline and the title are the whole of the pitch — no paragraph under the title says how a map
-    // is drawn or what a shopper sees on it; the demo beside it shows that
-    expect([...document.querySelectorAll('.hero-pitch > *')].map((el) => el.tagName)).toEqual(['P', 'H1']);
+    expect([...document.querySelectorAll('.hero-pitch > *')].map((el) => el.tagName)).toEqual(['H1']);
     expect(document.querySelector('.hero')).not.toHaveTextContent('Draw it yourself in an afternoon');
+    expect(document.querySelector('.hero')).not.toHaveTextContent('Put your store on a map');
     expect([...document.querySelectorAll('.hero-cta > *')].map((el) => (el.textContent || '').trim())).toEqual([
       'Create a Map',
       'See plans — there’s a free one',
     ]);
-    // the case is made just under it now: no button leads anywhere for it
+    // nothing leads anywhere for the case: there is none
     expect(screen.queryByRole('link', { name: /Why map/ })).toBeNull();
   });
 
@@ -101,34 +102,24 @@ describe('the homepage hero', () => {
   });
 });
 
-describe('the homepage’s case for mapping a shop', () => {
-  it('is one paragraph under the hero — a heading and the paragraph, and nothing in it to click', () => {
+describe('the homepage has no case for mapping a shop (A25)', () => {
+  it('no "Why map a store?" section and no paragraph under the first screen — and nothing that leads to one', () => {
     fetched.loads = { 'walmart-example': loading };
     renderPage();
-    const section = document.querySelector<HTMLElement>('.home-why')!;
-    expect(section.id).toBe('why');
-    expect(section.querySelector('h2')).toHaveTextContent('Why map a store?');
-    expect(section.querySelectorAll('p')).toHaveLength(1);
-    expect(section.querySelector('p')).toHaveTextContent(WHY_PARAGRAPH);
-    expect(section.querySelector('a, button')).toBeNull();
-    // and nothing on the page leads to a Why page any more
+    expect(document.querySelector('.home-why')).toBeNull();
+    expect(document.getElementById('why')).toBeNull();
+    expect(screen.queryByText('Why map a store?')).toBeNull();
+    expect(screen.queryByText(/is the question a shop answers all day/)).toBeNull();
     expect(screen.queryByRole('link', { name: /Why map/ })).toBeNull();
     expect([...document.querySelectorAll('a[href="/why"]')]).toEqual([]);
+    // the page still ends as it did: the planograms when there are any, and the way to the stores
+    expect(document.querySelector('.directory-band')).toBeInTheDocument();
   });
 
-  it('is where an old link to the Why page lands', () => {
+  it('an old link to the Why page, or to its paragraph, lands on the homepage', () => {
     fetched.loads = { 'walmart-example': loading };
-    // jsdom has no scrollIntoView: a stand-in that remembers what was asked to scroll
-    const scroll = vi.fn();
-    Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scroll });
-    try {
-      renderPage(null, '/#why');
-      expect(screen.getByRole('heading', { level: 2, name: 'Why map a store?' })).toBeInTheDocument();
-      expect(scroll).toHaveBeenCalledTimes(1);
-      expect(scroll.mock.instances[0]).toBe(document.querySelector('.home-why'));
-    } finally {
-      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
-    }
+    renderPage(null, '/#why');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Customer facing maps and planograms.');
   });
 });
 

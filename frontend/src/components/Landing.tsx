@@ -1,6 +1,6 @@
 import { FEATURES } from '../lib/features';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import HeroShowcase from './HeroShowcase';
 import GridHero from './GridHero';
 import { PlanogramSvg } from './ShelfDetail';
@@ -204,31 +204,14 @@ export function ShelfCard({ pick }: { pick: PlanogramPick }) {
   );
 }
 
-/** The case for mapping a shop, as the homepage makes it: one paragraph. It
- *  used to be a page of four reasons, each with a picture — a button and a
- *  header link away. The pitch is the product, shown beside it in the hero,
- *  and one paragraph says why. An old link to the page lands here (`/#why`). */
-export const WHY_PARAGRAPH =
-  '“Where is it?” is the question a shop answers all day. A customer with a phone opens your map — from the code by your door, or a link on your website — types what they want, and sees the shelf it’s on, its planogram and the way there; no app to install, no account to make. It’s the map your own staff keep: move a shelf or bring in a new product list, and every phone shows it the next time it opens. And you draw it yourself in an afternoon: photograph the plan on your wall or a sketch on paper, put its four corners in place, and your shop appears under the grid — shelves are rectangles, products come in from a spreadsheet, and every shelf’s planogram is arranged for you. And the map is yours free for good — every store, every product — whether or not you ever pay.';
-
-function HomeWhy() {
-  return (
-    <section className="home-why" id="why" aria-labelledby="home-why-title">
-      <h2 id="home-why-title">Why map a store?</h2>
-      <p>{WHY_PARAGRAPH}</p>
-    </section>
-  );
-}
+/* A25: the case for a map stood here — "Why map a store?", one paragraph under the first screen. It is gone, with
+   the title over it: the first screen is the wordmark, the tagline, the demo and the two actions, and the demo says
+   what the site does. The case had been a page of four reasons, then (2026-12-18) the paragraph. */
 
 export default function Landing() {
   const { user } = useAuth();
   const [pricingOpen, setPricingOpen] = useState(false);
   const { loads, retry } = useExamplePayloads(EXAMPLE_SLUGS);
-  // an old link to the page the case used to have lands on its paragraph
-  const { hash } = useLocation();
-  useEffect(() => {
-    if (hash === '#why') document.getElementById('why')?.scrollIntoView({ block: 'start' });
-  }, [hash]);
   // what the planogram band scores: an example's map, or nothing (yet)
   const payloads = useMemo<Record<string, PublicStorePayload | null>>(
     () =>
@@ -270,11 +253,9 @@ export default function Landing() {
           the demo between them on a phone (the stylesheet places them) */}
       <section className="hero" ref={heroRef}>
         <div className="hero-pitch">
-          <p className="hero-tagline">Customer facing maps and planograms.</p>
-          <h1>Put your store on a map your customers can search.</h1>
-          {/* A24: a paragraph under the title used to say how a map is drawn and what a shopper sees on it. It is
-              gone: the demo beside it shows that, and the tagline, the title and the two actions are all the first
-              screen says */}
+          {/* A24 took the paragraph under the title; A25 the title itself: the tagline is the first screen's
+              heading now, and all it says — the demo beside it shows the rest */}
+          <h1 className="hero-tagline">Customer facing maps and planograms.</h1>
         </div>
         <HeroShowcase loads={loads} onRetry={retry} />
         <div className="hero-side">
@@ -293,8 +274,6 @@ export default function Landing() {
           <p className="hero-note">Free for good: every store, every product. No account needed to try.</p>
         </div>
       </section>
-
-      <HomeWhy />
 
       {picks.length > 0 && (
         <section className="planogram-band">
