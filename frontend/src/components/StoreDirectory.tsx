@@ -95,9 +95,6 @@ export default function StoreDirectory() {
   return (
     <main className="container directory">
       <h1>Find a store near you</h1>
-      <p className="muted" style={{ marginTop: -6 }}>
-        Every store here has proved it owns its website — so the map you open is the business's own.
-      </p>
 
       <div className="directory-controls">
         <button className="btn primary" onClick={useMyLocation} disabled={busy}>

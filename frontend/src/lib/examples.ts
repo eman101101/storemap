@@ -23,13 +23,13 @@ export const EXAMPLES: readonly Example[] = [
   {
     slug: 'walmart-example',
     name: 'Walmart',
-    line: 'A supercenter — every department in its own colour, the centre gondolas double-sided.',
+    line: '',
     item: { id: '1c245960-dde9-4e18-aeec-da76bb1e61da', name: 'Ground Coffee 500g' },
   },
   {
     slug: 'home-depot-example',
     name: 'Home Depot',
-    line: 'A hardware warehouse — its aisles numbered, racks in rows.',
+    line: '',
     item: { id: 'e3304c7f-8648-4b63-9262-fde41b2cd3e6', name: 'Cordless Drill Kit 18V' },
   },
 ];

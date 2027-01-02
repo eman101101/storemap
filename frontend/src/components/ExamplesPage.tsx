@@ -92,10 +92,6 @@ export default function ExamplesPage() {
   const failed = EXAMPLE_SLUGS.some((slug) => loads[slug]?.status === 'failed');
   return (
     <main className="container examples">
-      <header className="examples-head">
-        <h1>See it on a real map</h1>
-        <p>Two example stores, drawn shelf by shelf. Open one and look for something — the map shows the way, and the shelf it is on.</p>
-      </header>
       <div className="examples-grid">
         {EXAMPLES.map((example) => (
           <ExampleCard key={example.slug} example={example} load={loads[example.slug]} />

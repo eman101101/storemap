@@ -108,10 +108,6 @@ export default function TryEditor() {
         <div className="empty-state card">
           <div className="empty-art" aria-hidden>🧭</div>
           <h2 style={{ margin: '0 0 6px' }}>Start your map</h2>
-          <p style={{ margin: '0 0 16px' }}>
-            Begin with a photo of your floor plan to draw over, a blank floor, or drop in a starter skeleton — outer
-            walls, an entrance and blank shelf rows with aisle labels you can reshape and rename.
-          </p>
           <div className="hero-actions" style={{ justifyContent: 'center' }}>
             <button className="btn" onClick={() => setStartDone(true)}>Blank map</button>
             <button

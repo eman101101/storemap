@@ -160,9 +160,8 @@ export default function PricingModal({
           <ul className="plan-list">
             <li>Every store and every product you like</li>
             <li>{photoSize(FREE_PHOTO_BYTES)} of photos — about 1,000</li>
-            <li>The map, the planograms, and tracing a floor plan photo</li>
             {/* A14: what is stock or price is not promised while either is off for now */}
-            <li>{FEATURES.stock ? 'Automatic planograms, low-stock alerts and QR printouts' : 'Automatic planograms and QR printouts'}</li>
+            <li>{FEATURES.stock ? 'Planograms, low-stock alerts and QR printouts' : 'Planograms and QR printouts'}</li>
             <li>{FEATURES.stock && FEATURES.price ? 'Your whole team, Shopify, the stock API and Google&rsquo;s product feeds' : 'Your whole team'}</li>
             <li>{FEATURES.stock ? 'Purchase orders and suppliers; CSV in and out, the history, and the export of it all' : 'CSV in and out, the history, and the export of it all'}</li>
           </ul>

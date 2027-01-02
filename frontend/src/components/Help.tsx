@@ -38,15 +38,6 @@ const QUESTIONS: { q: string; a: ReactNode }[] = [
       </p>
     ),
   },
-  {
-    q: 'Where does the route start and end?',
-    a: (
-      <p>
-        It starts at the entrance nearest your item and ends in the aisle directly in front of the shelf — the
-        line never runs through the shelving itself. The time shown assumes a brisk walk (about 80 m a minute).
-      </p>
-    ),
-  },
   // A14: said only while stock is on — while it is off for now, such an item is "not on the map"
   ...(FEATURES.stock
     ? [
@@ -61,15 +52,6 @@ const QUESTIONS: { q: string; a: ReactNode }[] = [
         },
       ]
     : []),
-  {
-    q: 'Can I plan a trip with several items?',
-    a: (
-      <p>
-        Yes — <b>＋ Add to list</b> on any item. The map numbers the stops and routes them nearest-first, and
-        the list shows the total distance and walking time.
-      </p>
-    ),
-  },
   {
     q: 'What do I see when I tap a shelf?',
     a: <p>That shelf's planogram: its bays and rows, and where each product faces on them.</p>,

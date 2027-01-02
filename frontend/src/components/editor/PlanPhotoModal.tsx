@@ -151,10 +151,6 @@ export function PlanPhotoModal({
     <Modal title="Trace a photo" onClose={busy ? () => {} : onClose} wide>
       {!photo ? (
         <div className="plan-intro">
-          <p style={{ margin: '0 0 14px' }}>
-            Have a photo of your floor plan — a drawing on paper, a plan on a screen? It goes under the map, and you draw
-            your shelves over it.
-          </p>
           <label className="btn primary block">
             Choose a photo
             <input
@@ -168,10 +164,7 @@ export function PlanPhotoModal({
                 if (next) choose(next);
               }}
             />
-          </label>
-          <p className="muted" style={{ fontSize: 12.5, margin: '12px 0 0' }}>
-            A photo taken on a phone is straightened to the plan's corners first. Only the plan itself is uploaded.
-          </p>
+          </label>  
           {error && <div className="error-note" role="alert">{error}</div>}
         </div>
       ) : (

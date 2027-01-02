@@ -974,13 +974,6 @@ export default function EditorPage({
               {hintFlash}
             </div>
           )}
-          {view3d && (
-            <div className="map-hint map-hint-center">
-              {/* what the pointer in hand can do: a mouse and keys, or a finger (the stylesheet picks one) */}
-              <span className="hint-fine">Click to select · drag a fixture to move · drag empty space to orbit · middle-drag pans · R rotates · Del deletes</span>
-              <span className="hint-coarse">Tap to select · drag to move · drag empty space to orbit · pinch to zoom</span>
-            </div>
-          )}
           {/* 3D transform card: rotate & resize the selected fixture (the
               ⤢ rail toggle below Select turns the card on) */}
           {view3d && transform3d && selectedRect && (

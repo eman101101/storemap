@@ -140,10 +140,6 @@ export function FloorPanel({
           </>
         ) : (
           <>
-            <p className="muted" style={{ fontSize: 13, marginTop: 0 }}>
-              A photo of your floor plan goes under the map to draw over. It is straightened to the plan's
-              corners, and an empty floor takes the plan's shape.
-            </p>
             <button className="btn block" onClick={onChoosePhoto}>Trace a photo…</button>
           </>
         )}

@@ -71,7 +71,7 @@ describe('the homepage hero', () => {
     expect(document.querySelector('.hero')).not.toHaveTextContent('Put your store on a map');
     expect([...document.querySelectorAll('.hero-cta > *')].map((el) => (el.textContent || '').trim())).toEqual([
       'Create a Map',
-      'See plans — there’s a free one',
+      'See plans',
     ]);
     // nothing leads anywhere for the case: there is none
     expect(screen.queryByRole('link', { name: /Why map/ })).toBeNull();

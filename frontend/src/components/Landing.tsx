@@ -268,17 +268,14 @@ export default function Landing() {
               title={`The free plan is yours for good: every store, every product, planograms, ${FEATURES.stock ? 'low-stock alerts and ' : ''}QR printouts · the membership adds 10 GB of photos and store analytics insights for $20 a year after a 30-day free trial`}
               onClick={() => setPricingOpen(true)}
             >
-              See plans<span className="cta-aside"> — there’s a free one</span>
+              See plans<span className="cta-aside"></span>
             </button>
-          </div>
-          <p className="hero-note">Free for good: every store, every product. No account needed to try.</p>
+          </div>  
         </div>
       </section>
 
       {picks.length > 0 && (
         <section className="planogram-band">
-          <h2>Every shelf has a planogram</h2>
-          <p className="muted">Two from the example stores — rearrange one here, or tap a shelf in a store&rsquo;s map to open its own.</p>
           <div className="planogram-grid">
             {picks.map((p) => (
               <ShelfCard key={p.layout.shelfId} pick={p} />
@@ -287,16 +284,6 @@ export default function Landing() {
         </section>
       )}
 
-      {/* the public directory, for shoppers: every store here has proved it owns its site */}
-      <section className="directory-band">
-        <div>
-          <h2 style={{ margin: '0 0 4px', fontSize: 22 }}>Looking for a store near you?</h2>
-          <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
-            Verified store maps in your area — open one and find what you need without walking the aisles.
-          </p>
-        </div>
-        <Link to="/stores" className="btn">Find a store near me</Link>
-      </section>
 
       {pricingOpen && <PricingModal onClose={() => setPricingOpen(false)} />}
       <footer className="footer">

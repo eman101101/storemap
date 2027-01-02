@@ -376,7 +376,7 @@ export default function HeroShowcase({ loads, onRetry }: { loads: Record<string,
   // corner the rest of the time
   const examples = (
     <Link className="btn primary sm" to="/examples" title="Pick one of the example stores and open it as its shoppers see it: search, routes, shelf planograms">
-      See the examples
+      View examples
     </Link>
   );
 

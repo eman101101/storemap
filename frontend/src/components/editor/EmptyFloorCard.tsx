@@ -21,10 +21,6 @@ export function EmptyFloorCard({
     <div className="map-offer">
       <div className="map-offer-card" role="group" aria-label="Begin your map">
         <h3>Begin your map</h3>
-        <p>
-          Have a photo of your floor plan? Put it under the map and draw over it — or start from a blank
-          floor.
-        </p>
         <div className="modal-actions">
           <button type="button" className="btn" onClick={onDraw}>Start drawing</button>
           <button type="button" className="btn primary" onClick={onTrace}>Trace a photo</button>
